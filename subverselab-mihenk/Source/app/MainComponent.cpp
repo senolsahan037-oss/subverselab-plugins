@@ -71,7 +71,6 @@ MainComponent::MainComponent (MihenkProcessor& p)
     addMouseListener (this, true);                      // a click anywhere on the panel gives it the keyboard (Cmd+Z in a plug-in window)
     setOpaque (true);
     mark = juce::ImageCache::getFromMemory (BinaryData::mark_cream_png, BinaryData::mark_cream_pngSize);
-    wordmark = juce::ImageCache::getFromMemory (BinaryData::wordmark_cream_png, BinaryData::wordmark_cream_pngSize);
     const bool app = processor.isStandaloneApp();
 
     for (auto* c : std::initializer_list<juce::Component*> { &scope, &table, &meters, &info, &renderLamp, &targetLamp, &limitLamp, &grReadout, &presetDisplay,
@@ -502,6 +501,8 @@ MainComponent::MainComponent (MihenkProcessor& p)
 
     markPresetBaseline ("DEFAULT", false, {});
     advanced = ui::UiPrefs::advancedFace();
+    addAndMakeVisible (markLink);
+    markLink.toBack();
     setSize (kW, kH);
     syncFromSettings();
     animateKnobs = true;
@@ -1256,10 +1257,10 @@ void MainComponent::buildPanelTexture()
     g.setColour (Theme::ink.withAlpha (0.55f));
     ui::tracked (g, "ITU-R BS.1770-4   EBU TECH 3341 / 3342   TRUE PEAK 4X METER, 8X LIMITER", Theme::fine (7.5f),
                  { 540.0f, H - 34.0f, 520.0f, 12.0f }, juce::Justification::centred, 0.16f);
-    const float badgeRight = W - 44.0f;
+    // The SubverseLab icon only (owner 14 Nov 2026: no wordmark), at the right edge where the badge used to end, the same
+    // size as before; markLink lies over it and opens the manual.
     g.setOpacity (0.85f);
-    g.drawImage (wordmark, juce::Rectangle<float> (badgeRight - 104.0f, H - 35.0f, 104.0f, 13.0f), juce::RectanglePlacement::xRight | juce::RectanglePlacement::yMid);
-    g.drawImage (mark, juce::Rectangle<float> (badgeRight - 104.0f - 32.0f, H - 40.0f, 26.0f, 20.0f), juce::RectanglePlacement::centred);
+    g.drawImage (mark, markArea(), juce::RectanglePlacement::centred);
     g.setOpacity (1.0f);
 }
 
@@ -1339,8 +1340,15 @@ juce::Point<int> MainComponent::knobCentre (const Knob& k) const
     return { colCentre (k.module, k.col), kRowY[k.row] };
 }
 
+juce::Rectangle<float> MainComponent::markArea()
+{
+    const float badgeRight = (float) kW - 44.0f;
+    return { badgeRight - 26.0f, (float) kH - 40.0f, 26.0f, 20.0f };
+}
+
 void MainComponent::resized()
 {
+    markLink.setBounds (markArea().toNearestInt());
     const bool app = processor.isStandaloneApp();
     info.setBounds (360, 18, 476, 80);
     if (app)

@@ -145,13 +145,37 @@ void MihenkProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         if (auto pos = ph->getPosition())
             playing = pos->getIsPlaying();
     hostPlaying.store (playing);
+    if (playing) hostEverPlayed.store (true);
 
-    // LEARN: capture the input while the host plays.
+    // LEARN: capture the input while the host plays. A host that has never reported playing (no transport, e.g.
+    // Audacity's realtime effects) is followed by the audio itself: capture starts on signal; see timerCallback for the end.
     auto st = learnState();
-    if (st == Learn::armed && playing) { learn.store ((int) Learn::capturing); st = Learn::capturing; }
+    if (st == Learn::armed)
+    {
+        bool start = playing;
+        if (! start && ! hostEverPlayed.load())
+        {
+            float peak = 0.0f;
+            for (int c = 0; c < chans; ++c) peak = juce::jmax (peak, buffer.getMagnitude (c, 0, n));
+            if (peak > kSignalPeak) { start = true; silentRun = 0; lastCaptureBlockMs.store (juce::Time::getMillisecondCounterHiRes()); signalMode.store (true); }
+        }
+        if (start) { learn.store ((int) Learn::capturing); st = Learn::capturing; }
+    }
     if (st == Learn::capturing)
     {
-        if (playing) capture.write (buffer.getArrayOfReadPointers(), chans, n, isNonRealtime());
+        if (playing && signalMode.load()) signalMode.store (false);      // the host does report playing after all: normal rules
+        if (playing || signalMode.load())
+        {
+            capture.write (buffer.getArrayOfReadPointers(), chans, n, isNonRealtime());
+            if (signalMode.load())
+            {
+                lastCaptureBlockMs.store (juce::Time::getMillisecondCounterHiRes());
+                float peak = 0.0f;
+                for (int c = 0; c < chans; ++c) peak = juce::jmax (peak, buffer.getMagnitude (c, 0, n));
+                silentRun = peak > kSignalPeak ? 0 : silentRun + n;
+                if ((double) silentRun >= kSilenceSecs * getSampleRate()) stopRequested.store (true);
+            }
+        }
         else if (capture.samples() > 0) stopRequested.store (true);
         if (capture.isFull()) stopRequested.store (true);
     }
@@ -301,6 +325,16 @@ void MihenkProcessor::timerCallback()
 {
     if (paramsDirty.exchange (false)) applyParamsToSession();
     if (learnState() == Learn::capturing || learnState() == Learn::armed) capture.ensureAhead (4);
+    if (learnState() == Learn::capturing && signalMode.load())
+    {
+        if (! signalModeAnnounced.exchange (true))
+        {
+            session.status = "LEARN listening: this host reports no play / stop, so MIHENK follows the audio and solves when playback stops.";
+            session.sendChangeMessage();
+        }
+        // The host stopped sending audio (playback ended): the song is over.
+        if (juce::Time::getMillisecondCounterHiRes() - lastCaptureBlockMs.load() > kNoBlockMs) stopRequested.store (true);
+    }
     if (stopRequested.exchange (false) && learnState() == Learn::capturing) finishLearn (false);
     if (! standalone)
     {
@@ -324,6 +358,8 @@ void MihenkProcessor::resetAll()
         learn.store ((int) Learn::idle);
         stopRequested.store (false);
     }
+    signalMode.store (false);
+    signalModeAnnounced.store (false);
     capture.freeAll();
     session.resetAll (standalone);                 // settings (parameters through onSettingsEdited), source, analysis, reference, locks
     plan = RtPlan();
@@ -343,6 +379,9 @@ void MihenkProcessor::toggleLearn()
     {
         case Learn::idle:
             capture.start (getSampleRate() > 0.0 ? getSampleRate() : 48000.0, juce::jmax (1, juce::jmin (2, getTotalNumInputChannels())));
+            stopRequested.store (false);
+            signalMode.store (false);
+            signalModeAnnounced.store (false);
             learn.store ((int) Learn::armed);
             session.status = "LEARN armed: play the song from the start; MIHENK listens until you stop.";
             session.sendChangeMessage();
@@ -363,6 +402,8 @@ void MihenkProcessor::toggleLearn()
 
 void MihenkProcessor::finishLearn (bool synchronous)
 {
+    signalMode.store (false);
+    signalModeAnnounced.store (false);
     const double secs = capture.seconds();
     if (secs < 1.0)
     {

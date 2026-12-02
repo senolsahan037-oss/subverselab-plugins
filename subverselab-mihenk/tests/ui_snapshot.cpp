@@ -135,7 +135,7 @@ int main (int argc, char** argv)
         if (rd->numChannels == 1) b.copyFrom (1, 0, b, 0, 0, b.getNumSamples());
         mix = b; name = juce::File (w).getFileName(); realWav = true;
     }
-    if (v10 && variant != "v10-batch" && ! realWav)
+    if (v10 && ! variant.startsWith ("v10-batch") && ! variant.startsWith ("v10-filmbatch") && ! realWav)
     {
         // A loud production: limited to about -9 LUFS at -0.3 dBTP before it reaches MIHENK.
         MasterSettings h;
@@ -257,7 +257,7 @@ int main (int argc, char** argv)
     }
 
     MainComponent panel (processor);
-    panel.setFace (variant == "v10-simple" || variant == "v10-batch" ? false : true, false);
+    panel.setFace (variant == "v10-simple" || variant == "v10-batch" || variant.startsWith ("v10-filmbatch") ? false : true, false);
     panel.setPresetsFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("mihenk_snapshot_presets"));
     panel.setBounds (0, 0, MainComponent::panelWidth, MainComponent::panelHeight);
     panel.presetLoadedForSnapshot (variant == "diagnosis" ? genreName (Genre::arabeskPop) : genreName (Genre::rapTrap), true);
@@ -338,12 +338,39 @@ int main (int argc, char** argv)
         bp.selectRow (1);
         session.status = bp.lastResult().message;
     }
+    if (variant.startsWith ("v10-filmbatch"))
+    {
+        // Family film (15 Nov 2026): the real BATCH panel on the WAVs in $MIHENK_FILM_BATCH_DIR (beats set to different levels).
+        // v10-filmbatch-before = the queue as loaded, v10-filmbatch-after = after the batch ran (album off: each to the target).
+        const juce::File src (juce::SystemStats::getEnvironmentVariable ("MIHENK_FILM_BATCH_DIR", ""));
+        juce::Array<juce::File> files = src.findChildFiles (juce::File::findFiles, false, "*.wav");
+        files.sort();
+        const juce::File out ("/Users/Shared/MIHENK masters");   // a clean, name-free path on screen
+        out.deleteRecursively(); out.createDirectory();
+        panel.showBatchPanel (true);
+        auto& bp = panel.getBatchPanel();
+        bp.setOutputFolder (out);
+        bp.setModes (false, false);
+        bp.addFiles (files);
+        bp.waitForTesting (60000);
+        if (variant == "v10-filmbatch-after")
+        {
+            bp.start();
+            bp.waitForTesting (300000);
+            session.status = bp.lastResult().message;
+        }
+        bp.selectRow (0);
+    }
     const auto image = panel.createComponentSnapshot (panel.getLocalBounds(), true, scale);
     juce::File out { juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[1])) };
     out.deleteFile();
     juce::FileOutputStream stream (out);
     juce::PNGImageFormat().writeImageToStream (image, stream);
     std::printf ("%s  (%s)\n", out.getFullPathName().toRawUTF8(), session.status.toRawUTF8());
+    // UI signature 3 (14 Nov 2026): the icon bottom right opens the manual, and nothing covers it.
+    juce::String why;
+    const bool linkOk = svl::markLinkReachable (panel, "https://subverselab.com/plugins/mihenk/manual", why);
+    std::printf ("%s marklink: %s\n", linkOk ? "PASS" : "FAIL", why.toRawUTF8());
     processor.setPlayHead (nullptr);
-    return 0;
+    return linkOk ? 0 : 3;
 }

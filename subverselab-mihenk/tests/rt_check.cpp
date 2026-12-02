@@ -447,6 +447,73 @@ int checks()
         check (units, "Text with units: trim \"" + txt ("trim", 0.0f) + "\", high shelf \"" + txt ("highShelfHz", 6000.0f) + "\", ratio \"" + txt ("ratio", 2.0f) + "\", mono below \"" + txt ("monoBelow", 0.0f) + "\", width \"" + txt ("width", 1.0f) + "\"");
     }
     p.setPlayHead (nullptr);
+
+    section ("LEARN in a host that reports no play / stop (1.0.3: Audacity realtime effects)");
+    {
+        const auto waitLearned = [] (MihenkProcessor& q)
+        {
+            for (int i = 0; i < 1600 && (q.learnState() != MihenkProcessor::Learn::idle || q.getSession().busy()); ++i) pump (25);
+            pump (50);
+        };
+        const double songSecs = in.getNumSamples() / fs;
+        {
+            MihenkProcessor q;                                   // no play head at all
+            q.setStandaloneModeForTesting (false);
+            q.setRateAndBufferSizeDetails (fs, 512);
+            q.setNonRealtime (true);
+            q.prepareToPlay (fs, 512);
+            q.toggleLearn();
+            Buffer quiet (2, 4096); quiet.clear();
+            play (q, quiet, 512, 0);
+            check (q.learnState() == MihenkProcessor::Learn::armed, "No play head, silence: LEARN stays armed");
+            play (q, in, 512, 0);
+            const double heard = q.learnSeconds();
+            check (q.learnState() == MihenkProcessor::Learn::capturing && heard > songSecs - 0.35 && heard <= songSecs + 1.0e-6,
+                   "No play head: capture starts on the first signal and follows the audio: " + juce::String (heard, 2) + " s of " + juce::String (songSecs, 2) + " s");
+            pump (1500);                                         // the host stops sending blocks
+            waitLearned (q);
+            check (q.isLearned() && q.learnState() == MihenkProcessor::Learn::idle && q.getSession().diagnosis.m.valid,
+                   "No blocks for 1 s ends LEARN: plan solved, diagnosis valid");
+        }
+        {
+            FakePlayHead stopped; stopped.playing = false;       // a play head that never reports playing
+            MihenkProcessor q;
+            q.setStandaloneModeForTesting (false);
+            q.setPlayHead (&stopped);
+            q.setRateAndBufferSizeDetails (fs, 512);
+            q.setNonRealtime (true);
+            q.prepareToPlay (fs, 512);
+            q.toggleLearn();
+            play (q, in, 512, (int) (6.0 * fs));                // the song, then 6 s of silence while blocks keep coming
+            pump (100);
+            waitLearned (q);
+            check (q.isLearned() && q.learnState() == MihenkProcessor::Learn::idle, "Play head never playing: 5 s of silence ends LEARN, plan solved");
+            q.setPlayHead (nullptr);
+        }
+        {
+            FakePlayHead daw;                                    // a DAW: it has reported playing, then stops
+            MihenkProcessor q;
+            q.setStandaloneModeForTesting (false);
+            q.setPlayHead (&daw);
+            q.setRateAndBufferSizeDetails (fs, 512);
+            q.setNonRealtime (true);
+            q.prepareToPlay (fs, 512);
+            Buffer bit (2, 2048); bit.clear();
+            play (q, bit, 512, 0);
+            daw.playing = false;
+            q.toggleLearn();
+            play (q, in, 512, 0);
+            pump (1500);
+            check (q.learnState() == MihenkProcessor::Learn::armed && ! q.isLearned(), "A host that reports play / stop: audio while stopped does not start LEARN (it waits for play)");
+            daw.playing = true;
+            play (q, in, 512, 0);
+            daw.playing = false;
+            play (q, bit, 512, 0);
+            waitLearned (q);
+            check (q.isLearned(), "The same host: LEARN runs from play to stop as before");
+            q.setPlayHead (nullptr);
+        }
+    }
     std::printf ("\n%s\n", failures == 0 ? "ALL PASS" : (juce::String (failures) + " FAILED").toRawUTF8());
     return failures == 0 ? 0 : 1;
 }

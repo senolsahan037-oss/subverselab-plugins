@@ -8,6 +8,7 @@
 #include "Panels.h"
 #include "BatchPanel.h"
 #include "Theme.h"
+#include "SvlMarkLink.h"
 
 /*  The face of the MIHENK MH-86: a 1986 digital mastering processor as it left the factory, in SubverseLab colours.
     Rack ears, a dark green anodized front with cream silkscreen. Across the top the name plate, a VFD with the source
@@ -38,6 +39,7 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    static juce::Rectangle<float> markArea();   // the SubverseLab icon, bottom right (panel units)
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
@@ -234,7 +236,9 @@ private:
     ui::CapButton widthIn { "IN" }, phaseSafe { "PHASE-SAFE" }, limIn { "IN" };
 
     std::vector<std::unique_ptr<Knob>> knobs;
-    juce::Image panelTexture, mark, wordmark;
+    juce::Image panelTexture, mark;
+    // UI signature 3 (owner 14 Nov 2026): the SubverseLab icon, bottom right, opens this product's manual.
+    svl::MarkLink markLink { "https://subverselab.com/plugins/mihenk/manual" };
     std::unique_ptr<juce::FileChooser> chooser;
     juce::RangedAudioParameter* gestureParam = nullptr;
     int exportBits = 24;

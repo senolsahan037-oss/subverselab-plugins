@@ -71,7 +71,8 @@ public:
     // LEARN (plug-in)
     enum class Learn { idle = 0, armed, capturing, analysing };
     Learn learnState() const noexcept { return (Learn) learn.load(); }
-    /** idle -> armed (capture starts when the host plays); armed / capturing -> finish and analyse. */
+    /** idle -> armed (capture starts when the host plays, or on the first signal in a host that reports no play / stop);
+        armed -> cancel; capturing -> finish and analyse. */
     void toggleLearn();
     double learnSeconds() const noexcept { return capture.seconds(); }
     bool isLearned() const noexcept { return planValid; }
@@ -160,6 +161,15 @@ private:
     std::atomic<float> listenGain { 1.0f };
     std::atomic<int> learn { 0 };
     bool learnSynchronous = false;
+
+    // LEARN in a host that reports no play / stop (e.g. Audacity's realtime effects; 1.0.3): while the host has never
+    // reported playing, an armed LEARN starts on the first block with signal and ends when the host stops sending blocks
+    // (kNoBlockMs) or after kSilenceSecs of silence; a second LEARN press still finishes it at once.
+    static constexpr double kNoBlockMs = 1000.0, kSilenceSecs = 5.0;
+    static constexpr float kSignalPeak = 1.0e-4f;          // -80 dBFS: above it a block carries signal
+    std::atomic<bool> hostEverPlayed { false }, signalMode { false }, signalModeAnnounced { false };
+    std::atomic<double> lastCaptureBlockMs { 0.0 };
+    juce::int64 silentRun = 0;                              // audio thread only
 
     // Standalone playback: the player at the device rate.
     struct DeviceStage;
