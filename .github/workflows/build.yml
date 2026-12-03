@@ -332,3 +332,76 @@ jobs:
         with:
           name: Elek-windows-drumsplit
           path: elek-drumsplit/*.png
+
+      # ELEK installer (3 Dec 2026, owner: MuseHub Windows buyers get the standalone app too). installer/ELEK.nsi is the same script the
+      # Mac build feeds the musedrm-protected files for MuseHub; here it packs this unprotected build, installs it silently, checks
+      # every file, runs the INSTALLED VST3 (host test) and the INSTALLED ELEK.exe (4 stems), then uninstalls and checks nothing is left.
+      - name: Installer (makensis, installer/ELEK.nsi)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/elek-payload"
+          cp -r build/SubverseSplitter_artefacts/Release/VST3/ELEK.vst3 "$GITHUB_WORKSPACE/elek-payload/"
+          cp build/SubverseSplitter_artefacts/Release/Standalone/ELEK.exe "$GITHUB_WORKSPACE/elek-payload/"
+          N="$(command -v makensis || true)"
+          if [ -z "$N" ]; then for c in "/c/Program Files (x86)/NSIS/makensis.exe" "/c/Program Files/NSIS/makensis.exe"; do [ -x "$c" ] && N="$c"; done; fi
+          if [ -z "$N" ]; then choco install nsis -y --no-progress; N="/c/Program Files (x86)/NSIS/makensis.exe"; fi
+          "$N" -VERSION; echo
+          "$N" -V2 -DPAYLOAD="$(cygpath -w "$GITHUB_WORKSPACE/elek-payload")" -DOUTFILE="$(cygpath -w "$GITHUB_WORKSPACE/ELEK-Setup.exe")" installer/ELEK.nsi
+          ls -la "$GITHUB_WORKSPACE/ELEK-Setup.exe"
+
+      - name: Installer - silent install, check every file
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:GITHUB_WORKSPACE\ELEK-Setup.exe" -ArgumentList '/S' -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"; if ($p.ExitCode -ne 0) { exit 1 }
+          $src = "$env:GITHUB_WORKSPACE\elek-payload"
+          $vd = "$env:CommonProgramFiles\VST3\ELEK.vst3\Contents\x86_64-win"
+          $ad = "$env:ProgramFiles\SubverseLab\ELEK"
+          $bad = 0
+          $pairs = @(@("$src\ELEK.exe", "$ad\ELEK.exe"))
+          foreach ($f in 'ELEK.vst3','onnxruntime.dll','htdemucs.onnx','htdemucs_6s.onnx','drumsep.onnx') { $pairs += ,@("$src\ELEK.vst3\Contents\x86_64-win\$f", "$vd\$f") }
+          foreach ($f in 'onnxruntime.dll','htdemucs.onnx','htdemucs_6s.onnx','drumsep.onnx') { $pairs += ,@("$src\ELEK.vst3\Contents\x86_64-win\$f", "$ad\$f") }
+          foreach ($pr in $pairs) {
+            if (-not (Test-Path $pr[1])) { "MISSING $($pr[1])"; $bad++; continue }
+            if ((Get-FileHash $pr[0]).Hash -ne (Get-FileHash $pr[1]).Hash) { "DIFFERS $($pr[1])"; $bad++ } else { "OK $($pr[1]) $((Get-Item $pr[1]).Length) B" }
+          }
+          foreach ($t in "$ad\Uninstall ELEK.exe", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\SubverseLab\ELEK.lnk") { if (Test-Path $t) { "OK $t" } else { "MISSING $t"; $bad++ } }
+          $k = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubverseLab_ELEK' -ErrorAction SilentlyContinue
+          if ($k -and $k.DisplayVersion -eq '2.0.0') { "OK uninstall key SubverseLab_ELEK, DisplayVersion $($k.DisplayVersion)" } else { "MISSING uninstall key or version"; $bad++ }
+          "failures: $bad"; if ($bad) { exit 1 }
+
+      - name: Installed VST3 - host test (Common Files\VST3)
+        run: |
+          ./build/elek_host_test_artefacts/Release/elek_host_test.exe 'C:\Program Files\Common Files\VST3\ELEK.vst3' 1500 || { echo "---- ELEK.log"; cat "$APPDATA/SubverseLab/ELEK.log" 2>/dev/null | tail -60; exit 1; }
+
+      - name: Installed app - Program Files ELEK.exe runs 4 stems (SPLITTER_AUTOTEST)
+        shell: pwsh
+        run: |
+          $wav = Get-ChildItem -Path $env:TEMP, "$env:LOCALAPPDATA\Temp" -Recurse -Filter elek_host_test.wav -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $wav) { "host test file not found"; exit 1 }
+          $root = Join-Path ([Environment]::GetFolderPath('MyMusic')) 'ELEK'
+          $before = @(Get-ChildItem $root -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+          $env:SPLITTER_AUTOTEST = $wav.FullName
+          $p = Start-Process -FilePath "$env:ProgramFiles\SubverseLab\ELEK\ELEK.exe" -PassThru
+          $ok = $false
+          for ($i = 5; $i -le 300 -and -not $ok; $i += 5) {
+            Start-Sleep 5
+            if ($p.HasExited) { "ELEK.exe exited early, code $($p.ExitCode)"; break }
+            foreach ($d in @(Get-ChildItem $root -Directory -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.FullName })) {
+              $w = @(Get-ChildItem $d.FullName -Filter *.wav)
+              if ((Test-Path (Join-Path $d.FullName 'elek.json')) -and $w.Count -ge 4) { $ok = $true; "PASS after ~$i s: $($d.FullName)"; Get-ChildItem $d.FullName | Format-Table Name, Length -AutoSize | Out-String }
+            }
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; Start-Sleep 2 }
+          if (-not $ok) { "FAIL: no finished run in $root"; "---- ELEK.log"; Get-Content "$env:APPDATA\SubverseLab\ELEK.log" -Tail 60 -ErrorAction SilentlyContinue; exit 1 }
+
+      - name: Installer - silent uninstall, nothing left
+        shell: pwsh
+        run: |
+          $ad = "$env:ProgramFiles\SubverseLab\ELEK"
+          $left = @($ad, "$env:CommonProgramFiles\VST3\ELEK.vst3", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\SubverseLab\ELEK.lnk", 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubverseLab_ELEK')
+          Start-Process -FilePath "$ad\Uninstall ELEK.exe" -ArgumentList '/S' -Wait
+          # the NSIS uninstaller copies itself to %TEMP% and returns at once: wait up to 60 s for it
+          for ($i = 0; $i -lt 60 -and @($left | Where-Object { Test-Path $_ }).Count -gt 0; $i++) { Start-Sleep 1 }
+          $bad = 0
+          foreach ($t in $left) { if (Test-Path $t) { "LEFT BEHIND $t"; $bad++ } else { "removed $t" } }
+          if ($bad) { exit 1 }

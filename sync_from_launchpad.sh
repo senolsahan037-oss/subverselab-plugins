@@ -87,7 +87,7 @@ rsync -av --prune-empty-dirs --delete $DRY \
   --exclude '*.onnx' --exclude '_deps/' --exclude 'work/' --exclude 'listen_*/' --exclude 'build_ui/' --exclude 'marketing/' \
   --exclude 'scripts/' --exclude 'tools/' --exclude 'Source/_before_*/' \
   --include '*/' \
-  --include 'CMakeLists.txt' --include 'Source/***' --include 'Resources/***' \
+  --include 'CMakeLists.txt' --include 'Source/***' --include 'Resources/***' --include 'installer/***' \
   --include '*.cpp' --include 'README.md' \
   --exclude '*' \
   "$SRC_ROOT/elek2/" "$DEST_ROOT/subverselab-splitter-desktop/"
