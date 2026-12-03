@@ -357,7 +357,7 @@ jobs:
           $vd = "$env:CommonProgramFiles\VST3\ELEK.vst3\Contents\x86_64-win"
           $ad = "$env:ProgramFiles\SubverseLab\ELEK"
           $bad = 0
-          $pairs = @(@("$src\ELEK.exe", "$ad\ELEK.exe"))
+          $pairs = @(,@("$src\ELEK.exe", "$ad\ELEK.exe"))   # the leading comma keeps the pair one element (3 Dec: @(@(a,b)) flattened it)
           foreach ($f in 'ELEK.vst3','onnxruntime.dll','htdemucs.onnx','htdemucs_6s.onnx','drumsep.onnx') { $pairs += ,@("$src\ELEK.vst3\Contents\x86_64-win\$f", "$vd\$f") }
           foreach ($f in 'onnxruntime.dll','htdemucs.onnx','htdemucs_6s.onnx','drumsep.onnx') { $pairs += ,@("$src\ELEK.vst3\Contents\x86_64-win\$f", "$ad\$f") }
           foreach ($pr in $pairs) {
