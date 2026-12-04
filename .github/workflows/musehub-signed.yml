@@ -1,0 +1,110 @@
+# MuseHub-signed Windows installers (MIHENK, ELEK): the exact files MuseHub signed, tested on a clean Windows runner.
+# Run by hand only; the download links are short-lived signed URLs passed as inputs, never stored in the repo.
+# Checks: sha256 of the download, Authenticode trust on Windows (installer + installed exe/VST3), silent install, every
+# protected binary byte-identical to what we sent, app start without Muse Hub (informational), silent uninstall.
+name: musehub-signed
+
+on:
+  workflow_dispatch:
+    inputs:
+      mihenk_url: { description: 'signed URL of MIHENK-1.0.3-Windows-Setup-SIGNED.exe', required: true }
+      elek_url:   { description: 'signed URL of ELEK-2.0.0-Windows-Setup-SIGNED.exe', required: true }
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: MIHENK
+            version: 1.0.3
+            url_input: mihenk_url
+            sha: ab90efaa8bc0f4e8bb702cfef211154a078493f3b48a0684fc8b42c1bba0d693
+            exe_sha: f95b511f88f7708f1e707a97e84d30047b25941e12d8d6a132ac9b2508009673
+            vst_sha: 62c4c22582a93669cd098d521f0ae9d7ba92aeffec735bb7bdce074c5ac0e943
+          - name: ELEK
+            version: 2.0.0
+            url_input: elek_url
+            sha: 84430d1d4209fd641f8e0f30a1c73b34f505687a891489b7024a80fde8c4af4f
+            exe_sha: 4170ab4cb293a50c1242cfcab684539b7becb71f82a751344d23bb641a9a8455
+            vst_sha: e8167566b7468e83f43d2f2bb09c0ec349a54cad74396cf4f9d230334eb9816b
+    name: ${{ matrix.name }}
+    env:
+      P: ${{ matrix.name }}
+      V: ${{ matrix.version }}
+    steps:
+      - name: Download, sha256
+        shell: pwsh
+        env:
+          URL: ${{ inputs[matrix.url_input] }}
+        run: |
+          Invoke-WebRequest -Uri $env:URL -OutFile "$env:RUNNER_TEMP\setup.exe"
+          $h = (Get-FileHash "$env:RUNNER_TEMP\setup.exe").Hash.ToLower()
+          "size $((Get-Item "$env:RUNNER_TEMP\setup.exe").Length) B, sha256 $h"
+          if ($h -ne '${{ matrix.sha }}') { "FAIL: sha256 differs from the file MuseHub signed"; exit 1 }
+
+      - name: Authenticode (installer)
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature "$env:RUNNER_TEMP\setup.exe"
+          "status: $($s.Status) / $($s.StatusMessage)"
+          "signer: $($s.SignerCertificate.Subject)"
+          "issuer: $($s.SignerCertificate.Issuer)"
+          "valid:  $($s.SignerCertificate.NotBefore) .. $($s.SignerCertificate.NotAfter)"
+          "timestamp: $($s.TimeStamperCertificate.Subject)"
+          if ($s.Status -ne 'Valid') { exit 1 }
+
+      - name: Silent install, protected binaries unchanged, signatures of installed files
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"; if ($p.ExitCode -ne 0) { exit 1 }
+          $ad = "$env:ProgramFiles\SubverseLab\$env:P"; $vb = "$env:CommonProgramFiles\VST3\$env:P.vst3"
+          $bad = 0
+          foreach ($pr in @(,@("$ad\$env:P.exe", '${{ matrix.exe_sha }}')) + @(,@("$vb\Contents\x86_64-win\$env:P.vst3", '${{ matrix.vst_sha }}'))) {
+            if (-not (Test-Path $pr[0])) { "MISSING $($pr[0])"; $bad++; continue }
+            $h = (Get-FileHash $pr[0]).Hash.ToLower()
+            if ($h -ne $pr[1]) { "DIFFERS $($pr[0]) $h"; $bad++ } else { "OK same bytes $($pr[0])" }
+            $s = Get-AuthenticodeSignature $pr[0]; "   signature: $($s.Status), $($s.SignerCertificate.Subject)"
+          }
+          "---- installed files"
+          Get-ChildItem $ad, $vb -Recurse -File | ForEach-Object { "{0,12}  {1}  {2}" -f $_.Length, (Get-FileHash $_.FullName).Hash.Substring(0,12).ToLower(), $_.FullName }
+          $k = Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubverseLab_$env:P" -ErrorAction SilentlyContinue
+          if ($k -and $k.DisplayVersion -eq $env:V) { "OK uninstall key SubverseLab_$env:P, DisplayVersion $($k.DisplayVersion)" } else { "MISSING uninstall key or version"; $bad++ }
+          "failures: $bad"; if ($bad) { exit 1 }
+
+      # Informational: without Muse Hub on the runner the protected app has no licence. Records what a buyer would see if it
+      # started outside Muse Hub (window title, exit code, our log). Does not fail the job.
+      - name: Start the installed app for 30 s (no Muse Hub, informational)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:ProgramFiles\SubverseLab\$env:P\$env:P.exe" -PassThru
+          for ($i = 0; $i -lt 30 -and -not $p.HasExited; $i++) { Start-Sleep 1 }
+          if ($p.HasExited) { "exited after ~$i s, code $($p.ExitCode)" } else { "still running after 30 s" }
+          Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "window: [$($_.ProcessName)] $($_.MainWindowTitle)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$env:RUNNER_TEMP\$env:P-start.png")
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          "---- $env:P.log"; Get-Content "$env:APPDATA\SubverseLab\$env:P.log" -Tail 40 -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}-start-screen
+          path: ${{ runner.temp }}/${{ matrix.name }}-start.png
+          if-no-files-found: ignore
+
+      - name: Silent uninstall, nothing left
+        shell: pwsh
+        run: |
+          $ad = "$env:ProgramFiles\SubverseLab\$env:P"
+          $left = @($ad, "$env:CommonProgramFiles\VST3\$env:P.vst3", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\SubverseLab\$env:P.lnk", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubverseLab_$env:P")
+          Start-Process -FilePath "$ad\Uninstall $env:P.exe" -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60 -and @($left | Where-Object { Test-Path $_ }).Count -gt 0; $i++) { Start-Sleep 1 }
+          $bad = 0
+          foreach ($t in $left) { if (Test-Path $t) { "LEFT BEHIND $t"; $bad++ } else { "removed $t" } }
+          if ($bad) { exit 1 }
