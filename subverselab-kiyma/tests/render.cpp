@@ -13,6 +13,7 @@
             The ids are the v5 ones; their meanings are DENSITY, REACH, PATTERN, LENGTH, EDGE, STEPS, MIX, SHUFFLE, OUTPUT.
 */
 #include <complex>
+#include <set>
 #include <JuceHeader.h>
 #include "../Source/PluginProcessor.h"
 #include "../Source/KnobDrag.h"
@@ -358,6 +359,219 @@ int selftest()
                    + juce::String (maxStep (hard, from), 4) + " hard");
     }
 
+    std::cout << "2.0: knob moves land on the grid\n";
+    {
+        // DENSITY moved in the middle of a step: the read position must go on smoothly until the next step line, and the new map
+        // starts exactly there. 120 BPM, 48 kHz, 16 steps: a step is 6000 samples; the change comes at sample 6 bars + 2500.
+        const auto nz = noise (2, (int) (sr * 16), 0.3f);
+        kiyma::Engine e;
+        e.prepare (sr, 2);
+        kiyma::Engine::Probe pr;
+        e.setProbe (&pr);
+        juce::AudioBuffer<float> b (nz);
+        kiyma::Transport t;
+        const int block = 500;
+        const int changeAt = (int) (sr * 12) + 2500;   // bar 6 + 2500 samples, inside step 0
+        for (int pos = 0; pos < b.getNumSamples(); pos += block)
+        {
+            const int n = juce::jmin (block, b.getNumSamples() - pos);
+            t.ppq = pos / (sr * 0.5);
+            float* ch[2] { b.getWritePointer (0, pos), b.getWritePointer (1, pos) };
+            e.process (ch, 2, n, pos >= changeAt ? P6 (0.9f, 0.6f, 0.4f, 2.0f / 3.0f) : P6 (0.0f, 0.6f, 0.4f, 2.0f / 3.0f), t);
+        }
+        const double speed = 2.0;   // 2 BARS
+        double worst = 0.0;
+        for (int i = changeAt + 1; i < (int) (sr * 12) + 6000; ++i)
+            worst = std::max (worst, std::abs (pr.read[(size_t) i] - pr.read[(size_t) i - 1] - speed));
+        bool jumpedLater = false;
+        for (int i = (int) (sr * 12) + 6000; i < (int) (sr * 14); ++i)
+            jumpedLater = jumpedLater || std::abs (pr.read[(size_t) i] - pr.read[(size_t) i - 1] - speed) > 0.5;
+        check (worst < 1.0e-6 && jumpedLater, "DENSITY 0 -> 90 % inside a step: the read goes on smoothly to the step line (worst " + juce::String (worst, 9)
+                   + "), the new map starts after it");
+        // LENGTH moved in the middle of a bar: the speed changes at the next bar line, not before
+        kiyma::Engine e2;
+        e2.prepare (sr, 2);
+        kiyma::Engine::Probe p2;
+        e2.setProbe (&p2);
+        juce::AudioBuffer<float> b2 (nz);
+        const int lenAt = (int) (sr * 12) + 30000;   // the middle of bar 6
+        for (int pos = 0; pos < b2.getNumSamples(); pos += block)
+        {
+            const int n = juce::jmin (block, b2.getNumSamples() - pos);
+            t.ppq = pos / (sr * 0.5);
+            float* ch[2] { b2.getWritePointer (0, pos), b2.getWritePointer (1, pos) };
+            e2.process (ch, 2, n, pos >= lenAt ? P6 (0.0f, 0.6f, 0.4f, 3.0f / 3.0f) : P6 (0.0f, 0.6f, 0.4f, 1.0f / 3.0f), t);
+        }
+        double w1 = 0.0;
+        for (int i = lenAt + 1; i < (int) (sr * 14); ++i)
+            w1 = std::max (w1, std::abs (p2.read[(size_t) i] - p2.read[(size_t) i - 1] - 1.0));
+        const double s4 = p2.read[(size_t) (sr * 14) + 101] - p2.read[(size_t) (sr * 14) + 100];
+        check (w1 < 1.0e-6 && std::abs (s4 - 4.0) < 1.0e-6, "LENGTH 1 -> 4 bars in the middle of a bar: speed 1 until the bar line (worst " + juce::String (w1, 9)
+                   + "), then " + juce::String (s4, 3));
+        // static settings: the 1.x engine, sample for sample (the Max device check above already covers the read; here the whole path)
+        check (identical (engineRun (nz, sr, P6 (0.4f, 0.3f, 0.2f, 2.0f / 3.0f, 2.0f), 64), engineRun (nz, sr, P6 (0.4f, 0.3f, 0.2f, 2.0f / 3.0f, 2.0f), 1013)),
+               "with the knobs still: block 64 vs 1013 identical (EDGE 2 ms)");
+    }
+
+    std::cout << "2.0: the sound options (off by default)\n";
+    {
+        auto withOpt = [&] (const juce::AudioBuffer<float>& in, const kiyma::Params& p, kiyma::Options o, int block = 512)
+        {
+            kiyma::Engine e;
+            e.setOptions (o);
+            e.prepare (sr, in.getNumChannels());
+            juce::AudioBuffer<float> b (in);
+            kiyma::Transport t;
+            for (int pos = 0; pos < b.getNumSamples(); pos += block)
+            {
+                const int n = juce::jmin (block, b.getNumSamples() - pos);
+                t.ppq = pos / (sr * 0.5);
+                float* ch[2] { b.getWritePointer (0, pos), b.getNumChannels() > 1 ? b.getWritePointer (1, pos) : nullptr };
+                e.process (ch, b.getNumChannels(), n, p, t);
+            }
+            return b;
+        };
+        const auto nz = noise (2, (int) (sr * 8), 0.3f);
+        check (identical (withOpt (nz, P6 (0.4f, 0.3f, 0.2f, 2.0f / 3.0f, 2.0f), {}), engineRun (nz, sr, P6 (0.4f, 0.3f, 0.2f, 2.0f / 3.0f, 2.0f))),
+               "all options off: the same output as the default engine");
+        // crossfade EDGE: no dip to zero. A steady 313.7 Hz sine, density 60 %: the quietest 1 ms window after bar 2
+        const auto sn = sine (2, (int) (sr * 8), 313.7, 0.5f, sr);
+        kiyma::Options xo; xo.xfadeEdge = true;
+        const auto dip = withOpt (sn, P6 (0.6f, 0.5f, 0.0f, 2.0f / 3.0f, 5.0f), {});
+        const auto xf = withOpt (sn, P6 (0.6f, 0.5f, 0.0f, 2.0f / 3.0f, 5.0f), xo);
+        const auto hard = withOpt (sn, P6 (0.6f, 0.5f, 0.0f, 2.0f / 3.0f, 0.0f), {});
+        auto minRms = [&] (const juce::AudioBuffer<float>& b)
+        {
+            const int w = (int) (sr * 0.001);
+            double lo = 1.0e9;
+            for (int s = (int) (sr * 5); s + w < b.getNumSamples(); s += w / 2)
+            {
+                double acc = 0.0;
+                for (int i = s; i < s + w; ++i) acc += (double) b.getSample (0, i) * b.getSample (0, i);
+                lo = std::min (lo, std::sqrt (acc / w));
+            }
+            return lo;
+        };
+        const double dipLo = minRms (dip), xfLo = minRms (xf);
+        check (xfLo > 2.0 * dipLo && maxStep (xf, (int) (sr * 5)) < 0.5f * maxStep (hard, (int) (sr * 5)),
+               "xfade EDGE 5 ms: quietest 1 ms " + juce::String (toDb (xfLo), 1) + " dBFS (dip " + juce::String (toDb (dipLo), 1) + "), largest step "
+                   + juce::String (maxStep (xf, (int) (sr * 5)), 4) + " vs " + juce::String (maxStep (hard, (int) (sr * 5)), 4) + " hard");
+        // band-limited reading: a 9 kHz sine read 4x fast would be 36 kHz, above Nyquist (24 kHz): linear reading folds it to 12 kHz
+        const auto hi = sine (1, (int) (sr * 20), 9000.0, 0.5f, sr);
+        kiyma::Options ao; ao.antiAlias = true;
+        const auto lin = withOpt (hi, P6 (0.0f, 0.3f, 0.0f, 3.0f / 3.0f), {});
+        const auto bl = withOpt (hi, P6 (0.0f, 0.3f, 0.0f, 3.0f / 3.0f), ao);
+        auto rmsFrom = [&] (const juce::AudioBuffer<float>& b, int from)
+        {
+            double acc = 0.0;
+            for (int i = from; i < b.getNumSamples(); ++i) acc += (double) b.getSample (0, i) * b.getSample (0, i);
+            return std::sqrt (acc / (b.getNumSamples() - from));
+        };
+        const double linDb = toDb (rmsFrom (lin, (int) (sr * 16))), blDb = toDb (rmsFrom (bl, (int) (sr * 16)));
+        check (blDb < linDb - 40.0, "band-limited reading, LENGTH 4 bars, 9 kHz in: the folded 12 kHz is " + juce::String (blDb, 1) + " dBFS (linear: " + juce::String (linDb, 1) + ")");
+        // ... and a 1 kHz sine (4 kHz out, well inside the band) keeps its level
+        const auto lo1 = sine (1, (int) (sr * 20), 1000.0, 0.5f, sr);
+        const double l1 = toDb (rmsFrom (withOpt (lo1, P6 (0.0f, 0.3f, 0.0f, 3.0f / 3.0f), {}), (int) (sr * 16)));
+        const double b1 = toDb (rmsFrom (withOpt (lo1, P6 (0.0f, 0.3f, 0.0f, 3.0f / 3.0f), ao), (int) (sr * 16)));
+        check (std::abs (b1 - l1) < 0.5, "band-limited reading keeps the band: 1 kHz in, 4 kHz out at " + juce::String (b1, 2) + " dBFS (linear " + juce::String (l1, 2) + ")");
+        // wide shuffle: crank 0 is the 1.x seed, each crank stage gives a new map
+        bool same0 = true;
+        for (int pi = 0; pi < 16; ++pi) same0 = same0 && kiyma::seedOfWide ((float) pi / 15.0f, 0.0f) == kiyma::seedOf ((float) pi / 15.0f, 0.0f);
+        std::set<juce::String> maps;
+        for (int pi = 0; pi < 16; ++pi)
+            for (int sh = 0; sh < 16; ++sh)
+                maps.insert (join (mapOf (16, 40, 6, kiyma::seedOfWide ((float) pi / 15.0f, (float) sh / 15.0f + 0.001f))));
+        std::set<juce::String> maps1;
+        for (int pi = 0; pi < 16; ++pi)
+            for (int sh = 0; sh < 16; ++sh)
+                maps1.insert (join (mapOf (16, 40, 6, kiyma::seedOf ((float) pi / 15.0f, (float) sh / 15.0f + 0.001f))));
+        check (same0 && maps.size() >= 250, "wide shuffle: crank 0 = the 1.x pattern; 16 patterns x 16 crank stages give " + juce::String ((int) maps.size()) + " different maps (1.x: "
+                   + juce::String ((int) maps1.size()) + ")");
+        bool fin = true;
+        kiyma::Options all; all.xfadeEdge = all.antiAlias = all.wideShuffle = true;
+        for (float l : { 0.0f, 1.0f / 3.0f, 2.0f / 3.0f, 1.0f })
+            fin = fin && countNonFinite (withOpt (nz, P6 (0.7f, 0.6f, 0.3f, l, 4.0f, 1.0f, 1.0f, 0.0f, 0.5f), all)) == 0;
+        check (fin && identical (withOpt (nz, P6 (0.7f, 0.6f, 0.3f, 1.0f, 4.0f), all, 64), withOpt (nz, P6 (0.7f, 0.6f, 0.3f, 1.0f, 4.0f), all, 1013)),
+               "all options on: finite at every LENGTH, block 64 vs 1013 identical");
+    }
+
+    std::cout << "2.0: HOLD, REV, ROLL\n";
+    {
+        const double bar = sr * 2.0;   // 120 BPM, 4/4
+        // runs the engine with a parameter function of the sample position, block by block
+        auto runFn = [&] (const juce::AudioBuffer<float>& in, std::function<kiyma::Params (int)> pf, int block, kiyma::Engine::Probe* probe = nullptr,
+                          std::vector<std::vector<int>>* maps = nullptr, double ppq0 = 0.0)
+        {
+            kiyma::Engine e;
+            e.prepare (sr, in.getNumChannels());
+            e.setProbe (probe);
+            juce::AudioBuffer<float> b (in);
+            kiyma::Transport t;
+            for (int pos = 0; pos < b.getNumSamples(); pos += block)
+            {
+                const int n = juce::jmin (block, b.getNumSamples() - pos);
+                t.ppq = ppq0 + pos / (sr * 0.5);
+                float* ch[2] { b.getWritePointer (0, pos), b.getNumChannels() > 1 ? b.getWritePointer (1, pos) : nullptr };
+                e.process (ch, b.getNumChannels(), n, pf (pos), t);
+                if (maps != nullptr)
+                    maps->push_back (std::vector<int> (e.currentMap(), e.currentMap() + e.currentSteps()));
+            }
+            return b;
+        };
+        // HOLD: pressed in the middle of bar 2, released in the middle of bar 33 (66 s: longer than the 48 s ring)
+        const auto nz = noise (2, (int) (bar * 36), 0.3f);
+        const int on = (int) (bar * 2.5), off = (int) (bar * 33.5);
+        auto holdP = [&] (int pos) { auto p = P6 (0.0f, 0.3f, 0.0f, 1.0f / 3.0f); p.hold = (pos >= on && pos < off) ? 1.0f : 0.0f; return p; };
+        const auto h = runFn (nz, holdP, 500);
+        double wHeld = 0.0, wBefore = 0.0, wAfter = 0.0;
+        for (int b2 = 3; b2 <= 33; ++b2)
+            for (int i = 0; i < (int) bar; ++i)
+                for (int c = 0; c < 2; ++c)
+                    wHeld = std::max (wHeld, (double) std::abs (h.getSample (c, (int) (b2 * bar) + i) - nz.getSample (c, (int) (2 * bar) + i)));
+        for (int i = (int) bar; i < (int) (bar * 3); ++i)
+            wBefore = std::max (wBefore, (double) std::abs (h.getSample (0, i) - nz.getSample (0, i - (int) bar)));
+        for (int i = (int) (bar * 34); i < (int) (bar * 36); ++i)
+            wAfter = std::max (wAfter, (double) std::abs (h.getSample (0, i) - nz.getSample (0, i - (int) bar)));
+        check (wHeld < 1.0e-6 && wBefore < 1.0e-6 && wAfter < 1.0e-6,
+               "HOLD (LENGTH 1 bar, density 0): pressed in bar 2, bars 3..33 (62 s, past the 48 s ring) all replay bar 2 (worst " + juce::String (wHeld, 9)
+                   + "); before and after the hold the channel one bar late (worst " + juce::String (juce::jmax (wBefore, wAfter), 9) + ")");
+        check (identical (runFn (nz, holdP, 64), runFn (nz, holdP, 1013)), "HOLD: block 64 vs 1013 identical");
+        // REV: displaced steps read backwards, the others forwards; off = the default engine
+        kiyma::Engine::Probe pr;
+        auto revP = [&] (int) { auto p = P6 (1.0f, 0.4f, 0.2f, 1.0f / 3.0f); p.rev = 1.0f; return p; };
+        std::vector<std::vector<int>> rmaps;
+        runFn (noise (2, (int) (bar * 5), 0.3f), revP, (int) bar, &pr, &rmaps);
+        const auto& m = rmaps[3];
+        const int stepLen = (int) bar / 16;
+        int backSteps = 0, fwdSteps = 0;
+        bool dirOk = true;
+        for (int s = 0; s < 16; ++s)
+        {
+            const bool moved = m[(size_t) s] != s;
+            (moved ? backSteps : fwdSteps)++;
+            for (int i = (int) (3 * bar) + s * stepLen + 1; i < (int) (3 * bar) + (s + 1) * stepLen; ++i)
+                dirOk = dirOk && std::abs (pr.read[(size_t) i] - pr.read[(size_t) i - 1] - (moved ? -1.0 : 1.0)) < 1.0e-6;
+        }
+        check (dirOk && backSteps > 0 && fwdSteps > 0, "REV: in bar 3 the " + juce::String (backSteps) + " displaced steps read backwards, the " + juce::String (fwdSteps) + " others forwards");
+        auto plainP = [&] (int) { return P6 (0.4f, 0.3f, 0.2f, 2.0f / 3.0f, 2.0f); };
+        check (identical (runFn (nz, plainP, 512), engineRun (nz, sr, P6 (0.4f, 0.3f, 0.2f, 2.0f / 3.0f, 2.0f))), "HOLD, REV and ROLL off: the default engine, bit for bit");
+        // ROLL: a new map every bar, and the same bar of the song always gets the same map
+        auto rollP = [&] (int) { auto p = P6 (0.4f, 0.3f, 0.0f, 1.0f / 3.0f); p.roll = 1.0f; return p; };
+        std::vector<std::vector<int>> a1, a2;
+        const auto shortIn = noise (2, (int) (bar * 12), 0.3f);
+        runFn (shortIn, rollP, (int) bar, nullptr, &a1);
+        runFn (noise (2, (int) (bar * 8), 0.3f), rollP, (int) bar, nullptr, &a2, 16.0);   // starts at bar 4
+        std::set<juce::String> distinct;
+        for (size_t i = 0; i < a1.size(); ++i) distinct.insert (join (a1[i]));
+        bool sameBar = true;
+        for (size_t i = 0; i < a2.size(); ++i) sameBar = sameBar && a2[i] == a1[i + 4];
+        check (distinct.size() >= 10 && sameBar, "ROLL: " + juce::String ((int) distinct.size()) + " different maps in 12 bars; a render starting at bar 4 gets the same map in every bar");
+        bool fin = true;
+        auto allP = [&] (int pos) { auto p = P6 (0.7f, 0.6f, 0.3f, 1.0f, 3.0f, 1.0f); p.hold = pos > (int) (bar * 6) ? 1.0f : 0.0f; p.rev = p.roll = 1.0f; return p; };
+        fin = countNonFinite (runFn (nz, allP, 333)) == 0;
+        check (fin, "HOLD + REV + ROLL at 4 bars, 32 steps, EDGE 3 ms: finite");
+    }
+
     std::cout << "The processor\n";
     {
         KiymaProcessor proc;
@@ -412,7 +626,7 @@ int selftest()
         a.recallPreset (3);
         a.undo.undo();
         check (a.getActivePreset() == -1 && std::abs (a.apvts.getRawParameterValue (kiymaIds::glitch)->load() - 0.40f) < 1.0e-4f, "undo of a recall restores the old values in one step, and the switch is down");
-        check (a.apvts.getParameter ("activePreset") == nullptr && a.getParameters().size() == 9, "activePreset is not a parameter (9 parameters, none called activePreset)");
+        check (a.apvts.getParameter ("activePreset") == nullptr && a.getParameters().size() == 12, "activePreset is not a parameter (12 parameters: 9 knobs and crank, HOLD, REV, ROLL; none called activePreset)");
         a.recallPreset (2);
         juce::MemoryBlock blob;
         a.getStateInformation (blob);
@@ -475,7 +689,10 @@ int controlProof (int argc, char** argv)
         D (kiymaIds::release, 0, nullptr, 0, "", chop),
         D (kiymaIds::mix, 0, nullptr, 0, "", "linear dry/wet"),
         D (kiymaIds::crank, 0, nullptr, 0, "", chop),
-        D (kiymaIds::output, +1, cp::feat::outRmsDb(), 0.25, "output rms (dB)", "output gain") };
+        D (kiymaIds::output, +1, cp::feat::outRmsDb(), 0.25, "output rms (dB)", "output gain"),
+        D (kiymaIds::hold, 0, nullptr, 0, "", "HOLD: keeps the material from the next bar line on"),
+        D (kiymaIds::rev, 0, nullptr, 0, "", "REV: displaced steps play backwards"),
+        D (kiymaIds::roll, 0, nullptr, 0, "", "ROLL: a new map every bar") };
     return cp::main (c, argc, argv);
 }
 
@@ -488,7 +705,9 @@ int renderFile (int argc, char** argv)
     std::vector<juce::String> names;   // keeps the id strings alive
     double bpm = 120.0, tail = 0.0;
     int block = 512;
-    const char* known[] { kiymaIds::glitch, kiymaIds::brutal, kiymaIds::offset, kiymaIds::envelope, kiymaIds::attack, kiymaIds::release, kiymaIds::mix, kiymaIds::crank, kiymaIds::output };
+    kiyma::Options options;   // xfade=1 aa=1 wide=1: the 2.0 sound options (all off = the 1.x sound)
+    const char* known[] { kiymaIds::glitch, kiymaIds::brutal, kiymaIds::offset, kiymaIds::envelope, kiymaIds::attack, kiymaIds::release, kiymaIds::mix, kiymaIds::crank, kiymaIds::output,
+                          kiymaIds::hold, kiymaIds::rev, kiymaIds::roll };
     for (int i = 3; i < argc; ++i)
     {
         const juce::String a (argv[i]);
@@ -497,6 +716,9 @@ int renderFile (int argc, char** argv)
         if (key == "bpm") bpm = val;
         else if (key == "block") block = juce::jmax (1, (int) val);
         else if (key == "tail") tail = val;
+        else if (key == "xfade") options.xfadeEdge = val > 0.5f;
+        else if (key == "aa") options.antiAlias = val > 0.5f;
+        else if (key == "wide") options.wideShuffle = val > 0.5f;
         else
         {
             bool found = false;
@@ -522,6 +744,7 @@ int renderFile (int argc, char** argv)
         in.copyFrom (c, 0, file, juce::jmin (c, file.getNumChannels() - 1), 0, inLen);
 
     KiymaProcessor proc;
+    proc.setEngineOptions (options);
     auto out = run (proc, in, sr, setup, block, true, bpm);
     juce::AudioBuffer<float> aligned (2, total - lat);
     for (int c = 0; c < 2; ++c)

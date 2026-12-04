@@ -23,6 +23,16 @@ public:
     void setSpinEnabled (bool on);    // the crank's own visual spin (off in snapshots unless asked for)
     void setHover (const juce::String& parameterId);   // shows that knob's tag as if the mouse were over it
     void advance (double seconds);
+    void tickForSnapshot();           // showcase video: one 30 Hz tick on the audio clock (fixed 1/30 s), real timer stopped
+    // 2.0 checks (ui_snapshot --check-v2)
+    void glideTicks (int n);                   // n ticks of the 30 Hz knob glide
+    float knobShown (int i) const;             // the angle drawn for knob i, 0..1
+    float doubleClickValue (int i) const;      // what a double-click on knob i would set (plain value)
+    juce::String summary();                    // the bottom-left hover line after one tick
+    bool helpOpen() const;
+    void openHelp (int at);
+    void closeHelp();
+    juce::Rectangle<int> helpTipBounds() const;
     /** Mean and p95 milliseconds per frame (animation step + paint) over `frames` frames at a pixel scale, and the one-off cost of building the static layers. */
     void bench (float scale, int frames, double& meanMs, double& p95Ms, double& buildMs);    // steps the animation in 1/60 s frames, from the state it is in
 

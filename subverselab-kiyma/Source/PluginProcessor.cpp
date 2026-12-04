@@ -48,6 +48,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout KiymaProcessor::createLayout
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { kiymaIds::output, 1 }, "Output",
         NormalisableRange<float> (-24.0f, 6.0f, 0.1f), 0.0f,
         Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
+    // 2.0: the three buttons under the decal (they start at the next bar line / step line, see KiymaEngine.h)
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { kiymaIds::hold, 1 }, "Hold", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { kiymaIds::rev, 1 }, "Reverse", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { kiymaIds::roll, 1 }, "Roll", false));
     return layout;
 }
 
@@ -66,6 +70,9 @@ KiymaProcessor::KiymaProcessor()
     pMix = apvts.getRawParameterValue (kiymaIds::mix);
     pCrank = apvts.getRawParameterValue (kiymaIds::crank);
     pOutput = apvts.getRawParameterValue (kiymaIds::output);
+    pHold = apvts.getRawParameterValue (kiymaIds::hold);
+    pRev = apvts.getRawParameterValue (kiymaIds::rev);
+    pRoll = apvts.getRawParameterValue (kiymaIds::roll);
     setLatencySamples (kiyma::kLatency);
     for (auto* id : kiyma::kPresetParamIds)
         apvts.addParameterListener (id, &presetWatch);
@@ -117,6 +124,8 @@ void KiymaProcessor::recallPreset (int index)
         write (kiymaIds::crank, 0.0f);
     }
     activePreset.store (index);
+    lastLoaded.store (index);
+    recallCount.fetch_add (1);
     recalling.store (false);
 }
 
@@ -168,6 +177,9 @@ void KiymaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     p.mix = pMix->load();
     p.crank = pCrank->load();
     p.outputDb = pOutput->load();
+    p.hold = pHold->load();
+    p.rev = pRev->load();
+    p.roll = pRoll->load();
 
     auto rmsOf = [&buffer, numSamples] ()
     {
@@ -201,6 +213,7 @@ void KiymaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     uiBlocks.fetch_add (1, std::memory_order_relaxed);
 
     uiEnvelope = engine.envelopeLevel();
+    uiHolding.store (engine.isHolding(), std::memory_order_relaxed);
 }
 
 juce::AudioProcessorEditor* KiymaProcessor::createEditor()
@@ -229,6 +242,7 @@ void KiymaProcessor::setStateInformation (const void* data, int size)
                 if (kiyma::presetTrips (apvts.getParameter (kiyma::kPresetParamIds[slot])->getValue(), presetNormalised (restored, slot)))
                     restored = -1;
             activePreset.store (restored);
+            lastLoaded.store (restored);
             recalling.store (false);
             undo.clear();   // the old steps describe a state that is gone
         }

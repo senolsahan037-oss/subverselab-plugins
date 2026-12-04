@@ -35,6 +35,15 @@ MUSTARD = (212, 154, 42)
 COPPER = (184, 103, 63)
 IRON = (27, 26, 26)
 
+# The SubverseLab mark comes only from the brand kit (CLAUDE.md): the approved emblem, split and tinted there.
+sys.path.insert(0, os.path.join(ROOT, "..", "..", "Assets", "Brand", "_kit"))
+import brand  # noqa: E402
+
+
+def svl_mark(height, colour=MUSTARD):
+    """The circular SubverseLab mark from the brand kit, tinted, at a given height."""
+    return brand.tinted(brand.emblem_parts()["mark"], colour, height)
+
 
 def shrikhand(size):
     return ImageFont.truetype(os.path.join(FONTS, "Shrikhand-Regular.ttf"), size)
@@ -110,15 +119,17 @@ def front_face(grinder, size=(1600, 1900)):
     d = ImageDraw.Draw(face)
     frame(d, W, H, 0, OXBLOOD, 40)   # flush to the edge: no texture strip outside the border
 
-    # seal, top centre
-    seal = Image.open(os.path.join(ASSETS, "seal@2x.png")).convert("RGBA")
-    seal = seal.resize((300, 300), Image.LANCZOS)
-    face.alpha_composite(seal, ((W - 300) // 2, 96))
+    # the SubverseLab mark, top centre
+    mk = svl_mark(200)
+    face.alpha_composite(mk, ((W - mk.width) // 2, 110))
 
     # the grinder, straight out of the plug-in
     g = feather(grinder, 110)
     gw = W - 220
     g = g.resize((gw, int(g.height * gw / g.width)), Image.LANCZOS)
+    if g.height > 1046:   # keep the 1.0 layout: name, ribbon and foot line need the room below
+        g = g.resize((int(g.width * 1046 / g.height), 1046), Image.LANCZOS)
+        gw = g.width
     gy = 330
     face.alpha_composite(g, ((W - gw) // 2, gy))
 
@@ -133,16 +144,16 @@ def front_face(grinder, size=(1600, 1900)):
 
     tracked(d, W / 2, ty + 300, "AUDIO MINCER", oswald(64, 500), CREAM, 26)
 
-    # ribbon: No. 001 · FREE EDITION
+    # ribbon: the three modes
     ry = ty + 410
     rw, rh = 620, 74
     d.rounded_rectangle([(W - rw) / 2, ry, (W + rw) / 2, ry + rh], radius=rh // 2, fill=(70, 46, 18), outline=MUSTARD, width=4)
-    tracked(d, W / 2, ry + 12, "No. 001  ·  FREE EDITION", oswald(38, 600), MUSTARD, 6)
+    tracked(d, W / 2, ry + 12, "HOLD  ·  REV  ·  ROLL", oswald(38, 600), MUSTARD, 6)
 
     # foot line
     fy = H - 150
     d.line([120, fy, W - 120, fy], fill=MUSTARD, width=3)
-    tracked(d, W / 2, fy + 22, "SUBVERSELAB  ·  BABASULTAN EDITION", oswald(40, 500), CREAM, 12)
+    tracked(d, W / 2, fy + 22, "SUBVERSELAB", oswald(40, 500), CREAM, 16)
     return face
 
 
@@ -183,11 +194,8 @@ def top_face(size=(1600, 900)):
     face = iron_texture(size, 0.35).convert("RGBA")
     d = ImageDraw.Draw(face)
     frame(d, W, H, 0, OXBLOOD, 34)
-    B = Image.open(os.path.join(ASSETS, "babasultan_B@2x.png")).convert("RGBA")
-    gold = Image.new("RGBA", B.size, (*MUSTARD, 255))
-    gold.putalpha(B.split()[3])
-    gold = gold.resize((int(B.width * 2.2), int(B.height * 2.2)), Image.LANCZOS)
-    face.alpha_composite(gold, ((W - gold.width) // 2, (H - gold.height) // 2 - 40))
+    mk = svl_mark(int(H * 0.46))
+    face.alpha_composite(mk, ((W - mk.width) // 2, (H - mk.height) // 2 - 60))
     tracked(d, W / 2, H - 170, "SUBVERSELAB", oswald(70, 600), CREAM, 30)
     return face
 

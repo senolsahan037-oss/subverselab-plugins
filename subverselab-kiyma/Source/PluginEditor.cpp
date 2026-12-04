@@ -25,13 +25,23 @@ const Point<float> kOutlet { 458.0f, 282.5f };         // left barrel face
 constexpr float kRimY = 111.0f, kFloorY = 519.0f;      // hopper rim; where the pour lands on the plinth's top surface (it spans y 502..522)
 constexpr float kRecordX = 603.0f, kRecordR = 87.5f;   // the record is 175 px, centred on the hopper mouth
 constexpr float kHopperL = 486.0f, kHopperR = 726.0f;  // the record is clipped to the hopper's inner x range
-constexpr float kRecordClipBottom = 216.0f;            // below this the body no longer covers the funnel
+// The record is drawn behind the body and clipped to x kHopperL..kHopperR above this line. Measured in body@2x.png's alpha: the rim lip is
+// fully opaque over x 486..726 for y 111.5..123.0; below it the funnel narrows (493..717 at y 128, 519..689 at y 208) while the record,
+// squashed and shaken, spans up to about 510..696, so a deeper clip showed it beside the funnel walls (owner, 4 Dec 2026). Was 216.
+constexpr float kRecordClipBottom = 120.0f;
 constexpr float kPileL = 250.0f, kPileR = 445.0f, kPileMid = 347.0f;
 constexpr float kPanelY = 620.0f;                      // knob centres
 constexpr float kPlinthX = 10.0f, kPlinthY = 470.0f;
-// The seal (mark of SubverseLab · BabaSultan Edition): a big brass medallion screwed onto the backdrop, top left (docs/UI_SPEC_v4_switches.md).
-const Rectangle<float> kSealRect { 40.0f, 40.0f, 232.0f, 232.0f };   // ONE rectangle: square, centred (156, 156). Empty = no seal.
-// The sweet-spot switch panel: a wall-mounted cast-iron panel screwed to the backdrop, top right, level with the seal (docs/UI_SPEC_v4_switches.md, v4.1).
+// The SubverseLab icon, bottom right as on every SubverseLab panel (UI signature 3; owner 3 Dec 2026 for 2.0: "standarttaki gibi"),
+// on the dark floor between the plinth's right foot and the panel, linked to the manual. Brass (kGold) like the panel's decals, with
+// a stamped shadow. The old BabaSultan Edition seal (top left) is gone (owner 14 Nov 2026).
+const Rectangle<float> kMarkRect { 986.0f, 750.0f, 48.0f, 34.0f };   // the icon's own aspect (1.41)
+// The "?" help button, top left (UI signature 4; owner 3 Dec 2026: "şalterleri az bir şey sağa kaldırıp soru işaretine biraz yer açmak"):
+// a brass stud left of the MODES panel, its centre on the line of the panels' title plates (y 61); it lays numbered markers over the panel.
+const Rectangle<float> kHelpRect { 20.0f, 44.0f, 34.0f, 34.0f };
+// The hover summary strip, bottom left (UI signature 5): one line, on the dark floor right of the plinth's left foot.
+const Rectangle<float> kSummaryRect { 168.0f, 758.0f, 780.0f, 18.0f };
+// The sweet-spot switch panel: a wall-mounted cast-iron panel screwed to the backdrop, top right, level with the old seal (docs/UI_SPEC_v4_switches.md, v4.1).
 // bolt heads: the oval recesses of the foot pads, measured in body@2x.png (95, 1052) and (810, 1052) and mapped through the body's placement
 const Point<float> kFootL { 469.2f, 498.5f }, kFootR { 737.4f, 498.5f };
 const Rectangle<float> kBankRect { 900.0f, 40.0f, 270.0f, 232.0f };
@@ -63,6 +73,19 @@ constexpr KnobDef kKnobs[8] {
     { kiymaIds::glitch, "DENSITY", 147.0f },    { kiymaIds::brutal, "REACH", 242.0f },    { kiymaIds::offset, "PATTERN", 337.0f },
     { kiymaIds::envelope, "LENGTH", 432.0f },   { kiymaIds::attack, "EDGE", 770.0f },     { kiymaIds::release, "STEPS", 865.0f },
     { kiymaIds::mix, "DRY/WET", 960.0f },       { kiymaIds::output, "OUTPUT", 1055.0f } };
+
+// 2.0: HOLD, REV, ROLL, three lever switches on a second wall panel, left under the "?" stud (owner 3 Dec 2026: "şalter olarak sol
+// tarafa soru işaretinin altına"). The same cast-iron panel and levers as the sweet spots; up = on.
+struct BtnDef { const char* id; const char* tag; float x; };
+constexpr BtnDef kBtns[3] { { kiymaIds::hold, "HOLD", 101.0f }, { kiymaIds::rev, "REV", 201.0f }, { kiymaIds::roll, "ROLL", 301.0f } };
+// owner 3 Dec 2026 ("diğer şalterlerle simetrik değil", then "soru işareti yerinde kalsın, şalterleri biraz aşağı kaydır"): the sweet-spot
+// panel's twin: same size and the same height (owner: "aynı hizada üstte"), levers in the mirror of its 1st, 3rd and 5th columns
+const Rectangle<float> kModeRect { 66.0f, 40.0f, 270.0f, 232.0f };   // 36 px right of the mirror place: room for the "?" stud
+constexpr float kModeDy = 0.0f;    // kModeRect.y - kBankRect.y
+inline float swX (int i) { return i < 5 ? kSwX[i] : kBtns[i - 5].x; }
+inline float swDy (int i) { return i < 5 ? 0.0f : kModeDy; }
+/** One mode lever's hit area and help frame: the lever's sweep, its jewel and its tag. */
+inline Rectangle<float> btnRect (int i) { return { kBtns[i].x - 24.0f, 84.0f + kModeDy, 48.0f, 170.0f }; }
 } // namespace
 
 //==============================================================================
@@ -76,10 +99,12 @@ public:
         buildPile();
         buildBigPieces();
         buildStrands();
-        seal = std::make_unique<SealHit> (*this);
-        addChildComponent (*seal);
-        seal->setBounds (kSealRect.toNearestInt());
-        seal->setVisible (! kSealRect.isEmpty());
+        markHit = std::make_unique<MarkHit> (*this);
+        addAndMakeVisible (*markHit);
+        markHit->setBounds (kMarkRect.toNearestInt());
+        helpHit = std::make_unique<HelpHit> (*this);
+        addAndMakeVisible (*helpHit);
+        helpHit->setBounds (kHelpRect.toNearestInt());
         for (int i = 0; i < 5; ++i)
         {
             swHits[(size_t) i] = std::make_unique<SwHit> (*this, i);
@@ -99,13 +124,26 @@ public:
             addAndMakeVisible (*knobs[(size_t) i]);
             knobs[(size_t) i]->setBounds ((int) (kKnobs[i].x - 36.0f), (int) (kPanelY - 36.0f), 72, 72);
         }
+        for (int i = 0; i < 3; ++i)
+        {
+            btns[(size_t) i] = std::make_unique<BtnHit> (*this, i);
+            addAndMakeVisible (*btns[(size_t) i]);
+            btns[(size_t) i]->setBounds (btnRect (i).toNearestInt());
+            auto& w = sw[(size_t) (5 + i)];
+            w.up = buttonOn (i);   // the session's state, without a flip
+            w.theta = w.from = w.to = w.up ? 0.0f : kPi;
+        }
 
         crankParam = p.apvts.getParameter (kiymaIds::crank);
         crankAtt = std::make_unique<juce::ParameterAttachment> (*crankParam, [] (float) {});
         crankShown = crankParam->convertFrom0to1 (crankParam->getValue());
+        seenRecall = proc.getRecallCount();
         rec.state = Rec::Fall;
         rec.y = -200.0f;
         setSize (kWidth, kHeight);
+        helpLayer = std::make_unique<HelpLayer> (*this);
+        addChildComponent (*helpLayer);   // on top of everything, hidden until "?" is clicked
+        helpLayer->setBounds (0, 0, kWidth, kHeight);
         startLoop();
     }
 
@@ -121,6 +159,7 @@ public:
         Stage* st = nullptr;
         void mouseEnter (const juce::MouseEvent&) override { st->wake(); }
         void mouseMove (const juce::MouseEvent&) override { st->wake(); }
+        void mouseExit (const juce::MouseEvent&) override { st->wake(); }
         void mouseDown (const juce::MouseEvent&) override { st->wake(); }
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override { st->wake(); }
     };
@@ -135,18 +174,18 @@ public:
         ticker.st = this;
         waker.st = this;
         addMouseListener (&waker, true);
-        for (auto* id : { kiymaIds::glitch, kiymaIds::brutal, kiymaIds::offset, kiymaIds::envelope, kiymaIds::attack, kiymaIds::release, kiymaIds::mix, kiymaIds::crank, kiymaIds::output })
+        for (auto* id : { kiymaIds::glitch, kiymaIds::brutal, kiymaIds::offset, kiymaIds::envelope, kiymaIds::attack, kiymaIds::release, kiymaIds::mix, kiymaIds::crank, kiymaIds::output, kiymaIds::hold, kiymaIds::rev, kiymaIds::roll })
             proc.apvts.addParameterListener (id, &paramWatch);
         startTimer30();
     }
     ~Stage() override
     {
         ticker.stopTimer();
-        for (auto* id : { kiymaIds::glitch, kiymaIds::brutal, kiymaIds::offset, kiymaIds::envelope, kiymaIds::attack, kiymaIds::release, kiymaIds::mix, kiymaIds::crank, kiymaIds::output })
+        for (auto* id : { kiymaIds::glitch, kiymaIds::brutal, kiymaIds::offset, kiymaIds::envelope, kiymaIds::attack, kiymaIds::release, kiymaIds::mix, kiymaIds::crank, kiymaIds::output, kiymaIds::hold, kiymaIds::rev, kiymaIds::roll })
             proc.apvts.removeParameterListener (id, &paramWatch);
         removeMouseListener (&waker);
     }
-    void startTimer30() { ticker.startTimer (33); }
+    void startTimer30() { if (! snapshotDriven) ticker.startTimer (33); }
 
     /** Back to animating (a mouse move, a parameter change, audio). */
     void wake()
@@ -165,7 +204,8 @@ public:
         if (idle)
         {
             // nothing is drawn while idle; this only looks at two numbers
-            if (paramWatch.changed.exchange (false) || proc.uiOutputRms.load (std::memory_order_relaxed) >= kQuietRms)
+            if (paramWatch.changed.exchange (false) || proc.uiOutputRms.load (std::memory_order_relaxed) >= kQuietRms
+                || proc.uiHolding.load (std::memory_order_relaxed) != last.holding)   // HOLD starts at a bar line, also in silence: its lamp follows
                 wake();
             return;
         }
@@ -175,7 +215,7 @@ public:
         const auto rects = frame (now);
         for (const auto& r : rects)
             repaint (r);
-        if (idle)
+        if (idle && ! snapshotDriven)
             ticker.startTimer (100);
     }
 
@@ -187,12 +227,14 @@ public:
     static Rectangle<float> recordRect() { return { kHopperL - 8.0f, 0.0f, kHopperR - kHopperL + 16.0f, kRecordClipBottom + 8.0f }; }
     static Rectangle<float> pourRect() { return { kPileL - 45.0f, kOutlet.y - 34.0f, kOutlet.x + 14.0f - (kPileL - 45.0f), kFloorY + 10.0f - (kOutlet.y - 34.0f) }; }
     static Rectangle<float> switchArea() { return { kBankRect.getX() + 8.0f, 78.0f, kBankRect.getWidth() - 16.0f, 166.0f }; }
+    static Rectangle<float> modeArea() { return { kModeRect.getX() + 8.0f, 78.0f + kModeDy, kModeRect.getWidth() - 16.0f, 166.0f }; }
 
     uint64_t switchKeyNow() const
     {
         uint64_t key = (uint64_t) (swOver + 2) * 1000003ull;
-        for (const auto& w : sw)
+        for (int i = 0; i < 5; ++i)
         {
+            const auto& w = sw[(size_t) i];
             const float age = time - w.sparkT0;
             key = key * 1315423911ull + (uint64_t) juce::roundToInt (w.theta * 4000.0f + 40000.0f) + (w.up ? 77ull : 0ull)
                   + (w.sparkT0 >= 0.0f && age >= 0.0f && age < 0.05f ? (uint64_t) (age * 1000.0f) + 1ull : 0ull);
@@ -207,6 +249,7 @@ public:
         const float dt = (float) juce::jlimit (0.001, 0.1, lastTick > 0.0 ? now - lastTick : 1.0 / 30.0);
         lastTick = now;
         step (dt);
+        glideTick();
 
         frameDriven = true;
         if (rec.state == Rec::Fall && ! fakeAudio && proc.uiOutputRms.load (std::memory_order_relaxed) < kQuietRms && proc.uiInputRms.load (std::memory_order_relaxed) < kQuietRms)
@@ -217,6 +260,10 @@ public:
             rec.vy = rec.squash = rec.depth = 0.0f;
             rec.t = 0.5f;
         }
+        {   // the hover summary, bottom left
+            const auto s = summaryNow();
+            if (s != summaryText) { summaryText = s; out.push_back (padded (kSummaryRect)); }
+        }
         if (firstFrame || layers.ps <= 0.0f)
         {
             last.crankAngle = crankAngle();
@@ -226,9 +273,13 @@ public:
             return out;
         }
         // knobs and their tags
+        {   // the "?" stud, on hover only
+            const bool helpNow = helpOver || forcedHelp;
+            if (helpNow != last.help) { out.push_back (padded (kHelpRect)); last.help = helpNow; }
+        }
         for (int i = 0; i < 8; ++i)
         {
-            const float n = knobs[(size_t) i]->norm(), f = tags[(size_t) i].f;
+            const float n = knobs[(size_t) i]->drawNorm(), f = tags[(size_t) i].f;
             if (n != last.norm[i])
                 out.push_back (padded (knobRect (i)));
             if (f != last.tagF[i] || (f > 0.0f && n != last.norm[i]))
@@ -236,12 +287,17 @@ public:
             last.norm[i] = n;
             last.tagF[i] = f;
         }
+        {   // HOLD, REV, ROLL: lit, pressed, hovered, HOLD's lamp (armed blinks until the bar line, holding is steady)
+            const auto bk = buttonKeyNow();
+            if (bk != last.btnKey) { out.push_back (padded (modeArea())); last.btnKey = bk; }
+            last.holding = proc.uiHolding.load (std::memory_order_relaxed);
+        }
         // the switches (cached image: the key says whether it was redrawn)
         const auto key = switchKeyNow();
         if (key != last.swKey) { out.push_back (padded (switchArea())); last.swKey = key; }
-        // the seal, on hover only
-        const bool sealNow = sealOver || forcedSeal;
-        if (sealNow != last.seal) { out.push_back (padded (kSealRect)); last.seal = sealNow; }
+        // the SubverseLab icon, on hover only
+        const bool markNow = markOver || forcedMark;
+        if (markNow != last.mark) { out.push_back (padded (kMarkRect)); last.mark = markNow; }
         // the record and the hopper
         const bool recVisible = rec.state != Rec::Gone;
         if (recVisible || last.recVisible) out.push_back (padded (recordRect()));
@@ -259,7 +315,7 @@ public:
             const float a = crankAngle();
             const bool moving = std::abs (a - last.crankAngle) > 1.0e-6f;
             // a turning crank (not dragged) is redrawn at 20 Hz: two ticks of every three; everything else stays at 30 Hz
-            const bool skipTurn = spinSpeed > 0.0f && ! dragging && (++crankTick % 3) == 0;
+            const bool skipTurn = ! snapshotDriven && spinSpeed > 0.0f && ! dragging && (++crankTick % 3) == 0;   // a video draws every frame
             const bool changed = ! skipTurn && (std::abs (a - last.crankAngle) > juce::degreesToRadians (0.2f) || dragging != last.crankDragging || (spinSpeed > 0.4f) != last.crankBlur);
             if (changed)
             {
@@ -281,11 +337,14 @@ public:
             gl = param (kiymaIds::glitch); br = param (kiymaIds::brutal); mx = param (kiymaIds::mix);
             crankShown = param (kiymaIds::crank);
         }
-        bool busy = (rec.state == Rec::Fall && (fakeAudio || ! quiet)) || dragging || swOver >= 0 || forcedHover >= 0 || forcedSeal || sealOver || activity > 0.002f || outActivity > 0.002f || spinSpeed > 0.0f
+        bool busy = (rec.state == Rec::Fall && (fakeAudio || ! quiet)) || dragging || swOver >= 0 || forcedHover >= 0 || forcedMark || markOver || activity > 0.002f || outActivity > 0.002f || spinSpeed > 0.0f
                     || std::abs (gl - param (kiymaIds::glitch)) > 1.0e-3f || std::abs (br - param (kiymaIds::brutal)) > 1.0e-3f || std::abs (mx - param (kiymaIds::mix)) > 1.0e-3f
                     || std::abs (crankShown - param (kiymaIds::crank)) > 1.0e-3f || ! chunks.empty() || paramWatch.changed.load (std::memory_order_relaxed);
         for (const auto& w : sw) busy = busy || w.t0 >= 0.0f;
-        for (int i = 0; i < 8 && ! busy; ++i) busy = tags[(size_t) i].f > 0.0f || tags[(size_t) i].hold > 0.0f || knobs[(size_t) i]->active();
+        for (int i = 0; i < 8 && ! busy; ++i) busy = tags[(size_t) i].f > 0.0f || tags[(size_t) i].hold > 0.0f || knobs[(size_t) i]->active() || knobs[(size_t) i]->gliding;
+        busy = busy || helpOver || forcedHelp || crankOver || summaryText.isNotEmpty();
+        for (const auto& b : btns) busy = busy || b->over || b->down;
+        busy = busy || holdArmed();   // the armed lamp blinks until the bar line
         idle = quiet && ! busy && now - quietSince >= 0.48;   // 500 ms of quiet, counted to the tick
         return out;
     }
@@ -293,8 +352,9 @@ public:
     struct LastFrame
     {
         float norm[8] {}, tagF[8] {};
-        uint64_t swKey = 0;
-        bool seal = false, recVisible = false, pour = false, crankDragging = false, crankBlur = false;
+        uint64_t swKey = 0, btnKey = 0;
+        bool holding = false;
+        bool mark = false, help = false, recVisible = false, pour = false, crankDragging = false, crankBlur = false;
         int settledN = 0, nPieces = 0, nBig = 0;
         float pile = 0.0f;
         float crankAngle = 0.0f, crankShown = 0.0f;
@@ -370,6 +430,27 @@ public:
         return st;
     }
 
+    /** Offline video (showcase): one tick of the live loop on the audio clock, exactly 1/30 s apart, never idle.
+        The real 30 Hz timer is stopped on the first call, so wall-clock time never reaches the animation. */
+    void snapshotTick()
+    {
+        if (! snapshotDriven)
+        {
+            snapshotDriven = true;
+            ticker.stopTimer();
+            snapshotNow = 1000.0;
+            lastTick = 0.0;
+            quietSince = snapshotNow;
+        }
+        snapshotNow += 1.0 / 30.0;
+        idle = false;
+        paramWatch.changed.store (false, std::memory_order_relaxed);
+        frame (snapshotNow);
+        idle = false;
+    }
+    bool snapshotDriven = false;
+    double snapshotNow = 0.0;
+
     void advance (double seconds)
     {
         const int frames = (int) std::lround (seconds * 60.0);
@@ -379,11 +460,18 @@ public:
 
     void setHover (const juce::String& id)
     {
-        forcedSeal = id == "seal";
+        forcedMark = id == "mark";
+        forcedHelp = id == "help";
+        forcedCrank = id == "crank";
+        forcedSwitch = id.startsWith ("switch") ? id.getTrailingIntValue() : -1;
         forcedHover = -1;
+        forcedBtn = -1;
         for (int i = 0; i < 8; ++i)
             if (id == kKnobs[i].id)
                 forcedHover = i;
+        for (int i = 0; i < 3; ++i)
+            if (id == kBtns[i].id)
+                forcedBtn = i;
     }
 
     //--------------------------------------------------------------------------
@@ -397,15 +485,28 @@ public:
         paintKnobs (g);
         paintTagText (g);
         if (hit (switchArea()))
-            paintSwitches (g);
+            paintSwitches (g, false);
         if (hit (recordRect()))
             paintRecord (g);
         g.setOpacity (1.0f);
-        g.drawImage (layers.front, 0, 0, kWidth, kHeight, 0, 0, layers.front.getWidth(), layers.front.getHeight());   // body and seal
-        if (! kSealRect.isEmpty() && (sealOver || forcedSeal))
+        g.drawImage (layers.front, 0, 0, kWidth, kHeight, 0, 0, layers.front.getWidth(), layers.front.getHeight());   // body and the icon
+        if (markOver || forcedMark)
+        {   // hover: the brass catches more light
+            g.setOpacity (0.35f);
+            g.drawImage (markLit, kMarkRect, juce::RectanglePlacement::stretchToFit);
+            g.setOpacity (1.0f);
+        }
+        if (hit (kHelpRect))
+            paintHelpStud (g, helpOver || forcedHelp || helpLayer->isVisible());
+        if (hit (modeArea()))
+            paintSwitches (g, true);
+        if (summaryText.isNotEmpty() && hit (kSummaryRect))
         {
-            g.setColour (juce::Colours::white.withAlpha (0.06f));
-            g.fillEllipse (kSealRect);
+            g.setFont (Theme::mono (10.0f));
+            g.setColour (Colour (0xff050403).withAlpha (0.8f));   // a dark stamp under the brass letters, 1 px down
+            g.drawText (summaryText, kSummaryRect.translated (0.0f, 1.0f), juce::Justification::centredLeft, true);
+            g.setColour (kGold.withAlpha (0.92f));
+            g.drawText (summaryText, kSummaryRect, juce::Justification::centredLeft, true);
         }
         if (hit (pourRect()))
         {
@@ -485,6 +586,168 @@ public:
         }
     }
 
+    void mouseMove (const juce::MouseEvent& e) override { crankOver = e.getPosition().toFloat().getDistanceFrom (kPivot) <= 195.0f; }
+    void mouseExit (const juce::MouseEvent&) override { crankOver = false; }
+
+    //--------------------------------------------------------------------------
+    // 2.0: knob glide (UI signature 1), double-click to the loaded preset (2), help (4), hover summary (5)
+
+    /** One 30 Hz tick of the glide: after a preset recall the drawn knobs travel 30 % of the way per tick (at least one grid step);
+        the parameter itself changed at once. A held knob does not glide. */
+    void glideTick()
+    {
+        const auto rc = proc.getRecallCount();
+        if (rc != seenRecall)
+        {
+            seenRecall = rc;
+            for (auto& k : knobs)
+                if (! k->dragging && std::abs (k->param->getValue() - k->drawnLast) > 1.0e-5f)
+                {
+                    k->shown = k->drawnLast;
+                    k->gliding = true;
+                }
+        }
+        for (auto& k : knobs)
+        {
+            if (k->gliding)
+            {
+                const float target = k->param->getValue();
+                if (k->dragging)
+                    k->gliding = false;
+                else
+                {
+                    const int n = k->param->getNumSteps();
+                    const float grid = n > 1 && n < 100000 ? 1.0f / (float) (n - 1) : 0.001f;
+                    const float d = target - k->shown;
+                    float mv = 0.3f * d;
+                    if (std::abs (mv) < grid)
+                        mv = std::copysign (std::min (std::abs (d), grid), d);
+                    k->shown += mv;
+                    if (std::abs (target - k->shown) < 1.0e-6f)
+                    {
+                        k->shown = target;
+                        k->gliding = false;
+                    }
+                }
+            }
+            k->drawnLast = k->drawNorm();
+        }
+    }
+
+    /** What a double-click sets knob i to, asked at click time: the loaded preset's value, else the factory default. */
+    float doubleClickValue (int i) const
+    {
+        auto* par = knobs[(size_t) i]->param;
+        const int lp = proc.getLoadedPreset();
+        return lp >= 0 && lp < 5 ? kiyma::kPresets[lp].v[i] : par->convertFrom0to1 (par->getDefaultValue());
+    }
+
+    float knobShown (int i) const { return knobs[(size_t) i]->drawNorm(); }
+    juce::String currentSummary() const { return summaryText; }
+    bool helpOpen() const { return helpLayer->isVisible(); }
+    void openHelp (int at) { helpLayer->open (at); }
+    void closeHelp() { helpLayer->close(); }
+    juce::Rectangle<int> helpTipBounds() const { return helpLayer->tipRect.toNearestInt(); }
+
+    static juce::String knobDescription (int i)
+    {
+        static const char* const d[8] {
+            "how many steps read another slice; 0 % plays the bar straight",
+            "how far a moved step may jump",
+            "which chop map; the same number always chops the same way",
+            "bars of the channel squeezed into one bar (more = faster and higher); changes at the next bar",
+            "rounds every cut; HARD is the raw chop",
+            "slices per bar; changes at the next bar",
+            "the untouched channel against the chop",
+            "the level after the chop" };
+        return d[juce::jlimit (0, 7, i)];
+    }
+
+    /** The one line for the bottom-left strip: the control under the pointer (or the one a snapshot forces), with its value. */
+    juce::String summaryNow() const
+    {
+        if (helpLayer->isVisible())
+            return {};
+        for (int i = 0; i < 8; ++i)
+            if (knobs[(size_t) i]->over || knobs[(size_t) i]->dragging || forcedHover == i)
+                return juce::String (kKnobs[i].tag) + " " + valueText (i) + " - " + knobDescription (i);
+        for (int i = 0; i < 3; ++i)
+            if (btns[(size_t) i]->over || forcedBtn == i)
+                return juce::String (kBtns[i].tag) + " " + buttonState (i) + " - " + buttonDescription (i);
+        const int s = swOver >= 0 ? swOver : forcedSwitch;
+        if (s >= 0 && s < 5)
+            return juce::String ("SWEET SPOT ") + kiyma::kPresets[s].name + " - "
+                   + (proc.getActivePreset() == s ? "loaded; click to drop the switch" : "click to load its settings");
+        if (helpOver || forcedHelp)
+            return "HELP - shows what each control does";
+        if (markOver || forcedMark)
+            return "MANUAL - opens the KIYMA manual in your browser";
+        if (crankOver || forcedCrank || dragging)
+        {
+            const int sh = kiyma::shuffleOf (param (kiymaIds::crank));
+            return "SHUFFLE " + (sh == 0 ? juce::String ("0") : "+" + juce::String (sh)) + " - turn the crank to re-roll the pattern; double-click it for 0";
+        }
+        return {};
+    }
+
+    // ---- HOLD, REV, ROLL ----------------------------------------------------------------------
+    bool buttonOn (int i) const { return btns[(size_t) i]->param->getValue() >= 0.5f; }
+    /** HOLD is pressed but the bar line has not come yet: its lamp blinks. */
+    bool holdArmed() const { return buttonOn (0) && ! proc.uiHolding.load (std::memory_order_relaxed); }
+    /** 0 dark, 1 dim (armed, off phase of the blink), 2 lit. */
+    int lampOf (int i) const
+    {
+        if (! buttonOn (i)) return 0;
+        if (i == 0 && holdArmed()) return std::fmod (time, 0.5f) < 0.25f ? 2 : 1;
+        return 2;
+    }
+    uint64_t buttonKeyNow() const
+    {
+        uint64_t key = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& w = sw[(size_t) (5 + i)];
+            const float age = time - w.sparkT0;
+            key = key * 1315423911ull + (uint64_t) lampOf (i) * 9ull + (btns[(size_t) i]->over || forcedBtn == i ? 3ull : 0ull)
+                  + (uint64_t) juce::roundToInt (w.theta * 4000.0f + 40000.0f) * 31ull + (w.up ? 77ull : 0ull)
+                  + (w.sparkT0 >= 0.0f && age >= 0.0f && age < 0.05f ? (uint64_t) (age * 1000.0f) + 1ull : 0ull);
+        }
+        return key;
+    }
+    juce::String buttonState (int i) const
+    {
+        if (! buttonOn (i)) return "OFF";
+        if (i == 0) return holdArmed() ? "ON (starts at the next bar line)" : "ON (holding)";
+        return "ON";
+    }
+    static juce::String buttonDescription (int i)
+    {
+        static const char* const d[3] {
+            "keeps the bars being chopped; the chop goes on cutting them until you flip it down",
+            "the moved steps play backwards; starts at the next step",
+            "a new chop map every bar, all from the same PATTERN" };
+        return d[juce::jlimit (0, 2, i)];
+    }
+
+    /** The "?" stud: a domed brass button with an engraved question mark, top left beside the MODES panel. */
+    void paintHelpStud (Graphics& g, bool lit) const
+    {
+        const auto r = kHelpRect.reduced (2.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.fillEllipse (r.translated (1.5f, 2.0f));
+        juce::ColourGradient grad (Colour (lit ? 0xfff3d27au : 0xffe2bd72u), r.getX() + r.getWidth() * 0.3f, r.getY() + r.getHeight() * 0.25f,
+                                   Colour (0xff7a5a22), r.getRight(), r.getBottom(), true);
+        g.setGradientFill (grad);
+        g.fillEllipse (r);
+        g.setColour (Colour (0xff3a2a10));
+        g.drawEllipse (r, 1.2f);
+        g.setFont (Theme::display (19.0f));
+        g.setColour (Colour (0xfff5d78c).withAlpha (0.7f));
+        g.drawText ("?", r.translated (0.0f, 0.8f), juce::Justification::centred, false);
+        g.setColour (Colour (0xff301e0a));
+        g.drawText ("?", r, juce::Justification::centred, false);
+    }
+
 private:
     static constexpr int kWidth = KiymaEditor::kWidth, kHeight = KiymaEditor::kHeight;
     static constexpr int kStrands = 26, kPieces = 640, kMaxChunks = 140, kWave = 512;
@@ -494,9 +757,10 @@ private:
     class KnobComp : public juce::Component
     {
     public:
-        KnobComp (Stage& s, int i)
+        KnobComp (Stage& s, int i) : stage (s), index (i)
         {
             param = s.proc.apvts.getParameter (kKnobs[i].id);
+            drawnLast = param->getValue();
             att = std::make_unique<juce::ParameterAttachment> (*param, [] (float) {});
             setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
             setRepaintsOnMouseActivity (false);
@@ -505,6 +769,8 @@ private:
 
         bool hitTest (int x, int y) override { return Point<float> ((float) x, (float) y).getDistanceFrom ({ 36.0f, 36.0f }) <= 36.0f; }
         float norm() const { return param->getValue(); }
+        /** The angle drawn: the parameter, or the glide towards it after a preset recall. */
+        float drawNorm() const { return gliding ? shown : param->getValue(); }
         bool active() const { return over || dragging; }
 
         void mouseEnter (const juce::MouseEvent&) override { over = true; }
@@ -513,12 +779,14 @@ private:
         void mouseDown (const juce::MouseEvent& e) override
         {
             if (e.getNumberOfClicks() >= 2)
-            {
+            {   // back to what is loaded now: the loaded preset's value, else the factory default (asked at click time)
+                gliding = false;
                 att->beginGesture();
-                att->setValueAsPartOfGesture (param->convertFrom0to1 (param->getDefaultValue()));
+                att->setValueAsPartOfGesture (stage.doubleClickValue (index));
                 att->endGesture();
                 return;
             }
+            gliding = false;
             dragging = true;
             drag.begin (norm(), e.position.y);
             lastShift = e.mods.isShiftDown();
@@ -550,6 +818,7 @@ private:
         {
             if (dragging)
                 return;
+            gliding = false;
             const int steps = param->getNumSteps();
             att->beginGesture();
             if (kiyma::isStepped (steps))
@@ -569,34 +838,224 @@ private:
     private:
         void set (float n) { att->setValueAsPartOfGesture (param->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, n))); }
 
+        Stage& stage;
+        int index;
         juce::RangedAudioParameter* param = nullptr;
         std::unique_ptr<juce::ParameterAttachment> att;
-        bool over = false, dragging = false, lastShift = false;
+        bool over = false, dragging = false, lastShift = false, gliding = false;
+        float shown = 0.0f, drawnLast = 0.0f;
         kiyma::KnobDrag drag;
         kiyma::WheelStep wheel;
         friend class Stage;
     };
 
-    /** The seal on the hopper: a hand cursor, a slight brighten, a tooltip, and a click that opens the SubverseLab site. */
-    class SealHit : public juce::Component, public juce::SettableTooltipClient
+    /** The SubverseLab icon (UI signature 3): a hand cursor, a slight brighten, a tooltip, and a click that opens the KIYMA
+        manual. The panel's only outbound link (owner 14 Nov 2026). */
+    class MarkHit : public juce::Component, public juce::SettableTooltipClient
     {
     public:
-        explicit SealHit (Stage& s) : stage (s)
+        static constexpr const char* kManualUrl = "https://subverselab.com/plugins/kiyma/manual";
+        explicit MarkHit (Stage& s) : stage (s)
         {
             setMouseCursor (juce::MouseCursor::PointingHandCursor);
-            setTooltip (juce::String::fromUTF8 ("SubverseLab \xc2\xb7 BabaSultan Edition"));
-            setTitle ("SubverseLab");
+            setTooltip ("Manual");
+            setTitle ("SubverseLab manual");
         }
-        bool hitTest (int x, int y) override { const float r = 0.5f * (float) getWidth(); return Point<float> ((float) x, (float) y).getDistanceFrom ({ r, r }) <= r; }
-        void mouseEnter (const juce::MouseEvent&) override { stage.sealOver = true; }
-        void mouseExit (const juce::MouseEvent&) override { stage.sealOver = false; }
+        void mouseEnter (const juce::MouseEvent&) override { stage.markOver = true; }
+        void mouseExit (const juce::MouseEvent&) override { stage.markOver = false; }
         void mouseUp (const juce::MouseEvent& e) override
         {
-            if (e.mouseWasClicked() && hitTest (e.x, e.y))
-                juce::URL ("https://subverselab.com").launchInDefaultBrowser();
+            if (e.mouseWasClicked() && getLocalBounds().contains (e.getPosition()))
+                juce::URL (kManualUrl).launchInDefaultBrowser();
         }
     private:
         Stage& stage;
+    };
+
+    /** The "?" stud: toggles the help layer. */
+    class HelpHit : public juce::Component
+    {
+    public:
+        explicit HelpHit (Stage& s) : stage (s)
+        {
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            setTitle ("Help");
+        }
+        bool hitTest (int x, int y) override { return Point<float> ((float) x, (float) y).getDistanceFrom (getLocalBounds().toFloat().getCentre()) <= 17.0f; }
+        void mouseEnter (const juce::MouseEvent&) override { stage.helpOver = true; }
+        void mouseExit (const juce::MouseEvent&) override { stage.helpOver = false; }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (e.mouseWasClicked() && getLocalBounds().contains (e.getPosition()))
+                stage.helpLayer->isVisible() ? stage.helpLayer->close() : stage.helpLayer->open (0);
+        }
+    private:
+        Stage& stage;
+    };
+
+    /** HOLD, REV or ROLL: a click flips the lever (one undoable gesture); the Stage draws it. */
+    class BtnHit : public juce::Component
+    {
+    public:
+        BtnHit (Stage& s, int i) : stage (s), index (i)
+        {
+            param = s.proc.apvts.getParameter (kBtns[i].id);
+            att = std::make_unique<juce::ParameterAttachment> (*param, [] (float) {});
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            setRepaintsOnMouseActivity (false);
+            setTitle (kBtns[i].tag);
+        }
+        void mouseEnter (const juce::MouseEvent&) override { over = true; }
+        void mouseExit (const juce::MouseEvent&) override { over = false; }
+        void mouseDown (const juce::MouseEvent&) override   // a flip, like the sweet spots: up = on
+        {
+            att->setValueAsCompleteGesture (param->getValue() >= 0.5f ? 0.0f : 1.0f);
+        }
+    private:
+        Stage& stage;
+        int index;
+        juce::RangedAudioParameter* param = nullptr;
+        std::unique_ptr<juce::ParameterAttachment> att;
+        bool over = false, down = false;
+        friend class Stage;
+    };
+
+    /** Help (UI signature 4): numbered brass markers over the panel and one popover at a time beside its control. Drawn over the
+        panel; the window never changes size. A marker or the arrow keys pick a popover; Escape, the "?" stud or a click anywhere
+        else closes it. */
+    class HelpLayer : public juce::Component
+    {
+    public:
+        struct Entry { const char* title; const char* text; Rectangle<float> target; bool markerBelow = false; };
+
+        explicit HelpLayer (Stage& s) : stage (s)
+        {
+            setWantsKeyboardFocus (true);
+            setTitle ("Help layer");
+            const auto knob = [] (int i) { return Rectangle<float> (kKnobs[i].x - 44.0f, kPanelY - 44.0f, 88.0f, 88.0f); };
+            entries = {
+                { "SWEET SPOTS", "Five ready settings. Flip a switch to load one: the knobs travel to its values. The switch drops by itself when you move a knob.", kBankRect },
+                { "DENSITY", "How many of the steps read another slice of the material. 0 % plays the bar straight, 100 % moves every step. A change starts at the next step.", knob (0) },
+                { "REACH", "How far a moved step may jump, from 1 to 16 steps.", knob (1) },
+                { "PATTERN", "Which chop map is used. The same pattern always chops the same way, so a take can be repeated exactly.", knob (2) },
+                { "LENGTH", "How many bars of the channel are squeezed into one bar: 1/2 plays at half speed (an octave down), 4 plays four times as fast. KIYMA chops what it has already heard, so the chop starts once that many bars have passed. A change starts at the next bar.", knob (3) },
+                { "EDGE", "Rounds every cut, up to 10 ms. HARD is the raw chop, clicks and all.", knob (4) },
+                { "STEPS", "How many slices a bar is cut into: 8, 16 or 32. A change starts at the next bar.", knob (5) },
+                { "DRY/WET", "The untouched channel against the chop.", knob (6) },
+                { "OUTPUT", "The level after the chop, -24 to +6 dB.", knob (7) },
+                { "SHUFFLE", "The crank. Turn it to re-roll the pattern while the music plays. Double-click it to go back to 0.", { 630.0f, 250.0f, 260.0f, 175.0f }, true },
+                { "HOLD", "Keeps what KIYMA is chopping. Flip it up and at the next bar line the bars it is reading are held: the chop goes on cutting those same bars, whatever the track plays next, until you flip it down. The lamp blinks while it waits for the bar line and stays lit while it holds.", btnRect (0).withTrimmedTop (2.0f) },
+                { "REV", "The moved steps play backwards. Steps that stay in place play forwards, so the bar keeps its pulse. Starts at the next step.", btnRect (1).withTrimmedTop (2.0f) },
+                { "ROLL", "A new chop map every bar, all from the chosen PATTERN. The chop never repeats, yet the same take chops the same way every time it is played.", btnRect (2).withTrimmedTop (2.0f) },
+                { "MANUAL", "The SubverseLab icon opens the full KIYMA manual in your browser.", kMarkRect.expanded (4.0f) } };
+        }
+
+        void open (int at)
+        {
+            current = juce::jlimit (0, (int) entries.size() - 1, at);
+            setVisible (true);
+            toFront (true);
+            layout();
+            repaint();
+            if (isShowing()) grabKeyboardFocus();
+            stage.repaint();
+        }
+        void close()
+        {
+            setVisible (false);
+            stage.repaint();
+        }
+
+        Rectangle<float> markerRect (int i) const
+        {
+            const auto& t = entries[(size_t) i].target;
+            const float y = entries[(size_t) i].markerBelow ? t.getBottom() - 2.0f : t.getY() + 2.0f;   // the crank's marker sits low, away from the switch panel
+            return Rectangle<float> (22.0f, 22.0f).withCentre ({ t.getRight() - 2.0f, y }).constrainedWithin (getLocalBounds().toFloat().reduced (4.0f));
+        }
+
+        void paint (Graphics& g) override
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.fillAll();
+            const auto& e = entries[(size_t) current];
+            g.setColour (kGold.withAlpha (0.9f));
+            g.drawRoundedRectangle (e.target.reduced (1.0f), 8.0f, 1.6f);
+            g.setFont (Theme::mono (10.0f));
+            for (int i = 0; i < (int) entries.size(); ++i)
+            {
+                const auto m = markerRect (i);
+                g.setColour (juce::Colours::black.withAlpha (0.6f));
+                g.fillEllipse (m.translated (1.0f, 1.5f));
+                g.setColour (i == current ? Colour (0xfff3d27a) : Colour (0xffb0863c));
+                g.fillEllipse (m);
+                g.setColour (Colour (0xff301e0a));
+                g.drawEllipse (m, 1.0f);
+                g.drawText (juce::String (i + 1), m, juce::Justification::centred, false);
+            }
+            // the popover: a dark enamel plate with a brass rim
+            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.fillRoundedRectangle (tipRect.translated (2.0f, 3.0f), 6.0f);
+            g.setColour (Colour (0xf2171311));
+            g.fillRoundedRectangle (tipRect, 6.0f);
+            g.setColour (kGold.withAlpha (0.85f));
+            g.drawRoundedRectangle (tipRect, 6.0f, 1.4f);
+            g.setColour (kGold);
+            g.setFont (Theme::mono (11.0f));
+            g.drawText (juce::String (current + 1) + ". " + e.title, tipRect.reduced (14.0f, 0.0f).withTrimmedTop (10.0f).withHeight (16.0f), juce::Justification::centredLeft, false);
+            g.setColour (Theme::cream.withAlpha (0.92f));
+            body.draw (g);
+            g.setColour (kGold.withAlpha (0.6f));
+            g.setFont (Theme::mono (9.0f));
+            g.drawText ("< >  " + juce::String (current + 1) + " / " + juce::String ((int) entries.size()) + "    ESC closes",
+                        tipRect.reduced (14.0f, 0.0f).withTrimmedBottom (8.0f).removeFromBottom (14.0f), juce::Justification::centredLeft, false);
+        }
+
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            const auto p = e.position;
+            for (int i = 0; i < (int) entries.size(); ++i)
+                if (markerRect (i).expanded (3.0f).contains (p)) { open (i); return; }
+            if (tipRect.contains (p)) { open ((current + 1) % (int) entries.size()); return; }
+            if (kHelpRect.contains (p)) { close(); return; }   // the stud is under this layer: the same click closes
+            close();
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k == juce::KeyPress::escapeKey) { close(); return true; }
+            if (k == juce::KeyPress::rightKey || k == juce::KeyPress::downKey || k == juce::KeyPress::tabKey) { open ((current + 1) % (int) entries.size()); return true; }
+            if (k == juce::KeyPress::leftKey || k == juce::KeyPress::upKey) { open ((current + (int) entries.size() - 1) % (int) entries.size()); return true; }
+            return false;
+        }
+
+        Rectangle<float> tipRect;
+
+    private:
+        void layout()
+        {
+            const auto& e = entries[(size_t) current];
+            constexpr float w = 330.0f;
+            body.clear();
+            body.addJustifiedText (Theme::mono (10.0f), e.text, 0.0f, 0.0f, w - 28.0f, juce::Justification::left, 4.0f);
+            const float textH = body.getBoundingBox (0, -1, true).getHeight();
+            const float h = 10.0f + 16.0f + 8.0f + textH + 10.0f + 14.0f + 8.0f;
+            // beside the control: above it if there is room, else below, else to the left; always inside the panel
+            const auto bounds = getLocalBounds().toFloat().reduced (10.0f);
+            Rectangle<float> r (w, h);
+            if (e.target.getY() - h - 14.0f >= bounds.getY())
+                r.setCentre (e.target.getCentreX(), e.target.getY() - 14.0f - h * 0.5f);
+            else if (e.target.getBottom() + 14.0f + h <= bounds.getBottom())
+                r.setCentre (e.target.getCentreX(), e.target.getBottom() + 14.0f + h * 0.5f);
+            else
+                r.setCentre (e.target.getX() - 14.0f - w * 0.5f, e.target.getCentreY());
+            tipRect = r.constrainedWithin (bounds);
+            body.moveRangeOfGlyphs (0, -1, tipRect.getX() + 14.0f, tipRect.getY() + 10.0f + 16.0f + 8.0f + Theme::mono (10.0f).getAscent());
+        }
+
+        Stage& stage;
+        std::vector<Entry> entries;
+        int current = 0;
+        juce::GlyphArrangement body;
     };
 
     /** One lever switch's hit area: click raises it (recall) or drops it (no preset). */
@@ -649,8 +1108,20 @@ private:
         knobImg = loadPng (BinaryData::knob2x_png, BinaryData::knob2x_pngSize);
         plinthImg = loadPng (BinaryData::plinth2x_png, BinaryData::plinth2x_pngSize);
         boardImg = loadPng (BinaryData::backdrop2x_jpg, BinaryData::backdrop2x_jpgSize);
-        sealImg = loadPng (BinaryData::seal2x_png, BinaryData::seal2x_pngSize);
-        bImg = loadPng (BinaryData::babasultan_B2x_png, BinaryData::babasultan_B2x_pngSize);
+        {   // the SubverseLab icon (brand kit art), tinted: brass for the face, near-black for the stamped shadow, a lighter brass for hover
+            const auto m = loadPng (BinaryData::mark_cream_png, BinaryData::mark_cream_pngSize);
+            auto tint = [&m] (Colour c)
+            {
+                Image t (Image::ARGB, m.getWidth(), m.getHeight(), true);
+                for (int y = 0; y < m.getHeight(); ++y)
+                    for (int x = 0; x < m.getWidth(); ++x)
+                        t.setPixelAt (x, y, c.withAlpha (m.getPixelAt (x, y).getFloatAlpha()));
+                return t;
+            };
+            markImg = tint (kGold);
+            markShadow = tint (Colour (0xff0b0806));
+            markLit = tint (Colour (0xfff3d27a));
+        }
 
         grinderShadow = Image (Image::ARGB, 2 * 380, 2 * 80, true);
         {
@@ -668,20 +1139,17 @@ private:
             s2.setColour (juce::Colours::black.withAlpha (0.55f));
             s2.fillRoundedRectangle (34.0f, 37.0f, r.getWidth(), r.getHeight(), 5.0f);
             blurImage (bankShadow, 9.0f);
-        }
-        {   // the seal's drop shadow on the board: offset (+4, +7), blur 9, 55 % black, on a canvas 60 px bigger than the seal
-            const float cv = kSealRect.getWidth() + 60.0f;
-            sealShadow = Image (Image::ARGB, juce::jmax (2, juce::roundToInt (2.0f * cv)), juce::jmax (2, juce::roundToInt (2.0f * cv)), true);
-            Graphics sh (sealShadow);
-            sh.addTransform (AffineTransform::scale (2.0f));
-            sh.setColour (juce::Colours::black.withAlpha (0.55f));
-            sh.fillEllipse (Rectangle<float> (kSealRect.getWidth(), kSealRect.getWidth()).withCentre ({ cv * 0.5f + 4.0f, cv * 0.5f + 7.0f }));
-            blurImage (sealShadow, 18.0f);
+            const auto& m = kModeRect;
+            modeShadow = Image (Image::ARGB, juce::roundToInt (m.getWidth() + 60.0f), juce::roundToInt (m.getHeight() + 60.0f), true);
+            Graphics s3 (modeShadow);
+            s3.setColour (juce::Colours::black.withAlpha (0.55f));
+            s3.fillRoundedRectangle (34.0f, 37.0f, m.getWidth(), m.getHeight(), 5.0f);
+            blurImage (modeShadow, 9.0f);
         }
     }
 
     /** Everything that never moves, rendered once per pixel scale (on resize or a display change): the back layer is backdrop, light,
-        plinth, panel paint, tag plates and the grinder's contact shadow; the front layer is the body and the seal. */
+        plinth, panel paint, tag plates and the grinder's contact shadow; the front layer is the body and the SubverseLab icon. */
     void ensureLayers (float ps)
     {
         ps = std::max (1.0f, std::round (ps * 4.0f) / 4.0f);
@@ -828,53 +1296,14 @@ private:
         // the grinder is bolted to the plate: a washer and a hex bolt head in each foot pad's oval recess
         for (const auto& c : { kFootL, kFootR })
             footBolt (g, c, 1.0f, true);
-        if (kSealRect.isEmpty())
-            return;
-        // the seal: contact shadow, the medallion as rendered (not redrawn), and a still, faint sheen at the top left
-        const auto c = kSealRect.getCentre();
-        const float f = kSealRect.getWidth() / 104.0f;   // the sheen was designed for a 104 px seal
-        const float cvs = kSealRect.getWidth() + 60.0f;
-        g.setOpacity (1.0f);   // drawImage takes its opacity from the current colour's alpha: footBolt above left a translucent one
-        g.drawImage (sealShadow, c.x - cvs * 0.5f, c.y - cvs * 0.5f, cvs, cvs, 0, 0, sealShadow.getWidth(), sealShadow.getHeight());
-        g.drawImage (sealImg, kSealRect.getX(), kSealRect.getY(), kSealRect.getWidth(), kSealRect.getHeight(), 0, 0, sealImg.getWidth(), sealImg.getHeight());
-        g.saveState();
-        Path disc;
-        disc.addEllipse (kSealRect);
-        g.reduceClipRegion (disc);
-        const Point<float> sheen { c.x - 18.0f * f, c.y - 20.0f * f };
-        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.06f), sheen.x, sheen.y, juce::Colours::white.withAlpha (0.0f), sheen.x + 38.0f * f, sheen.y + 18.0f * f, true));
-        g.fillEllipse (Rectangle<float> (76.0f * f, 44.0f * f).withCentre (sheen));
-        g.restoreState();
-        {   // a faint warm rim light on the upper-left edge, from the light pool (the medallion's rim is at about 0.94 of the artwork's half size)
-            const float rr = kSealRect.getWidth() * 0.5f * 0.945f;
-            for (const auto& arcSpec : { std::tuple<float, float, float, float> { rr - 1.0f, 262.0f, 340.0f, 0.30f }, { rr - 3.0f, 275.0f, 328.0f, 0.16f } })
-            {
-                Path arc;
-                arc.addCentredArc (c.x, c.y, std::get<0> (arcSpec), std::get<0> (arcSpec), 0.0f, juce::degreesToRadians (std::get<1> (arcSpec)), juce::degreesToRadians (std::get<2> (arcSpec)), true);
-                g.setColour (Colour (0xffffcf8a).withAlpha (std::get<3> (arcSpec)));
-                g.strokePath (arc, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            }
-        }
-        {   // four slotted brass screw heads (r 4) at 45, 135, 225 and 315 degrees on the rim, radius 108, each slot at a fixed random angle
-            Rand rn (1923u);
-            for (int k = 0; k < 4; ++k)
-            {
-                const float a = juce::degreesToRadians (45.0f + 90.0f * (float) k), rad = 108.0f * kSealRect.getWidth() / 232.0f;
-                const Point<float> sc { c.x + std::cos (a) * rad, c.y + std::sin (a) * rad };
-                g.setColour (juce::Colours::black.withAlpha (0.5f));
-                g.fillEllipse (Rectangle<float> (8.0f, 8.0f).withCentre (sc + Point<float> (1.2f, 1.8f)));
-                g.setGradientFill (juce::ColourGradient (Colour (0xffeacc86), sc.x - 1.6f, sc.y - 1.8f, Colour (0xff6b4a1c), sc.x + 3.0f, sc.y + 3.5f, true));
-                g.fillEllipse (Rectangle<float> (8.0f, 8.0f).withCentre (sc));
-                g.setColour (Colour (0xff46300f));
-                g.drawEllipse (Rectangle<float> (8.0f, 8.0f).withCentre (sc), 0.8f);
-                const float sa = rn.range (0.0f, kPi);
-                g.setColour (Colour (0xff24180a));
-                g.drawLine (sc.x - std::cos (sa) * 3.2f, sc.y - std::sin (sa) * 3.2f, sc.x + std::cos (sa) * 3.2f, sc.y + std::sin (sa) * 3.2f, 1.1f);
-            }
-        }
+        // the SubverseLab icon, stamped in brass on the backdrop like the panel's decals: a dark shadow 1 px down-right, then the brass
+        g.setOpacity (0.85f);
+        g.drawImage (markShadow, kMarkRect.translated (1.0f, 1.5f), juce::RectanglePlacement::stretchToFit);
+        g.setOpacity (1.0f);
+        g.drawImage (markImg, kMarkRect, juce::RectanglePlacement::stretchToFit);
     }
 
-    /** Gold dial ticks, knob recesses, the KIYMA decal, brass tags and the maker's plate, painted onto the panel. */
+    /** Gold dial ticks, knob recesses, the KIYMA decal, brass tags, painted onto the panel. */
     void paintPanelPaint (Graphics& g)
     {
         for (int i = 0; i < 8; ++i)
@@ -900,8 +1329,7 @@ private:
 
         for (int i = 0; i < 8; ++i)
             paintTagPlate (g, kKnobs[i].x, i);
-
-        paintMakersPlate (g);
+        // 2.0: the maker's plate ("No. 001 FREE EDITION") is gone (HOLD, REV, ROLL are levers on the left wall panel)
     }
 
     void paintLogo (Graphics& g)
@@ -1035,20 +1463,34 @@ private:
         pinstripe frame inset 8 px, four hex bolts, a drop shadow on the board like the seal's and a warm rim light on the upper left. */
     void paintBankPanel (Graphics& g)
     {
-        const auto r = kBankRect;
+        juce::String sweet[5];
+        float sx[5];
+        for (int i = 0; i < 5; ++i) { sweet[i] = kiyma::kPresets[i].name; sx[i] = kSwX[i]; }
+        paintWallPanel (g, kBankRect, bankShadow, "SWEET SPOTS", 150.0f, sx, sweet, 5, 31u, 700u);
+        juce::String modes[3];
+        float mx3[3];
+        for (int i = 0; i < 3; ++i) { modes[i] = kBtns[i].tag; mx3[i] = kBtns[i].x; }
+        paintWallPanel (g, kModeRect, modeShadow, "MODES", 150.0f, mx3, modes, 3, 37u, 720u);
+    }
+
+    void paintWallPanel (Graphics& g, Rectangle<float> r, const Image& shadow, const juce::String& title, float titleW,
+                         const float* xs, const juce::String* labels, int n, uint32_t titleSeed, uint32_t tagSeed)
+    {
+        const float dy = r.getY() - kBankRect.getY();
         g.setOpacity (1.0f);   // drop shadow on the board: offset (+4, +7), blur 9, 55 % (built once, in loadAssets)
-        g.drawImage (bankShadow, r.getX() - 30.0f, r.getY() - 30.0f, r.getWidth() + 60.0f, r.getHeight() + 60.0f, 0, 0, bankShadow.getWidth(), bankShadow.getHeight());
-        // face: the plinth's interior texture (2x section x 910.., rows 200..430 = 270 x 115 logical, chosen for the fewest chips), used twice,
+        g.drawImage (shadow, r.getX() - 30.0f, r.getY() - 30.0f, r.getWidth() + 60.0f, r.getHeight() + 60.0f, 0, 0, shadow.getWidth(), shadow.getHeight());
+        // face: the plinth's interior texture (2x section x 910.., rows 200..430 = 116 logical rows, chosen for the fewest chips), used twice,
         // the second copy mirrored top to bottom, so 232 px are covered with no stretching
+        const int x0 = juce::roundToInt (r.getX()), y0 = juce::roundToInt (r.getY()), w = juce::roundToInt (r.getWidth());
         g.saveState();
         Path clip;
         clip.addRoundedRectangle (r, 5.0f);
         g.reduceClipRegion (clip);
         g.setOpacity (1.0f);
-        g.drawImage (plinthImg, 900, 40, 270, 116, 910, 200, 540, 232);
+        g.drawImage (plinthImg, x0, y0, w, 116, 910, 200, 2 * w, 232);
         g.saveState();
-        g.addTransform (AffineTransform::scale (1.0f, -1.0f, 0.0f, 156.0f));   // the same strip mirrored about y = 156, covering 156..272
-        g.drawImage (plinthImg, 900, 40, 270, 116, 910, 200, 540, 232);
+        g.addTransform (AffineTransform::scale (1.0f, -1.0f, 0.0f, r.getY() + 116.0f));   // the same strip mirrored, covering the lower half
+        g.drawImage (plinthImg, x0, y0, w, 116, 910, 200, 2 * w, 232);
         g.restoreState();
         g.restoreState();
         g.setColour (juce::Colours::black.withAlpha (0.6f));
@@ -1068,26 +1510,39 @@ private:
                                     Point<float> (r.getX() + 10.0f, r.getBottom() - 10.0f), Point<float> (r.getRight() - 10.0f, r.getBottom() - 10.0f) })
             hexBolt (g, corner, 5.2f);
 
-        gland (g, { 1010.0f, 272.0f });
-        gland (g, { 1060.0f, 272.0f });
-        paintBrassPlate (g, Rectangle<float> (150.0f, 18.0f).withCentre ({ 1035.0f, 61.0f }), "SWEET SPOTS", 9.0f, 31u, 8.0f, 4.5f);
-        for (int i = 0; i < 5; ++i)
+        for (const auto& c : cableEnds (r))
+            gland (g, c.first);
+        paintBrassPlate (g, Rectangle<float> (titleW, 18.0f).withCentre ({ r.getCentreX(), 61.0f + dy }), title, 9.0f, titleSeed, 8.0f, 4.5f);
+        const float py = kSwPivotY + dy;
+        for (int i = 0; i < n; ++i)
         {
-            const float x = kSwX[i];
+            const float x = xs[i];
             // escutcheon: a round brass plate (r 17) with a dark hole and a fine ring line
             g.setColour (juce::Colours::black.withAlpha (0.5f));
-            g.fillEllipse (Rectangle<float> (34.0f, 34.0f).withCentre ({ x + 2.0f, kSwPivotY + 3.5f }));
-            g.setGradientFill (juce::ColourGradient (Colour (0xffeacc86), x - 8.0f, kSwPivotY - 9.0f, Colour (0xff7a5a22), x + 11.0f, kSwPivotY + 12.0f, true));
-            g.fillEllipse (Rectangle<float> (34.0f, 34.0f).withCentre ({ x, kSwPivotY }));
+            g.fillEllipse (Rectangle<float> (34.0f, 34.0f).withCentre ({ x + 2.0f, py + 3.5f }));
+            g.setGradientFill (juce::ColourGradient (Colour (0xffeacc86), x - 8.0f, py - 9.0f, Colour (0xff7a5a22), x + 11.0f, py + 12.0f, true));
+            g.fillEllipse (Rectangle<float> (34.0f, 34.0f).withCentre ({ x, py }));
             g.setColour (Colour (0xff4d3a12));
-            g.drawEllipse (Rectangle<float> (34.0f, 34.0f).withCentre ({ x, kSwPivotY }), 1.0f);
+            g.drawEllipse (Rectangle<float> (34.0f, 34.0f).withCentre ({ x, py }), 1.0f);
             g.setColour (Colour (0xff4d3a12).withAlpha (0.6f));
-            g.drawEllipse (Rectangle<float> (25.0f, 25.0f).withCentre ({ x, kSwPivotY }), 0.6f);
+            g.drawEllipse (Rectangle<float> (25.0f, 25.0f).withCentre ({ x, py }), 0.6f);
             g.setColour (Colour (0xff0c0b0a));
-            g.fillEllipse (Rectangle<float> (12.0f, 12.0f).withCentre ({ x, kSwPivotY }));
-            const juce::String label = kiyma::kPresets[i].name;
-            paintBrassPlate (g, Rectangle<float> (46.0f, 16.0f).withCentre ({ x, kSwTagY }), label, label.length() > 6 ? 7.5f : 8.0f, (uint32_t) (700 + i), 3.4f, 2.6f);
+            g.fillEllipse (Rectangle<float> (12.0f, 12.0f).withCentre ({ x, py }));
+            const juce::String& label = labels[i];
+            paintBrassPlate (g, Rectangle<float> (46.0f, 16.0f).withCentre ({ x, kSwTagY + dy }), label, label.length() > 6 ? 7.5f : 8.0f, tagSeed + (uint32_t) i, 3.4f, 2.6f);
         }
+    }
+
+    /** The two cables of a wall panel: from its glands on the lower edge down behind the plinth (each lands as far inside its end of
+        the plinth as the other). */
+    static std::array<std::pair<Point<float>, Point<float>>, 2> cableEnds (Rectangle<float> r)
+    {
+        if (r == kBankRect)
+            return { { { { 1010.0f, 272.0f }, { 1058.0f, 560.0f } }, { { 1060.0f, 272.0f }, { 1108.0f, 560.0f } } } };
+        auto m = cableEnds (kBankRect);   // the modes panel: the sweet spots' cables mirrored about x 600
+        const float dx = r.getX() - 30.0f;   // from the mirror place
+        for (auto& c : m) { c.first.x = 1200.0f - c.first.x + dx; c.second.x = 1200.0f - c.second.x + dx; c.first.y = r.getBottom(); }
+        return m;
     }
 
     /** A brass gland (cable entry) on the panel's lower edge. */
@@ -1113,12 +1568,14 @@ private:
         short darker gradient just above its back edge makes them read as going behind. Right of x 1000 everywhere. */
     void paintCables (Graphics& g)
     {
-        struct Cable { Point<float> a, b; };
-        const Cable cables[2] { { { 1010.0f, 272.0f }, { 1058.0f, 560.0f } }, { { 1060.0f, 272.0f }, { 1108.0f, 560.0f } } };
+        struct Cable { Point<float> a, b; float side; };
+        std::vector<Cable> cables;
+        for (const auto& c : cableEnds (kBankRect)) cables.push_back ({ c.first, c.second, 1.0f });
+        for (const auto& c : cableEnds (kModeRect)) cables.push_back ({ c.first, c.second, -1.0f });
         for (const auto& cb : cables)
         {
             const Point<float> p0 = cb.a + Point<float> (0.0f, 6.0f), p3 = cb.b;
-            const Point<float> p1 = p0 + Point<float> (-4.0f, 170.0f), p2 = p3 + Point<float> (-2.0f, -120.0f);
+            const Point<float> p1 = p0 + Point<float> (-4.0f * cb.side, 170.0f), p2 = p3 + Point<float> (-2.0f * cb.side, -120.0f);
             auto at = [&] (float t) { const float v = 1.0f - t; return p0 * (v * v * v) + p1 * (3.0f * v * v * t) + p2 * (3.0f * v * t * t) + p3 * (t * t * t); };
             std::vector<Point<float>> pts;
             for (int i = 0; i <= 200; ++i) pts.push_back (at ((float) i / 200.0f));
@@ -1155,7 +1612,7 @@ private:
             g.strokePath (path, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), AffineTransform::translation (-1.6f, -0.4f));
             {   // occlusion: darker toward the plinth's back edge (its top surface starts at y 502), so the cable goes behind it rather than being cut off
                 g.saveState();
-                g.reduceClipRegion (Rectangle<int> (1000, 478, 140, 30));
+                g.reduceClipRegion (Rectangle<int> ((int) std::min (cb.a.x, cb.b.x) - 20, 478, 140, 30));
                 g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.0f), 0.0f, 480.0f, juce::Colours::black.withAlpha (0.78f), 0.0f, 504.0f, false));
                 g.strokePath (path, juce::PathStrokeType (8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 g.restoreState();
@@ -1187,6 +1644,9 @@ private:
                     startFlip (i, i == ap);   // the one that was up drops at the same moment: the interlock
             shownPreset = ap;
         }
+        for (int i = 0; i < 3; ++i)
+            if (buttonOn (i) != sw[(size_t) (5 + i)].up)
+                startFlip (5 + i, buttonOn (i));
         const float over = juce::degreesToRadians (kOvershootDeg);
         for (auto& w : sw)
         {
@@ -1213,56 +1673,60 @@ private:
     }
 
     /** The switches change only when one flips, is hovered or sparks, so they are drawn into a cached image and redrawn only then. */
-    void paintSwitches (Graphics& g)
+    void paintSwitches (Graphics& g, bool modes)
     {
-        const uint64_t key = switchKeyNow();
+        const uint64_t key = modes ? buttonKeyNow() : switchKeyNow();
         const float ps = layers.ps;
-        const Rectangle<float> area = switchArea();
-        if (key != switchKey || ! switchImg.isValid() || std::abs (ps - switchPs) > 0.01f)
+        const Rectangle<float> area = modes ? modeArea() : switchArea();
+        auto& img = modes ? modeImg : switchImg;
+        auto& k = modes ? modeKey : switchKey;
+        auto& kps = modes ? modePs : switchPs;
+        if (key != k || ! img.isValid() || std::abs (ps - kps) > 0.01f)
         {
-            switchKey = key;
-            switchPs = ps;
-            switchImg = Image (Image::ARGB, juce::roundToInt (area.getWidth() * ps), juce::roundToInt (area.getHeight() * ps), true);
-            Graphics gi (switchImg);
+            k = key;
+            kps = ps;
+            img = Image (Image::ARGB, juce::roundToInt (area.getWidth() * ps), juce::roundToInt (area.getHeight() * ps), true);
+            Graphics gi (img);
             gi.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
             gi.addTransform (AffineTransform::translation (-area.getX(), -area.getY()).scaled (ps));
-            paintSwitchesInto (gi);
+            paintSwitchesInto (gi, modes ? 5 : 0, modes ? 8 : 5);
         }
         g.setOpacity (1.0f);
-        g.drawImage (switchImg, area.getX(), area.getY(), area.getWidth(), area.getHeight(), 0, 0, switchImg.getWidth(), switchImg.getHeight());
+        g.drawImage (img, area.getX(), area.getY(), area.getWidth(), area.getHeight(), 0, 0, img.getWidth(), img.getHeight());
     }
 
-    void paintSwitchesInto (Graphics& g)
+    void paintSwitchesInto (Graphics& g, int from, int to)
     {
-        for (int i = 0; i < 5; ++i)
+        for (int i = from; i < to; ++i)
         {
             auto& w = sw[(size_t) i];
-            const float x = kSwX[i], theta = w.theta, ct = std::cos (theta), st = std::sin (theta), ast = std::abs (st);
+            const float x = swX (i), dy = swDy (i), theta = w.theta, ct = std::cos (theta), st = std::sin (theta), ast = std::abs (st);
             const bool active = w.up;
-            const bool hover = swOver == i;
+            const bool hover = i < 5 ? swOver == i : (btns[(size_t) (i - 5)]->over || forcedBtn == i - 5);
+            const bool jewelOn = i < 5 ? active : lampOf (i - 5) == 2;   // HOLD's jewel blinks until the bar line, then stays lit
             // pilot jewel (r 6) above the lever
             {
-                const Point<float> jc { x, kSwJewelY };
+                const Point<float> jc { x, kSwJewelY + dy };
                 g.setColour (juce::Colours::black.withAlpha (0.45f));
                 g.fillEllipse (Rectangle<float> (15.0f, 15.0f).withCentre (jc + Point<float> (1.2f, 1.8f)));   // its seat
-                if (active)
+                if (jewelOn)
                 {
                     g.setGradientFill (juce::ColourGradient (Colour (0xffff3a1a).withAlpha (0.35f + (hover ? 0.08f : 0.0f)), jc.x, jc.y, Colour (0xffff3a1a).withAlpha (0.0f), jc.x + 16.0f, jc.y, true));
                     g.fillEllipse (Rectangle<float> (32.0f, 32.0f).withCentre (jc));
                 }
                 Path facet;
                 facet.addPolygon (jc, 6, 6.0f, 0.5f);
-                g.setGradientFill (active ? juce::ColourGradient (Colour (0xffffb09a), jc.x - 1.8f, jc.y - 2.1f, Colour (0xffff3a1a), jc.x + 3.8f, jc.y + 4.5f, true)
+                g.setGradientFill (jewelOn ? juce::ColourGradient (Colour (0xffffb09a), jc.x - 1.8f, jc.y - 2.1f, Colour (0xffff3a1a), jc.x + 3.8f, jc.y + 4.5f, true)
                                           : juce::ColourGradient (Colour (hover ? 0xff7a2a24u : 0xff5a1c18u), jc.x - 1.8f, jc.y - 2.1f, Colour (0xff1c0605), jc.x + 3.8f, jc.y + 4.5f, true));
                 g.fillPath (facet);
                 g.setColour (Colour (0xff2a0c08).withAlpha (0.9f));
                 g.strokePath (facet, juce::PathStrokeType (1.0f));
-                g.setColour (juce::Colours::white.withAlpha (active ? 0.7f : 0.25f));
+                g.setColour (juce::Colours::white.withAlpha (jewelOn ? 0.7f : 0.25f));
                 g.fillEllipse (Rectangle<float> (2.3f, 1.8f).withCentre ({ jc.x - 1.9f, jc.y - 2.4f }));
             }
             // The lever. A perspective tip: the lever swings in a plane tilted toward the viewer, so the tip is pivot + (0.3 L sin(theta), -L cos(theta)): the rod
             // is foreshortened near horizontal (length 0 at 90 degrees, the ball over the pivot and 15 % bigger) and a flip bows sideways, which makes the overshoot visible.
-            const Point<float> pivot { x, kSwPivotY }, tip { x + 0.3f * kSwLever * st, kSwPivotY - kSwLever * ct };
+            const Point<float> pivot { x, kSwPivotY + dy }, tip { x + 0.3f * kSwLever * st, kSwPivotY + dy - kSwLever * ct };
             const float ballR = 11.0f * (1.0f + 0.15f * ast);
             {   // the ball's shadow on the face, away from the light (top left)
                 g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.45f), tip.x + 5.0f, tip.y + 8.0f, juce::Colours::black.withAlpha (0.0f), tip.x + 5.0f + ballR * 1.4f, tip.y + 8.0f, true));
@@ -1312,36 +1776,6 @@ private:
                 }
             }
         }
-    }
-
-    void paintMakersPlate (Graphics& g)
-    {
-        const auto r = Rectangle<float> (150.0f, 18.0f).withCentre ({ 600.0f, 686.0f });   // riveted under the decal, inside the panel
-        juce::DropShadow (juce::Colours::black.withAlpha (0.65f), 3, { 2, 2 }).drawForRectangle (g, r.toNearestInt());
-        Path oval;
-        oval.addEllipse (r);
-        juce::ColourGradient grad (Colour (0xffb0863c), 0.0f, r.getY(), Colour (0xffb0863c), 0.0f, r.getBottom(), false);
-        grad.addColour (0.35, Colour (0xffe2bd72));
-        g.setGradientFill (grad);
-        g.fillPath (oval);
-        Rand rn (4711u);
-        for (int i = 0; i < 70; ++i)
-        {
-            const float x = rn.range (r.getX() + 8.0f, r.getRight() - 8.0f), y = rn.range (r.getY() + 3.0f, r.getBottom() - 3.0f);
-            g.setColour (Colour (0xff785520).withAlpha (0.15f));
-            g.fillRect (x, y, rn.range (0.6f, 1.3f), rn.range (0.6f, 1.3f));
-        }
-        g.setColour (Colour (0xff5a3e16));
-        g.strokePath (oval, juce::PathStrokeType (1.0f));
-        rivet (g, r.getX() + 8.0f, r.getCentreY());
-        rivet (g, r.getRight() - 8.0f, r.getCentreY());
-        g.setFont (Theme::mono (7.0f));
-        const auto tr = Rectangle<float> (r.getX() + 13.0f, r.getY(), r.getWidth() - 26.0f, r.getHeight());
-        const auto plateText = juce::String::fromUTF8 ("No. 001 \xc2\xb7 FREE EDITION");
-        g.setColour (Colour (0xfff5d78c).withAlpha (0.8f));
-        g.drawText (plateText, tr.translated (0.0f, 0.6f), juce::Justification::centred, false);
-        g.setColour (Colour (0xff301e0a));
-        g.drawText (plateText, tr, juce::Justification::centred, false);
     }
 
     //--------------------------------------------------------------------------
@@ -1939,14 +2373,6 @@ private:
         g.fillEllipse (Rectangle<float> (2 * lr, 2 * lr).withCentre ({ cx, cy }));
         g.setColour (Theme::cream.withAlpha (0.45f));
         g.drawEllipse (Rectangle<float> (2 * lr - 6.0f, 2 * lr - 6.0f).withCentre ({ cx, cy }), 0.7f);
-        {   // the BabaSultan B, gold with a darker 1 px offset shadow; it turns with the disc
-            const float bh = 30.0f, bw = bh * 124.0f / 240.0f;
-            const auto place = AffineTransform::scale (bw / 124.0f, bh / 240.0f).translated (cx - bw * 0.5f, cy - bh * 0.5f);
-            g.setColour (Colour (0xff5a3a0a));
-            g.drawImageTransformed (bImg, place.translated (1.0f, 1.0f), true);
-            g.setColour (kGold);
-            g.drawImageTransformed (bImg, place, true);
-        }
         g.restoreState();
         g.setColour (Theme::backdrop);
         g.fillEllipse (Rectangle<float> (4.0f, 4.0f).withCentre ({ cx, cy }));
@@ -2099,7 +2525,7 @@ private:
             if (! g.clipRegionIntersects (knobRect (i).getSmallestIntegerContainer()))
                 continue;
             const float cx = kKnobs[i].x, cy = kPanelY;
-            const float a = juce::degreesToRadians (-135.0f + 270.0f * knobs[(size_t) i]->norm());
+            const float a = juce::degreesToRadians (-135.0f + 270.0f * knobs[(size_t) i]->drawNorm());
             g.setOpacity (1.0f);
             g.drawImageTransformed (knobPx, AffineTransform::translation (-0.5f * (float) knobPx.getWidth(), -0.5f * (float) knobPx.getHeight()).scaled (inv).rotated (a).translated (cx, cy), false);
             // the light stays top-left whatever the knob's angle: a static overlay that does not rotate
@@ -2142,19 +2568,21 @@ private:
     //--------------------------------------------------------------------------
     KiymaProcessor& proc;
     std::array<std::unique_ptr<KnobComp>, 8> knobs;
-    std::unique_ptr<SealHit> seal;
+    std::unique_ptr<MarkHit> markHit;
     std::array<std::unique_ptr<SwHit>, 5> swHits;
+    std::array<std::unique_ptr<BtnHit>, 3> btns;
+    int forcedBtn = -1;
     std::array<TagState, 8> tags;
 
-    Image bankShadow, switchImg;
-    uint64_t switchKey = 0;
-    float switchPs = 0.0f;
+    Image bankShadow, modeShadow, switchImg, modeImg;
+    uint64_t switchKey = 0, modeKey = 0;
+    float switchPs = 0.0f, modePs = 0.0f;
     Image tagBare[8], recordBase, crankPx, knobPx, knobLight;   // crank and knob pre-scaled to the pixel scale, the knob's still light overlay
     std::array<std::array<Point<float>, 25>, 30> baseSt {}, baseNr {};   // each strand's curve and normals, fixed
     Image pileFine, pileBig;
     int fineDrawn = 0, bigDrawn = 0;
     float pileLayerPs = 0.0f;
-    Image bodyImg, crankImg, knobImg, grinderShadow, boardImg, plinthImg, sealImg, bImg, sealShadow;
+    Image bodyImg, crankImg, knobImg, grinderShadow, boardImg, plinthImg, markImg, markShadow, markLit;
     struct Layers { Image back, front; float ps = 0.0f; } layers;   // the static art, rendered once per pixel scale
     double layerBuildMs = 0.0;
     juce::RangedAudioParameter* crankParam = nullptr;
@@ -2163,10 +2591,16 @@ private:
     std::array<Strand, kStrands + 4> strands {};   // the last four are the short mince strands
     std::vector<Piece> bigPieces, settled;
     struct Sw { float theta = 3.14159265f, from = 3.14159265f, to = 3.14159265f, t0 = -1.0f, sparkT0 = -1.0f; bool up = false; };
-    std::array<Sw, 5> sw {};
+    std::array<Sw, 8> sw {};   // 0..4 the sweet spots, 5..7 HOLD, REV, ROLL
     int shownPreset = -1, swOver = -1;
     float spinSpeed = 0.0f;
-    bool sealOver = false, forcedSeal = false;
+    bool markOver = false, forcedMark = false;
+    std::unique_ptr<HelpHit> helpHit;
+    std::unique_ptr<HelpLayer> helpLayer;
+    bool helpOver = false, forcedHelp = false, forcedCrank = false, crankOver = false;
+    int forcedSwitch = -1;
+    uint32_t seenRecall = 0;
+    juce::String summaryText;
     juce::TooltipWindow tooltipWindow { this, 500 };
     std::vector<Piece> pieces;
     std::vector<Chunk> chunks;
@@ -2229,6 +2663,19 @@ void KiymaEditor::setFakeAudio (bool on) { stage->fakeAudio = on; }
 void KiymaEditor::setSpinEnabled (bool on) { stage->spinEnabled = on; }
 void KiymaEditor::setHover (const juce::String& id) { stage->setHover (id); }
 void KiymaEditor::advance (double seconds) { stage->advance (seconds); }
+void KiymaEditor::tickForSnapshot() { stage->snapshotTick(); }
+void KiymaEditor::glideTicks (int n) { for (int i = 0; i < n; ++i) stage->glideTick(); }
+float KiymaEditor::knobShown (int i) const { return stage->knobShown (i); }
+float KiymaEditor::doubleClickValue (int i) const { return stage->doubleClickValue (i); }
+juce::String KiymaEditor::summary()
+{
+    stage->frame (juce::Time::getMillisecondCounterHiRes() * 0.001);   // one tick of the live loop: it updates the strip
+    return stage->currentSummary();
+}
+bool KiymaEditor::helpOpen() const { return stage->helpOpen(); }
+void KiymaEditor::openHelp (int at) { stage->openHelp (at); }
+void KiymaEditor::closeHelp() { stage->closeHelp(); }
+juce::Rectangle<int> KiymaEditor::helpTipBounds() const { return stage->helpTipBounds(); }
 void KiymaEditor::bench (float scale, int frames, double& meanMs, double& p95Ms, double& buildMs) { stage->bench (scale, frames, meanMs, p95Ms, buildMs); }
 KiymaEditor::LiveStats KiymaEditor::benchLive (float scale, int frames, bool silent)
 {

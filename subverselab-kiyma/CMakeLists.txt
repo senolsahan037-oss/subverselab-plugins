@@ -10,7 +10,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Kiyma VERSION 1.0.0 LANGUAGES C CXX)
+project(Kiyma VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,7 +47,7 @@ juce_add_plugin(Kiyma
     PLUGIN_NAME "KIYMA"
     PRODUCT_NAME "KIYMA"
     BUNDLE_ID com.subverselab.kiyma
-    VERSION "1.0.0"
+    VERSION "2.0.0"
     FORMATS ${SVL_KIYMA_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -70,7 +70,7 @@ juce_generate_juce_header(Kiyma)
 # (Shrikhand and DejaVu Sans Mono Bold, licences next to them), so nothing depends on the machine.
 juce_add_binary_data(KiymaAssets SOURCES
     Assets/backdrop@2x.jpg Assets/body@2x.png Assets/crank@2x.png
-    Assets/plinth@2x.png Assets/knob@2x.png Assets/seal@2x.png Assets/babasultan_B@2x.png
+    Assets/plinth@2x.png Assets/knob@2x.png Assets/mark_cream.png
     Assets/Fonts/Shrikhand-Regular.ttf Assets/Fonts/DejaVuSansMono-Bold.ttf)
 set_target_properties(KiymaAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

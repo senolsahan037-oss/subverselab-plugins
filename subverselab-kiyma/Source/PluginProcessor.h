@@ -16,6 +16,9 @@ namespace kiymaIds
     inline constexpr const char* mix = "mix";
     inline constexpr const char* crank = "crank";
     inline constexpr const char* output = "output";
+    inline constexpr const char* hold = "hold";     // 2.0 buttons: HOLD, REV, ROLL
+    inline constexpr const char* rev = "rev";
+    inline constexpr const char* roll = "roll";
 }
 
 class KiymaProcessor : public juce::AudioProcessor
@@ -57,12 +60,20 @@ public:
     int getActivePreset() const noexcept { return activePreset.load(); }
     /** Writes the preset's values (and CRANK = 0) as ONE undo step, then makes it the active one. */
     void recallPreset (int index);
-    void clearPreset() noexcept { activePreset.store (-1); }
+    void clearPreset() noexcept { activePreset.store (-1); lastLoaded.store (-1); }
+    /** The preset loaded last (stays after a knob trips the switch; -1 once the switch is dropped by hand or nothing was loaded):
+        a knob's double-click returns to this preset's value (UI signature 2). */
+    int getLoadedPreset() const noexcept { return lastLoaded.load(); }
+    /** Counts recalls, so the editor can tell a preset write (the knobs glide) from a hand or host move (they jump). */
+    uint32_t getRecallCount() const noexcept { return recallCount.load(); }
+    /** The 2.0 sound options (KiymaEngine.h Options); set before processing (render tool, listening comparison). */
+    void setEngineOptions (const kiyma::Options& o) noexcept { engine.setOptions (o); }
     float presetNormalised (int index, int slot) const;   // slot = position in kiyma::kPresetParamIds
     void forceActivePresetForTest (int index) noexcept { activePreset.store (index); }
 
     // Read by the tests and the editor.
     const kiyma::Engine& getEngine() const noexcept { return engine; }
+    std::atomic<bool> uiHolding { false };    // HOLD is actually holding (it starts at the bar line after the press)
     std::atomic<float> uiEnvelope { 0.0f };   // the echo's attack/release gain right now, 0..1
     std::atomic<double> uiBpm { 120.0 };
     std::atomic<float> uiInputRms { 0.0f }, uiOutputRms { 0.0f };   // per block, written by the audio thread
@@ -92,7 +103,8 @@ private:
         KiymaProcessor& owner;
     };
     PresetWatch presetWatch { *this };
-    std::atomic<int> activePreset { -1 };
+    std::atomic<int> activePreset { -1 }, lastLoaded { -1 };
+    std::atomic<uint32_t> recallCount { 0 };
     std::atomic<bool> recalling { false };
     kiyma::Engine engine;
     std::array<std::atomic<float>, kVizSize> viz {};
@@ -103,6 +115,7 @@ private:
     std::atomic<float>* pGlitch = nullptr; std::atomic<float>* pBrutal = nullptr; std::atomic<float>* pOffset = nullptr;
     std::atomic<float>* pEnvelope = nullptr; std::atomic<float>* pAttack = nullptr; std::atomic<float>* pRelease = nullptr;
     std::atomic<float>* pMix = nullptr; std::atomic<float>* pCrank = nullptr; std::atomic<float>* pOutput = nullptr;
+    std::atomic<float>* pHold = nullptr; std::atomic<float>* pRev = nullptr; std::atomic<float>* pRoll = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KiymaProcessor)
 };
