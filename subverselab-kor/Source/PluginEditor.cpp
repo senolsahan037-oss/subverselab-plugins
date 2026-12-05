@@ -4,254 +4,60 @@
 namespace
 {
 constexpr float kPi = juce::MathConstants<float>::pi;
-constexpr float kStart = 0.0f;            // 12 o'clock (JUCE angles: 0 = 12 o'clock, clockwise)
-constexpr float kSpan = 2.0f * kPi;       // a full turn: 0 % and 100 % meet at 12 o'clock (owner, 8 Oct: 360 degrees)
-constexpr float kDragPx = 220.0f;         // 0 .. 100 % over 220 px
-constexpr float kMarkH = 13.0f;           // height of the flat SubverseLab mark at 6 o'clock (px)
-const char* const kIds[4] { "low", "mid", "high", "mix" };
-const char* const kLabels[3] { "LOW", "MID", "HIGH" };
-const char* const kPushNames[3] { "FREE", "LINK", "GANG" };
+constexpr float kKnobA0 = -0.75f * kPi, kKnobA1 = 0.75f * kPi;     // knob travel: 7:30 to 4:30
+constexpr float kVuA = 0.72f;                                        // VU needle swing, radians each side of 12 o'clock
+constexpr float kFaderTop = 528.0f, kFaderBottom = 668.0f;          // LEVEL cap centre travel (logical y)
+const char* const kBandName[3] { "LOW", "MID", "HIGH" };
 
-float ringMid (int ring) noexcept { return KorEditor::ringOuter (ring) - KorEditor::ringWidth (ring) * 0.5f; }
+juce::Image loadImage (const void* data, int size) { return juce::ImageCache::getFromMemory (data, size); }
 
-juce::Path annulus (float rIn, float rOut)
+/** VU scale position 0..1 of a level in VU (-20 .. +3), by voltage like a real meter. */
+float vuPos (float vuDb) noexcept
 {
-    juce::Path p;
-    p.addEllipse (KorEditor::kCx - rOut, KorEditor::kCy - rOut, 2.0f * rOut, 2.0f * rOut);
-    p.addEllipse (KorEditor::kCx - rIn, KorEditor::kCy - rIn, 2.0f * rIn, 2.0f * rIn);
-    p.setUsingNonZeroWinding (false);
-    return p;
+    const float lo = std::pow (10.0f, -20.0f / 20.0f), hi = std::pow (10.0f, 3.0f / 20.0f);
+    return juce::jlimit (0.0f, 1.0f, (std::pow (10.0f, juce::jlimit (-40.0f, 6.0f, vuDb) / 20.0f) - lo) / (hi - lo));
 }
 
-juce::Point<float> polar (float a, float r) noexcept
+juce::Rectangle<float> vuRect (int b) { return juce::Rectangle<float> (196.0f, 121.0f).withCentre ({ KorEditor::bandCx (b), 122.0f }); }
+/** The cream face inside the VU housing image (measured on Assets/Images/vu.png). */
+juce::Rectangle<float> vuFace (int b)
 {
-    return { KorEditor::kCx + r * std::sin (a), KorEditor::kCy - r * std::cos (a) };
+    const auto r = vuRect (b);
+    return { r.getX() + r.getWidth() * 0.065f, r.getY() + r.getHeight() * 0.10f, r.getWidth() * 0.87f, r.getHeight() * 0.80f };
+}
+juce::Point<float> vuPivot (int b) { const auto f = vuFace (b); return { f.getCentreX(), f.getBottom() + f.getHeight() * 0.42f }; }
 }
 
-float wrapPi (float a) noexcept
+KorEditor::KorEditor (KorAudioProcessor& p) : AudioProcessorEditor (&p), proc (p)
 {
-    while (a > kPi) a -= 2.0f * kPi;
-    while (a < -kPi) a += 2.0f * kPi;
-    return a;
-}
+    imgKnob     = loadImage (BinaryData::knob_png, BinaryData::knob_pngSize);
+    imgVu       = loadImage (BinaryData::vu_png, BinaryData::vu_pngSize);
+    imgBtnLit   = loadImage (BinaryData::button_lit_png, BinaryData::button_lit_pngSize);
+    imgBtnOff   = loadImage (BinaryData::button_off_png, BinaryData::button_off_pngSize);
+    imgFader    = loadImage (BinaryData::fader_cap_png, BinaryData::fader_cap_pngSize);
+    imgEmber    = loadImage (BinaryData::ember_glass_png, BinaryData::ember_glass_pngSize);
+    imgRound    = loadImage (BinaryData::round_lit_png, BinaryData::round_lit_pngSize);
+    imgScrew    = loadImage (BinaryData::screw_png, BinaryData::screw_pngSize);
+    imgFace     = loadImage (BinaryData::strip_face_png, BinaryData::strip_face_pngSize);
+    imgFaceWide = loadImage (BinaryData::strip_face_wide_png, BinaryData::strip_face_wide_pngSize);
+    mark        = loadImage (BinaryData::mark_cream_png, BinaryData::mark_cream_pngSize);
 
-/** A gradient lit from the top left over a path's bounds (in world coordinates, so rotated parts keep the light). */
-juce::ColourGradient litFrom (juce::Rectangle<float> b, juce::Colour light, juce::Colour dark)
-{
-    return juce::ColourGradient (light, b.getX(), b.getY(), dark, b.getRight(), b.getBottom(), false);
-}
-
-juce::Line<float> xf (juce::Line<float> l, const juce::AffineTransform& t) noexcept
-{
-    return { l.getStart().transformedBy (t), l.getEnd().transformedBy (t) };
-}
-
-void strokeCircle (juce::Graphics& g, float r, float width)
-{
-    g.drawEllipse (KorEditor::kCx - r, KorEditor::kCy - r, 2.0f * r, 2.0f * r, width);
-}
-
-float hash01 (int k) noexcept
-{
-    const float s = std::sin ((float) k * 12.9898f) * 43758.5453f;
-    return s - std::floor (s);
-}
-
-juce::String pct (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; }
-
-/** The product name in the family's squared, extended stroke letters (as TUTKAL's drawProductName: width 1.34 h,
-    stroke 0.19 h, corner radius 0.30 h, gap 0.30 h), centred on (cx, cy). The strokes are turned into an outline,
-    so every renderer draws the same corners. Letters: A D E G H I L M O V W X. */
-juce::Path familyName (const juce::String& name, float cx, float cy, float h)
-{
-    const float w = 1.34f * h, t = 0.19f * h, r = 0.30f * h, gap = 0.30f * h, in = t * 0.5f;
-    juce::Path all;
-    float x = 0.0f;
-    for (auto ch : name)
-    {
-        const bool narrow = ch == 'I';
-        const float cw = narrow ? t : w;
-        juce::Path p;
-        const float L = x + in, R = x + cw - in, T = in, B = h - in, M = h * 0.5f, C = (L + R) * 0.5f;
-        switch (ch)
-        {
-            case 'A':
-                p.startNewSubPath (L, B + in); p.lineTo (L, T + r); p.quadraticTo (L, T, L + r, T);
-                p.lineTo (R - r, T); p.quadraticTo (R, T, R, T + r); p.lineTo (R, B + in);
-                p.startNewSubPath (L, M + h * 0.06f); p.lineTo (R, M + h * 0.06f);
-                break;
-            case 'L':
-                p.startNewSubPath (L, T - in); p.lineTo (L, B); p.lineTo (R + in * 0.2f, B);
-                break;
-            case 'E':
-                p.startNewSubPath (R + in * 0.2f, T); p.lineTo (L + r, T); p.quadraticTo (L, T, L, T + r);
-                p.lineTo (L, B - r); p.quadraticTo (L, B, L + r, B); p.lineTo (R + in * 0.2f, B);
-                p.startNewSubPath (L, M); p.lineTo (R - 0.10f * w, M);
-                break;
-            case 'V':
-                p.startNewSubPath (L - in * 0.3f, T - in); p.lineTo (C, B); p.lineTo (R + in * 0.3f, T - in);
-                break;
-            case 'O':
-                p.addRoundedRectangle (L, T, R - L, B - T, r);
-                break;
-            case 'W':
-                p.startNewSubPath (L - in * 0.3f, T - in); p.lineTo (L + (R - L) * 0.25f, B); p.lineTo (C, T + h * 0.32f);
-                p.lineTo (L + (R - L) * 0.75f, B); p.lineTo (R + in * 0.3f, T - in);
-                break;
-            case 'M':
-                p.startNewSubPath (L, B + in); p.lineTo (L, T); p.lineTo (C, T + h * 0.55f); p.lineTo (R, T); p.lineTo (R, B + in);
-                break;
-            case 'I':
-                p.startNewSubPath (C, T - in); p.lineTo (C, B + in);
-                break;
-            case 'D':
-                p.startNewSubPath (L, T); p.lineTo (R - r, T); p.quadraticTo (R, T, R, T + r);
-                p.lineTo (R, B - r); p.quadraticTo (R, B, R - r, B); p.lineTo (L, B); p.closeSubPath();
-                break;
-            case 'H':
-                p.startNewSubPath (L, T - in); p.lineTo (L, B + in);
-                p.startNewSubPath (R, T - in); p.lineTo (R, B + in);
-                p.startNewSubPath (L, M); p.lineTo (R, M);
-                break;
-            case 'G':
-                p.startNewSubPath (R + in * 0.2f, T); p.lineTo (L + r, T); p.quadraticTo (L, T, L, T + r);
-                p.lineTo (L, B - r); p.quadraticTo (L, B, L + r, B); p.lineTo (R - r, B); p.quadraticTo (R, B, R, B - r);
-                p.lineTo (R, M); p.lineTo (C + 0.05f * w, M);
-                break;
-            case 'X':
-                p.startNewSubPath (L - in * 0.2f, T - in); p.lineTo (R + in * 0.2f, B + in);
-                p.startNewSubPath (R + in * 0.2f, T - in); p.lineTo (L - in * 0.2f, B + in);
-                break;
-            default: break;
-        }
-        all.addPath (p);
-        x += cw + gap;
-    }
-    juce::Path outline;
-    juce::PathStrokeType (t, juce::PathStrokeType::mitered, juce::PathStrokeType::butt).createStrokedPath (outline, all);
-    const auto bb = outline.getBounds();
-    outline.applyTransform (juce::AffineTransform::translation (cx - bb.getCentreX(), cy - bb.getCentreY()));
-    return outline;
-}
-
-
-// Radial alpha profiles of the three ember glows (position in the glow radius, weight), indexed LOW, MID, HIGH. The
-// zones follow the steel rings (owner, 8 Oct): HIGH (inner ring) = the very centre, MID between, LOW (outer ring) = the edge.
-struct Stop { float pos, w; };
-// Three separate zones with dark coal between them (owner, 8 Oct: the bands looked squeezed together): HIGH a disc to
-// 0.33 R, MID a ring around 0.51 R, LOW a ring around 0.83 R. Fixed in place: DRY/WET dims them, it does not move them.
-const Stop kGlowProfile[3][5] {
-    { { 0.00f, 0.00f }, { 0.68f, 0.00f }, { 0.83f, 0.95f }, { 0.97f, 0.00f }, { 1.00f, 0.00f } },
-    { { 0.00f, 0.00f }, { 0.36f, 0.00f }, { 0.51f, 0.95f }, { 0.66f, 0.00f }, { 1.00f, 0.00f } },
-    { { 0.00f, 1.00f }, { 0.18f, 0.85f }, { 0.33f, 0.00f }, { 0.50f, 0.00f }, { 1.00f, 0.00f } },
-};
-
-/** The glass dome as a lens: points inside it are pushed outwards a little, most near the centre (a magnifier),
-    so the text under it reads as seen through curved glass. */
-juce::Path throughDome (const juce::Path& src, float strength)
-{
-    juce::Path out;
-    juce::PathFlatteningIterator it (src, {}, 0.15f);
-    auto warp = [strength] (float x, float y)
-    {
-        const float dx = x - KorEditor::kCx, dy = y - KorEditor::kCy;
-        const float r = std::sqrt (dx * dx + dy * dy) / KorEditor::kEmberR;
-        const float k = 1.0f + strength * (1.0f - juce::jmin (1.0f, r * r));
-        return juce::Point<float> (KorEditor::kCx + dx * k, KorEditor::kCy + dy * k);
-    };
-    bool open = false;
-    while (it.next())
-    {
-        if (it.subPathIndex == 0 || ! open) { out.startNewSubPath (warp (it.x1, it.y1)); open = true; }
-        out.lineTo (warp (it.x2, it.y2));
-        if (it.closesSubPath) { out.closeSubPath(); open = false; }
-    }
-    out.setUsingNonZeroWinding (src.isUsingNonZeroWinding());
-    return out;
-}
-} // namespace
-
-//==============================================================================
-KorEditor::KorEditor (KorAudioProcessor& p)
-    : AudioProcessorEditor (&p), proc (p)
-{
-    setOpaque (true);
-    for (int i = 0; i < 4; ++i)
-    {
-        params[i] = proc.apvts.getParameter (kIds[i]);
-        jassert (params[i] != nullptr);
-    }
-    linkParam = proc.apvts.getParameter ("link");
-    jassert (linkParam != nullptr);
-    wordmark = juce::ImageCache::getFromMemory (BinaryData::wordmark_cream_png, BinaryData::wordmark_cream_pngSize);
-    mark = juce::ImageCache::getFromMemory (BinaryData::mark_cream_png, BinaryData::mark_cream_pngSize);
-
-    for (int b = 0; b < 3; ++b)
-    {
-        buildCurvedText (labelPath[b], kLabels[b], ringMid (b));
-        // The pointer rests at 12 o'clock at both 0 % and 100 %, so the label is moved just left of that spot (owner,
-        // 10 Oct: the bar covered "HIGH" at 100 %). Its right end keeps 6 px clear of the pointer's centre line.
-        labelPath[b].applyTransform (juce::AffineTransform::rotation (-(0.5f * labelPath[b].getBounds().getWidth() + 6.0f) / ringMid (b),
-                                                                    kCx, kCy));
-        // The position pointer (owner, 8 Oct): a raised bar of black steel across the ring (2 px short of both edges),
-        // a cream inlay along its middle, two 1 px side faces that catch or lose the light as it turns.
-        // Built pointing at 12 o'clock and rotated in paint().
-        const float rIn = ringInner (b), rOut = ringOuter (b);
-        const float top = kCy - (rOut - 2.0f), len = rOut - rIn - 4.0f;
-        pointer[b].addRoundedRectangle (kCx - 2.6f, top, 5.2f, len, 1.6f);
-        pointerInlay[b].addRoundedRectangle (kCx - 0.5f, top + 2.5f, 1.0f, len - 5.0f, 0.5f);
-        pointerSide[b][0].addRectangle (kCx - 2.6f, top + 1.0f, 1.0f, len - 2.0f);
-        pointerSide[b][1].addRectangle (kCx + 1.6f, top + 1.0f, 1.0f, len - 2.0f);
-    }
-
-    // The product name and the control names, in the family's squared, extended letters (owner, 8 Oct: the font).
-    // Both are seen through the glass dome (owner, 8 Oct): magnified a little by the lens.
-    namePath = throughDome (familyName ("ALEV", kCx, kCy, 20.0f), 0.10f);
-    {
-        const char* const names[4] { "LOW", "MID", "HIGH", "MIX" };
-        for (int i = 0; i < 4; ++i) bandName[i] = throughDome (familyName (names[i], kCx, kCy - 7.0f, 16.0f), 0.10f);
-    }
-    // The model line on the bezel, centred at 12 o'clock, as on the other units (MODEL KR-77, HV-72, TK-79 ...).
-    const juce::String dot (juce::CharPointer_UTF8 ("\xc2\xb7"));
-    buildCurvedText (modelLine, "ALEV  " + dot + "  MODEL AL-81  " + dot + "  3-BAND SATURATOR", kBezelMid, 8.5f, 2.6f);
-    // The SubverseLab wordmark, set along the foot of the bezel like the model line (owner, 10 Oct), with the flat mark
-    // in the gap at 6 o'clock: "SUBVERSE" to its left, "LAB" to its right.
-    {
-        const float markW = mark.isValid() ? kMarkH * (float) mark.getWidth() / (float) mark.getHeight() : 0.0f;
-        buildCurvedTextBottom (wordPath, "SUBVERSELAB", kBezelMid, 11.0f, 2.4f, 8, 0.5f * markW + 4.0f);
-    }
-    // Bezel legends: the pushers' names under each pusher, DRY and WET at the ends of the fader slot.
-    for (int i = 0; i < 3; ++i)
-    {
-        buildCurvedText (pushLabel[i], kPushNames[i], kBezelMid, 7.0f, 1.6f);
-        pushLabel[i].applyTransform (juce::AffineTransform::rotation (kPushA[i], kCx, kCy));
-    }
-    buildCurvedText (dryLabel, "DRY", kBezelMid, 7.0f, 1.6f);
-    dryLabel.applyTransform (juce::AffineTransform::rotation (kFaderA0 - 0.12f, kCx, kCy));
-    buildCurvedText (wetLabel, "WET", kBezelMid, 7.0f, 1.6f);
-    wetLabel.applyTransform (juce::AffineTransform::rotation (kFaderA1 + 0.12f, kCx, kCy));
-
-    // Gradients reused every frame: only their colours (and the glow radius) change.
-    const juce::Point<float> c (kCx, kCy);
-    coalGrad = juce::ColourGradient (Theme::coalCentre, c, Theme::coalEdge, { kCx + kEmberR, kCy }, true);
-    rimGrad = juce::ColourGradient (juce::Colours::transparentBlack, c, juce::Colours::black.withAlpha (0.6f), { kCx + kEmberR, kCy }, true);
-    rimGrad.addColour (0.78, juce::Colours::transparentBlack);
-    for (int b = 0; b < 3; ++b)
-    {
-        emberGrad[b] = juce::ColourGradient (juce::Colours::transparentBlack, c, juce::Colours::transparentBlack, { kCx + kEmberR, kCy }, true);
-        for (int s = 1; s < 4; ++s) emberGrad[b].addColour ((double) kGlowProfile[b][s].pos, juce::Colours::transparentBlack);
-    }
-
-    setResizable (false, false);
+    buildControls();
+    settle();
     setSize (kW, kH);
-    timerCallback();
+    setResizable (false, false);
+    setWantsKeyboardFocus (true);
+    addAndMakeVisible (markLink);
+    resized();
     updateTimer();
 }
 
-KorEditor::~KorEditor()
+KorEditor::~KorEditor() { stopTimer(); }
+
+void KorEditor::resized()
 {
-    stopTimer();
-    endMove();
+    const auto r = svl::markRect (mark, (float) kW - 22.0f, kStripH + kRailH * 0.5f, 24.0f);
+    markLink.setBounds (r.getSmallestIntegerContainer());
 }
 
 void KorEditor::updateTimer()
@@ -260,613 +66,677 @@ void KorEditor::updateTimer()
     else stopTimer();
 }
 
-void KorEditor::timerCallback()
+// ------------------------------------------------------------------------------------------------ controls
+
+void KorEditor::addControl (const juce::String& id, const juce::String& paramId, Kind k, juce::Point<float> c, float size, int band, int choice)
 {
-    clock += 1.0 / 30.0;
-    const float t = (float) clock;
+    Control ct;
+    ct.id = id; ct.paramId = paramId; ct.kind = k; ct.centre = c; ct.size = size; ct.band = band; ct.choiceIndex = choice;
+    ct.param = proc.apvts.getParameter (paramId);
+    jassert (ct.param != nullptr);
+    switch (k)
+    {
+        case Kind::bigKnob:
+        case Kind::smallKnob: ct.hit = juce::Rectangle<float> (size + 8.0f, size + 8.0f).withCentre (c); break;
+        case Kind::fader:     ct.hit = juce::Rectangle<float> (40.0f, kFaderBottom - kFaderTop + 40.0f).withCentre ({ c.x, 0.5f * (kFaderTop + kFaderBottom) }); break;
+        case Kind::toggle:    ct.hit = juce::Rectangle<float> (size + 6.0f, size + 6.0f).withCentre (c); break;
+        case Kind::choice:    ct.hit = juce::Rectangle<float> (size, 22.0f).withCentre (c); break;
+    }
+    ctrls.push_back (ct);
+}
+
+void KorEditor::buildControls()
+{
+    using P = juce::Point<float>;
+    // INPUT strip.
+    addControl ("in", "in", Kind::smallKnob, P (125.0f, 206.0f), 62.0f);
+    addControl ("xlo", "xlo", Kind::smallKnob, P (72.0f, 372.0f), 58.0f);
+    addControl ("xhi", "xhi", Kind::smallKnob, P (178.0f, 372.0f), 58.0f);
+    for (int i = 0; i < 3; ++i) addControl ("link:" + juce::String (i), "link", Kind::toggle, P (70.0f + 55.0f * (float) i, 520.0f), 34.0f, -1, i);
+    // Band strips.
     for (int b = 0; b < 3; ++b)
     {
-        glow[b] = juce::jlimit (0.0f, 1.0f, proc.glow (b));
-        // Slow organic flicker, +-4 % brightness: three incommensurate sines per band, driven only by the tick count.
-        const float ph = 1.7f * (float) b;
-        const float n = 0.5f * std::sin (2.0f * kPi * 0.37f * t + ph)
-                      + 0.3f * std::sin (2.0f * kPi * 0.91f * t + 1.3f + 2.0f * ph)
-                      + 0.2f * std::sin (2.0f * kPi * 1.73f * t + 2.1f + 3.0f * ph);
-        flick[b] = 1.0f + 0.04f * n;
+        const float cx = bandCx (b);
+        addControl ("type:" + juce::String (b) + ":0", KorAudioProcessor::typeId (b), Kind::choice, P (cx - 44.0f, 206.0f), 84.0f, b, 0);
+        addControl ("type:" + juce::String (b) + ":1", KorAudioProcessor::typeId (b), Kind::choice, P (cx + 44.0f, 206.0f), 84.0f, b, 1);
+        addControl (KorAudioProcessor::kBand[b], KorAudioProcessor::kBand[b], Kind::bigKnob, P (cx, 318.0f), 112.0f, b);
+        addControl (KorAudioProcessor::soloId (b), KorAudioProcessor::soloId (b), Kind::toggle, P (cx - 38.0f, 432.0f), 34.0f, b);
+        addControl (KorAudioProcessor::bypId (b), KorAudioProcessor::bypId (b), Kind::toggle, P (cx + 38.0f, 432.0f), 34.0f, b);
+        addControl (KorAudioProcessor::bmixId (b), KorAudioProcessor::bmixId (b), Kind::smallKnob, P (cx - 46.0f, 560.0f), 58.0f, b);
+        addControl (KorAudioProcessor::lvlId (b), KorAudioProcessor::lvlId (b), Kind::fader, P (cx + 54.0f, 0.5f * (kFaderTop + kFaderBottom)), kFaderBottom - kFaderTop, b);
     }
-    repaint();
+    // MASTER strip.
+    addControl ("mix", "mix", Kind::bigKnob, P (kMasterCx, 326.0f), 112.0f);
+    addControl ("dyn", "dyn", Kind::smallKnob, P (kMasterCx - 72.0f, 488.0f), 58.0f);
+    addControl ("out", "out", Kind::smallKnob, P (kMasterCx + 72.0f, 488.0f), 58.0f);
+    addControl ("auto", "auto", Kind::toggle, P (kMasterCx, 608.0f), 56.0f);
 }
 
-//==============================================================================
-KorEditor::Control KorEditor::controlAt (juce::Point<float> p) noexcept
+const KorEditor::Control* KorEditor::find (const juce::String& id) const noexcept
 {
-    const float dx = p.x - kCx, dy = p.y - kCy;
-    const float r = std::sqrt (dx * dx + dy * dy);
-    float a = std::atan2 (dx, -dy);
-    if (a < 0.0f) a += 2.0f * kPi;
-    if (r > kUnitR + 22.0f) return none;
-    if (r >= kBezelIn - 2.0f)
+    for (auto& c : ctrls) if (c.id == id) return &c;
+    return nullptr;
+}
+
+int KorEditor::controlIndexAt (juce::Point<float> p) const noexcept
+{
+    for (int i = 0; i < (int) ctrls.size(); ++i)
     {
-        for (int i = 0; i < 3; ++i)
-            if (std::abs (wrapPi (a - kPushA[i])) < 0.12f) return (Control) (push0 + i);
-        if (r <= kUnitR + 2.0f && a >= kFaderA0 - 0.06f && a <= kFaderA1 + 0.06f) return mix;
-        return none;
+        const auto& c = ctrls[(size_t) i];
+        if (c.kind == Kind::bigKnob || c.kind == Kind::smallKnob)
+        { if (p.getDistanceFrom (c.centre) <= c.size * 0.5f + 4.0f) return i; }
+        else if (c.hit.contains (p)) return i;
     }
-    if (r <= kEmberR + 3.0f) return none;                         // the ember is a light, not a knob (panel v4)
-    if (r < 0.5f * (kPosOut0 + ringInner (mid))) return high;
-    if (r < 0.5f * (kPosOut1 + ringInner (low))) return mid;
-    return low;
-}
-
-float KorEditor::value (int c) const noexcept
-{
-    return params[c]->convertFrom0to1 (params[c]->getValue());
-}
-
-void KorEditor::setValue (int c, float v)
-{
-    params[c]->setValueNotifyingHost (params[c]->convertTo0to1 (juce::jlimit (0.0f, 1.0f, v)));
+    return -1;
 }
 
 int KorEditor::linkMode() const noexcept
 {
-    return juce::jlimit (0, 2, juce::roundToInt (linkParam->convertFrom0to1 (linkParam->getValue())));
+    return juce::roundToInt (proc.apvts.getRawParameterValue ("link")->load());
 }
 
-void KorEditor::beginMove (int c)
+void KorEditor::settle()
 {
-    for (auto& m : moveBy) m = 0.0f;
-    moveBy[c] = 1.0f;
-    if (c >= low && c <= high)
-    {
-        const int mode = linkMode();
-        if (mode == linkFollow) for (int b = 0; b < 3; ++b) moveBy[b] = linkShare (c, b);
-        if (mode == linkGang) for (int b = 0; b < 3; ++b) moveBy[b] = 1.0f;
-    }
-    for (int k = 0; k < 4; ++k)
-        if (moveBy[k] > 0.0f) { dragValue[k] = value (k); params[k]->beginChangeGesture(); }
+    for (auto& c : ctrls) c.drawn = paramNorm (c);
+    repaint();
 }
 
-void KorEditor::endMove()
+void KorEditor::setNorm (Control& c, double v)
 {
-    for (int k = 0; k < 4; ++k)
-        if (moveBy[k] > 0.0f) { params[k]->endChangeGesture(); moveBy[k] = 0.0f; }
+    v = juce::jlimit (0.0, 1.0, v);
+    c.param->setValueNotifyingHost ((float) v);
+    c.drawn = c.param->getValue();
 }
+
+void KorEditor::beginGesture (int index)
+{
+    active = index;
+    moving.clear(); moveShare.clear(); dragValue.clear();
+    auto& c = ctrls[(size_t) index];
+    moving.push_back (index); moveShare.push_back (1.0f); dragValue.push_back (paramNorm (c));
+    // LINK / GANG: the other DRIVE knobs follow (owner, 8 Oct).
+    const int mode = linkMode();
+    if (c.kind == Kind::bigKnob && c.band >= 0 && mode != 0)
+        for (int i = 0; i < (int) ctrls.size(); ++i)
+        {
+            const auto& o = ctrls[(size_t) i];
+            if (i == index || o.kind != Kind::bigKnob || o.band < 0) continue;
+            moving.push_back (i);
+            moveShare.push_back (mode == 2 ? 1.0f : linkShare (c.band, o.band));
+            dragValue.push_back (paramNorm (o));
+        }
+    for (int i : moving) { ctrls[(size_t) i].held = true; ctrls[(size_t) i].param->beginChangeGesture(); }
+}
+
+void KorEditor::endGesture()
+{
+    for (int i : moving) { ctrls[(size_t) i].held = false; ctrls[(size_t) i].param->endChangeGesture(); }
+    moving.clear(); moveShare.clear(); dragValue.clear();
+    active = -1;
+}
+
+// ------------------------------------------------------------------------------------------------ mouse
 
 void KorEditor::mouseDown (const juce::MouseEvent& e)
 {
-    const auto c = controlAt (e.position);
-    if (c == none) return;
-    if (c >= push0)
+    const auto p = e.position;
+    if (helpButton().expanded (4.0f).contains (p)) { helpOpen = ! helpOpen; repaint(); return; }
+    if (helpOpen) { helpOpen = false; repaint(); return; }   // a click anywhere closes the help
+    const int i = controlIndexAt (p);
+    if (i < 0) return;
+    auto& c = ctrls[(size_t) i];
+    if (c.kind == Kind::toggle && c.choiceIndex < 0)
     {
-        const int mode = (int) c - (int) push0;
-        if (mode != linkMode())
-        {
-            linkParam->beginChangeGesture();
-            linkParam->setValueNotifyingHost (linkParam->convertTo0to1 ((float) mode));
-            linkParam->endChangeGesture();
-        }
+        c.param->beginChangeGesture();
+        setNorm (c, c.param->getValue() > 0.5f ? 0.0 : 1.0);
+        c.param->endChangeGesture();
         repaint();
         return;
     }
-    active = c;
-    lastY = e.position.y;
-    beginMove (c);
-    repaint();
+    if (c.kind == Kind::toggle || c.kind == Kind::choice)
+    {
+        c.param->beginChangeGesture();
+        setNorm (c, c.param->convertTo0to1 ((float) c.choiceIndex));
+        c.param->endChangeGesture();
+        for (auto& o : ctrls) if (o.paramId == c.paramId) o.drawn = o.param->getValue();
+        repaint();
+        return;
+    }
+    beginGesture (i);
+    lastY = p.y;
+    if (c.kind == Kind::fader)
+    {
+        // A click on the slot (not the cap) jumps the cap there, like a real fader you grab where it sits.
+        const float capY = kFaderBottom - (float) paramNorm (c) * (kFaderBottom - kFaderTop);
+        if (std::abs (p.y - capY) > 20.0f)
+        {
+            const double v = (kFaderBottom - juce::jlimit (kFaderTop, kFaderBottom, p.y)) / (kFaderBottom - kFaderTop);
+            dragValue[0] = v; setNorm (c, v);
+        }
+    }
 }
 
 void KorEditor::mouseDrag (const juce::MouseEvent& e)
 {
-    if (active == none) return;
-    const float dy = e.position.y - lastY;
+    if (active < 0) return;
+    const auto& c = ctrls[(size_t) active];
+    const float dy = lastY - e.position.y;
     lastY = e.position.y;
-    const float d = -dy / kDragPx * (e.mods.isShiftDown() ? 0.25f : 1.0f);
-    for (int k = 0; k < 4; ++k)
-        if (moveBy[k] > 0.0f)
-        {
-            dragValue[k] = juce::jlimit (0.0f, 1.0f, dragValue[k] + d * moveBy[k]);
-            setValue (k, dragValue[k]);
-        }
+    const float range = c.kind == Kind::fader ? (kFaderBottom - kFaderTop) : c.kind == Kind::bigKnob ? 240.0f : 200.0f;
+    const double delta = (double) dy / range * (e.mods.isShiftDown() ? 0.2 : 1.0);
+    for (size_t k = 0; k < moving.size(); ++k)
+    {
+        dragValue[k] = juce::jlimit (0.0, 1.0, dragValue[k] + delta * moveShare[k]);
+        setNorm (ctrls[(size_t) moving[k]], dragValue[k]);
+    }
+    hover = c.id;
     repaint();
 }
 
 void KorEditor::mouseUp (const juce::MouseEvent&)
 {
-    if (active == none) return;
-    endMove();
-    active = none;
-    repaint();
+    if (active >= 0) endGesture();
 }
 
 void KorEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    const auto c = controlAt (e.position);
-    if (c == none || c >= push0) return;
-    // Only the clicked control returns to its default; its followers stay where they are.
-    const bool inGesture = moveBy[c] > 0.0f;   // the second click's mouseDown opened it; its mouseUp closes it
-    if (! inGesture) params[c]->beginChangeGesture();
-    params[c]->setValueNotifyingHost (params[c]->getDefaultValue());
-    if (! inGesture) params[c]->endChangeGesture();
-    if (inGesture) dragValue[c] = value (c);
+    // UI signature 2: back to the default of what is loaded now. ALEV has no presets, so that is the parameter's default.
+    const int i = controlIndexAt (e.position);
+    if (i < 0) return;
+    auto& c = ctrls[(size_t) i];
+    if (c.kind == Kind::toggle || c.kind == Kind::choice) return;
+    if (active >= 0) endGesture();
+    c.param->beginChangeGesture();
+    c.param->setValueNotifyingHost (c.param->getDefaultValue());
+    c.param->endChangeGesture();
     repaint();
+}
+
+void KorEditor::mouseMove (const juce::MouseEvent& e)
+{
+    const int i = controlIndexAt (e.position);
+    const juce::String h = helpButton().expanded (4.0f).contains (e.position) ? juce::String ("help") : i >= 0 ? ctrls[(size_t) i].id : juce::String();
+    if (h != hover) { hover = h; repaint(); }
+}
+
+void KorEditor::mouseExit (const juce::MouseEvent&)
+{
+    if (active < 0 && hover.isNotEmpty()) { hover.clear(); repaint(); }
 }
 
 void KorEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (active != none) return;
-    const auto c = controlAt (e.position);
-    if (c == none || c >= push0) return;
-    const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? -w.deltaX : w.deltaY;
-    if (d == 0.0f) return;
-    const float step = (d > 0.0f ? 0.01f : -0.01f) * (w.isReversed ? -1.0f : 1.0f);
-    beginMove (c);
-    for (int k = 0; k < 4; ++k)
-        if (moveBy[k] > 0.0f) setValue (k, dragValue[k] + step * moveBy[k]);
-    endMove();
+    const int i = controlIndexAt (e.position);
+    if (i < 0) return;
+    auto& c = ctrls[(size_t) i];
+    if (c.kind == Kind::toggle || c.kind == Kind::choice) return;
+    const double step = (w.deltaY > 0 ? 1.0 : -1.0) * (e.mods.isShiftDown() ? 0.004 : 0.02);
+    c.param->beginChangeGesture();
+    setNorm (c, paramNorm (c) + step);
+    c.param->endChangeGesture();
+    hover = c.id;
     repaint();
 }
 
-//==============================================================================
-void KorEditor::buildCurvedText (juce::Path& dest, const juce::String& text, float rMid, float em, float tracking) const
+bool KorEditor::keyPressed (const juce::KeyPress& k)
 {
-    // Letter-spaced caps set along the top of a ring, centred at 12 o'clock, cap height centred in the band.
-    dest.clear();
-    const auto font = Theme::legendEm (em);
-    const float capH = 0.72f * em;
-    const float rBase = rMid - capH * 0.5f;
-    const int n = text.length();
-    float total = 0.0f;
-    for (int i = 0; i < n; ++i) total += juce::GlyphArrangement::getStringWidth (font, juce::String::charToString (text[i]));
-    total += tracking * (float) juce::jmax (0, n - 1);
-    float s = -0.5f * total;
-    for (int i = 0; i < n; ++i)
+    if (k == juce::KeyPress::escapeKey && helpOpen) { helpOpen = false; repaint(); return true; }
+    return false;
+}
+
+// ------------------------------------------------------------------------------------------------ timer
+
+void KorEditor::timerCallback()
+{
+    clock += 1.0 / 30.0;
+    for (int b = 0; b < 3; ++b)
     {
-        const auto ch = juce::String::charToString (text[i]);
-        const float w = juce::GlyphArrangement::getStringWidth (font, ch);
-        const float theta = (s + 0.5f * w) / rMid;
-        juce::GlyphArrangement ga;
-        ga.addLineOfText (font, ch, 0.0f, 0.0f);
-        juce::Path gp;
-        ga.createPath (gp);
-        dest.addPath (gp, juce::AffineTransform::translation (-0.5f * w, -rBase).rotated (theta).translated (kCx, kCy));
-        s += w + tracking;
+        // The VU reads the band's programme level before its DRIVE, like a console channel meter (0 VU = -18 dBFS = +4 dBu):
+        // the engine reports the level into the stage (after DRIVE), so the static DRIVE gain of the band's TYPE is taken off.
+        // The heat itself is the ember's job. (DYNAMICS moves the drive on hits; the meter ignores that on purpose.)
+        const float heat = proc.apvts.getRawParameterValue (KorAudioProcessor::kBand[b])->load();
+        const bool classic = proc.apvts.getRawParameterValue (KorAudioProcessor::typeId (b))->load() > 0.5f;
+        const float driveDb = classic ? -18.0f + 42.0f * std::pow (juce::jlimit (0.0f, 1.0f, heat), 0.4f) : kor::consoleDriveDb (heat);
+        const float target = proc.vuDb (b) - driveDb + 18.0f;
+        vu[b] += (target - vu[b]) * 0.45f;
+        glow[b] += (proc.glow (b) - glow[b]) * 0.35f;
+    }
+    // The ember: the measured heat of the bands, and with no audio the heat the DRIVE settings promise (as in 1.x),
+    // dimmed by MIX.
+    float h = 0.0f;
+    for (int b = 0; b < 3; ++b)
+    {
+        const float setting = proc.apvts.getRawParameterValue (KorAudioProcessor::kBand[b])->load()
+                            * (proc.apvts.getRawParameterValue (KorAudioProcessor::bypId (b))->load() > 0.5f ? 0.0f : 1.0f);
+        h = juce::jmax (h, juce::jmax (glow[b], 0.75f * setting));
+    }
+    h *= 0.25f + 0.75f * proc.apvts.getRawParameterValue ("mix")->load();
+    emberHeat += (h - emberHeat) * 0.25f;
+    flicker = 0.93f + 0.07f * (0.5f + 0.5f * std::sin ((float) clock * 7.3f) * std::sin ((float) clock * 2.9f + 1.3f));
+
+    // UI signature 1: knobs glide to values the product (or the host) sets; a held knob does not; a hidden one jumps.
+    const bool showing = isShowing() || glideWhenHidden;
+    for (auto& c : ctrls)
+    {
+        const double target = paramNorm (c);
+        if (c.held || ! showing || c.kind == Kind::toggle || c.kind == Kind::choice) { c.drawn = target; continue; }
+        const double d = target - c.drawn;
+        if (std::abs (d) < 1.0e-4) { c.drawn = target; continue; }
+        const double stepMin = 0.01;   // one percent: the control grid, so the glide never crawls (settles ~0.4 s)
+        const double step = juce::jmax (std::abs (d) * 0.3, stepMin);
+        c.drawn += d > 0 ? juce::jmin (step, d) : juce::jmax (-step, d);
+    }
+    repaint();
+}
+
+// ------------------------------------------------------------------------------------------------ text
+
+juce::String KorEditor::valueText (const Control& c) const
+{
+    if (c.param == nullptr) return {};
+    return c.param->getCurrentValueAsText();
+}
+
+juce::String KorEditor::hoverText (const juce::String& id) const
+{
+    if (id == "help") return "HELP - shows what each section does; click anywhere or press Esc to close";
+    const auto* c = find (id);
+    if (c == nullptr) return {};
+    auto hz = [this] (const char* pid) { return proc.apvts.getParameter (pid)->getCurrentValueAsText(); };
+    auto range = [&] (int b) -> juce::String
+    {
+        if (b == 0) return "below " + hz ("xlo");
+        if (b == 1) return hz ("xlo") + " to " + hz ("xhi");
+        return "above " + hz ("xhi");
+    };
+    const juce::String v = valueText (*c);
+    if (c->paramId == "link")
+    {
+        const char* what[3] { "LINK FREE - each DRIVE knob turns on its own",
+                              "LINK - the neighbouring bands follow a DRIVE move, 30 % less per step",
+                              "LINK GANG - all three DRIVE knobs turn together" };
+        return what[juce::jlimit (0, 2, c->choiceIndex)];
+    }
+    if (c->band >= 0)
+    {
+        const juce::String n (kBandName[c->band]);
+        if (c->kind == Kind::choice)
+            return n + " TYPE " + (c->choiceIndex == 0 ? juce::String ("CONSOLE - transformer and class-A colour, warm and round")
+                                                       : juce::String ("CLASSIC - the ALEV 1 curve, firm and bright"));
+        if (c->paramId == KorAudioProcessor::kBand[c->band]) return n + " DRIVE " + v + " - how hard the band " + range (c->band) + " hits its saturator";
+        if (c->paramId == KorAudioProcessor::soloId (c->band)) return n + " SOLO " + (c->param->getValue() > 0.5f ? "on" : "off") + " - hear only this band";
+        if (c->paramId == KorAudioProcessor::bypId (c->band)) return n + " BYPASS " + (c->param->getValue() > 0.5f ? "on" : "off") + " - this band passes clean";
+        if (c->paramId == KorAudioProcessor::bmixId (c->band)) return n + " BLEND " + v + " - the saturated band against its clean self";
+        if (c->paramId == KorAudioProcessor::lvlId (c->band)) return n + " LEVEL " + v + " - the band's level after its saturator";
+    }
+    if (id == "in")   return "INPUT " + v + " - drives all three bands harder before the split";
+    if (id == "xlo")  return "LOW / MID " + v + " - where the low band ends and the mid band starts";
+    if (id == "xhi")  return "MID / HIGH " + v + " - where the mid band ends and the high band starts";
+    if (id == "mix")  return "MIX " + v + " - dry against saturated, in phase";
+    if (id == "dyn")  return "DYNAMICS " + v + " - below 0 hits get less drive (keeps the punch), above 0 hits get more grit";
+    if (id == "out")  return "OUTPUT " + v + " - level after the saturation; the output never passes -1 dBTP";
+    if (id == "auto") return juce::String ("AUTO GAIN ") + (c->param->getValue() > 0.5f ? "on" : "off") + " - each band keeps its loudness as DRIVE goes up";
+    return {};
+}
+
+void KorEditor::caption (juce::Graphics& g, const juce::String& text, float cx, float y, float em, juce::Colour col, float tracking) const
+{
+    auto f = Theme::legendEm (em).withExtraKerningFactor (tracking / 20.0f);
+    g.setFont (f);
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.drawText (text, juce::Rectangle<float> (300.0f, em * 1.6f).withCentre ({ cx, y + 0.8f }), juce::Justification::centred, false);
+    g.setColour (col);
+    g.drawText (text, juce::Rectangle<float> (300.0f, em * 1.6f).withCentre ({ cx, y }), juce::Justification::centred, false);
+}
+
+void KorEditor::paintName (juce::Graphics& g, juce::Rectangle<float> box, juce::Colour col) const
+{
+    // ALEV in Roman serif capitals drawn narrow and tall (owner's lettering reference, 5 Dec 2026), sized to fill the box.
+    juce::GlyphArrangement ga;
+    ga.addLineOfText (Theme::nameEm (100.0f).withExtraKerningFactor (0.06f), "ALEV", 0.0f, 0.0f);
+    juce::Path p; ga.createPath (p);
+    const auto pb = p.getBounds();
+    p.applyTransform (juce::AffineTransform::translation (-pb.getX(), -pb.getY())
+                          .scaled (box.getWidth() / pb.getWidth(), box.getHeight() / pb.getHeight())
+                          .translated (box.getX(), box.getY()));
+    g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillPath (p, juce::AffineTransform::translation (0.0f, 1.2f));
+    g.setColour (col); g.fillPath (p);
+}
+
+// ------------------------------------------------------------------------------------------------ static layer
+
+void KorEditor::paintStrip (juce::Graphics& g, juce::Rectangle<float> r, const juce::Image& face)
+{
+    g.setOpacity (1.0f); g.drawImage (face, r, juce::RectanglePlacement::stretchToFit);
+    // Edge light and shadow of a module front, a gold hairline at the seam (concept A).
+    g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawLine (r.getX() + 1.5f, r.getY(), r.getX() + 1.5f, r.getBottom(), 1.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.5f));  g.drawLine (r.getRight() - 2.5f, r.getY(), r.getRight() - 2.5f, r.getBottom(), 1.5f);
+    g.setColour (Theme::frame); g.fillRect (r.getRight() - 1.5f, r.getY(), 1.5f, r.getHeight());
+    g.setColour (Theme::gold.withAlpha (0.75f)); g.fillRect (r.getRight() - 1.0f, r.getY(), 0.8f, r.getHeight());
+    const float s = 15.0f;
+    for (auto c : { juce::Point<float> (r.getX() + 16.0f, r.getY() + 16.0f), juce::Point<float> (r.getRight() - 18.0f, r.getY() + 16.0f),
+                    juce::Point<float> (r.getX() + 16.0f, r.getBottom() - 16.0f), juce::Point<float> (r.getRight() - 18.0f, r.getBottom() - 16.0f) })
+        { g.setOpacity (1.0f); g.drawImage (imgScrew, juce::Rectangle<float> (s, s).withCentre (c), juce::RectanglePlacement::stretchToFit); }
+}
+
+void KorEditor::paintKnobScale (juce::Graphics& g, const Control& c, bool numbers)
+{
+    const float r0 = c.size * 0.5f + 5.0f;
+    const int n = numbers ? 10 : 10;
+    for (int i = 0; i <= n * 2; ++i)
+    {
+        const float a = kKnobA0 + (kKnobA1 - kKnobA0) * (float) i / (float) (n * 2);
+        const bool major = i % 2 == 0;
+        const float len = major ? 6.0f : 3.5f;
+        const auto p0 = c.centre.getPointOnCircumference (r0, a), p1 = c.centre.getPointOnCircumference (r0 + len, a);
+        g.setColour ((major ? Theme::gold : Theme::goldDim).withAlpha (0.9f));
+        g.drawLine ({ p0, p1 }, major ? 1.4f : 1.0f);
+    }
+    if (numbers)
+    {
+        g.setFont (Theme::legendEm (11.5f));
+        for (int i = 0; i <= 10; ++i)
+        {
+            const float a = kKnobA0 + (kKnobA1 - kKnobA0) * (float) i / 10.0f;
+            const auto p = c.centre.getPointOnCircumference (r0 + 15.0f, a);
+            g.setColour (Theme::ink);
+            g.drawText (juce::String (i), juce::Rectangle<float> (24.0f, 14.0f).withCentre (p), juce::Justification::centred, false);
+        }
     }
 }
 
-void KorEditor::buildCurvedTextBottom (juce::Path& dest, const juce::String& text, float rMid, float em, float tracking,
-                                       int gapAfter, float gapHalf) const
+void KorEditor::paintVuFace (juce::Graphics& g, int b)
 {
-    // Letter-spaced caps set along the foot of a ring, reading left to right and upright (the cap side faces the centre),
-    // centred at 6 o'clock. The first gapAfter letters end gapHalf left of 6 o'clock and the rest start gapHalf right of
-    // it, leaving a gap of 2 * gapHalf for the flat mark. The cap height is centred in the band, as in buildCurvedText.
-    dest.clear();
-    const auto font = Theme::legendEm (em);
-    const float capH = 0.72f * em;
-    const float rBase = rMid + 0.5f * capH;                   // baseline radius: the cap runs inwards from it
-    const int n = text.length();
-    float leftW = tracking * (float) juce::jmax (0, gapAfter - 1);
-    for (int i = 0; i < gapAfter && i < n; ++i) leftW += juce::GlyphArrangement::getStringWidth (font, juce::String::charToString (text[i]));
-    float s = -gapHalf - leftW;                               // arc position (screen right = +) of the current letter's left edge
-    for (int i = 0; i < n; ++i)
+    const auto f = vuFace (b);
+    const auto pv = vuPivot (b);
+    const float R = pv.y - f.getY() - f.getHeight() * 0.34f;
+    const int marks[] { -20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3 };
+    // Over-zero arc.
+    juce::Path red;
+    red.addCentredArc (pv.x, pv.y, R + 1.5f, R + 1.5f, 0.0f, -kVuA + 2.0f * kVuA * vuPos (0.0f), kVuA, true);
+    g.setColour (Theme::vuRed); g.strokePath (red, juce::PathStrokeType (3.0f));
+    juce::Path arc;
+    arc.addCentredArc (pv.x, pv.y, R, R, 0.0f, -kVuA, -kVuA + 2.0f * kVuA * vuPos (0.0f), true);
+    g.setColour (Theme::vuInk); g.strokePath (arc, juce::PathStrokeType (1.0f));
+    g.setFont (Theme::legendEm (8.0f));
+    for (int m : marks)
     {
-        if (i == gapAfter) s = gapHalf;
-        const auto ch = juce::String::charToString (text[i]);
-        const float w = juce::GlyphArrangement::getStringWidth (font, ch);
-        const float theta = juce::MathConstants<float>::pi - (s + 0.5f * w) / rMid;   // JUCE angle: pi = 6 o'clock, screen right = smaller angle
-        juce::GlyphArrangement ga;
-        ga.addLineOfText (font, ch, 0.0f, 0.0f);
-        juce::Path gp;
-        ga.createPath (gp);
-        // Rotated by theta + pi so the glyph's up points to the centre and its baseline sits at radius rBase.
-        dest.addPath (gp, juce::AffineTransform::translation (-0.5f * w, rBase).rotated (theta + juce::MathConstants<float>::pi)
-                                                             .translated (kCx, kCy));
-        s += w + tracking;
+        const float a = -kVuA + 2.0f * kVuA * vuPos ((float) m);
+        const bool major = m == -20 || m == -10 || m == -7 || m == -5 || m == -3 || m == 0 || m == 3;
+        const auto p0 = pv.getPointOnCircumference (R, a), p1 = pv.getPointOnCircumference (R + (major ? 6.0f : 4.0f), a);
+        g.setColour (m > 0 ? Theme::vuRed : Theme::vuInk);
+        g.drawLine ({ p0, p1 }, 1.0f);
+        if (major || m == 1 || m == 2)
+        {
+            const auto t = pv.getPointOnCircumference (R + 13.0f, a);
+            const juce::String s = m > 0 ? "+" + juce::String (m) : juce::String (m);
+            g.drawText (s, juce::Rectangle<float> (22.0f, 10.0f).withCentre (t), juce::Justification::centred, false);
+        }
     }
+    g.setColour (Theme::vuInk);
+    g.setFont (Theme::legendEm (13.0f));
+    g.drawText ("VU", juce::Rectangle<float> (40.0f, 16.0f).withCentre ({ f.getCentreX(), f.getBottom() - 22.0f }), juce::Justification::centred, false);
 }
 
-void KorEditor::rebuildCaches (float scale)
+void KorEditor::rebuildStatic (float scale)
 {
     cacheScale = scale;
-    const int pw = juce::roundToInt ((float) kW * scale), ph = juce::roundToInt ((float) kH * scale);
+    staticLayer = juce::Image (juce::Image::ARGB, juce::roundToInt ((float) kW * scale), juce::roundToInt ((float) kH * scale), true);
+    juce::Graphics g (staticLayer);
+    g.addTransform (juce::AffineTransform::scale (scale));
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
 
-    staticLayer = juce::Image (juce::Image::ARGB, pw, ph, true);
+    g.fillAll (Theme::frame);
+    paintStrip (g, { 0.0f, 0.0f, kInW, kStripH }, imgFaceWide);
+    for (int b = 0; b < 3; ++b) paintStrip (g, { bandX (b), 0.0f, kBandW, kStripH }, imgFace);
+    paintStrip (g, { kMasterX, 0.0f, kMasterW, kStripH }, imgFaceWide);
+
+    // INPUT strip.
+    paintName (g, { 45.0f, 38.0f, 160.0f, 64.0f }, Theme::ink);
+    caption (g, "INPUT", 125.0f, 158.0f, 12.0f, Theme::ink);
+    caption (g, "CROSSOVER", 125.0f, 300.0f, 10.0f, Theme::gold, 2.4f);
+    caption (g, "LOW / MID", 72.0f, 326.0f, 10.0f, Theme::ink);
+    caption (g, "MID / HIGH", 178.0f, 326.0f, 10.0f, Theme::ink);
+    g.setColour (Theme::gold.withAlpha (0.45f));
+    g.drawLine (40.0f, 300.0f, 78.0f, 300.0f, 0.8f); g.drawLine (172.0f, 300.0f, 210.0f, 300.0f, 0.8f);
+    caption (g, "LINK", 125.0f, 478.0f, 10.0f, Theme::gold, 2.4f);
+    const char* linkNames[3] { "FREE", "LINK", "GANG" };
+    for (int i = 0; i < 3; ++i) caption (g, linkNames[i], 70.0f + 55.0f * (float) i, 552.0f, 9.0f, Theme::ink);
+
+    // Band strips.
+    for (int b = 0; b < 3; ++b)
     {
-        juce::Graphics g (staticLayer);
-        g.addTransform (juce::AffineTransform::scale (scale));
-        g.fillAll (Theme::hostDark);
-
-        // The unit's face.
-        g.setColour (Theme::body);
-        g.fillEllipse (kCx - kUnitR, kCy - kUnitR, 2.0f * kUnitR, 2.0f * kUnitR);
-
-        // Brushed bezel: top-lit band with fine concentric hairlines.
-        g.setGradientFill (juce::ColourGradient (Theme::bezelLight, kCx, kCy - kUnitR, Theme::bezelDark, kCx, kCy + kUnitR, false));
-        g.fillPath (annulus (kBezelIn, kUnitR));
-        for (int k = 0; k < 20; ++k)
+        const float cx = bandCx (b);
+        caption (g, kBandName[b], cx, 38.0f, 24.0f, Theme::ink, 1.0f);
+        g.setOpacity (1.0f); g.drawImage (imgVu, vuRect (b), juce::RectanglePlacement::stretchToFit);
+        paintVuFace (g, b);
+        caption (g, "DRIVE", cx, 386.0f, 11.0f, Theme::ink);
+        caption (g, "SOLO", cx - 38.0f, 462.0f, 9.0f, Theme::ink);
+        caption (g, "BYPASS", cx + 38.0f, 462.0f, 9.0f, Theme::ink);
+        caption (g, "BLEND", cx - 46.0f, 500.0f, 10.0f, Theme::ink);
+        caption (g, "LEVEL", cx + 54.0f, 500.0f, 10.0f, Theme::ink);
+        // Fader slot and its scale.
+        const float fx = cx + 54.0f;
+        g.setColour (Theme::slot); g.fillRoundedRectangle (fx - 3.5f, kFaderTop - 8.0f, 7.0f, kFaderBottom - kFaderTop + 16.0f, 3.5f);
+        g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (fx - 3.5f, kFaderTop - 8.0f, 7.0f, kFaderBottom - kFaderTop + 16.0f, 3.5f, 0.8f);
+        g.setFont (Theme::legendEm (8.0f));
+        for (int db = -12; db <= 12; db += 6)
         {
-            const float h = hash01 (k + 7);
-            g.setColour ((k % 2 == 0 ? juce::Colours::white : juce::Colours::black).withAlpha (0.015f + 0.035f * h));
-            strokeCircle (g, kBezelIn + 0.25f + 0.5f * (float) k, 0.5f);
+            const float y = kFaderBottom - (float) (db + 12) / 24.0f * (kFaderBottom - kFaderTop);
+            g.setColour (Theme::goldDim); g.drawLine (fx - 22.0f, y, fx - 14.0f, y, db == 0 ? 1.4f : 0.9f);
+            g.setColour (Theme::inkDim);
+            g.drawText (db > 0 ? "+" + juce::String (db) : juce::String (db), juce::Rectangle<float> (20.0f, 10.0f).withCentre ({ fx - 34.0f, y }), juce::Justification::centredRight, false);
         }
-        g.setColour (juce::Colours::black.withAlpha (0.7f));
-        strokeCircle (g, kUnitR - 0.4f, 0.8f);
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
-        strokeCircle (g, kBezelIn - 1.2f, 1.5f);
-        g.setColour (Theme::gold.withAlpha (0.35f));
-        strokeCircle (g, kBezelIn, 1.5f);
-
-        // The model line (gold silkscreen) at the top of the bezel, the SubverseLab badge (mark + wordmark) at its foot.
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillPath (modelLine, juce::AffineTransform::translation (0.0f, 0.7f));
-        g.setColour (Theme::gold);
-        g.fillPath (modelLine);
-        // The flat mark stays in the centre of the foot; the wordmark is set as gold text around it, with the model
-        // line's 0.7 px shadow.
-        if (mark.isValid())
-        {
-            const float mw = kMarkH * (float) mark.getWidth() / (float) mark.getHeight();
-            g.setOpacity (0.9f);
-            g.drawImage (mark, { kCx - 0.5f * mw, kCy + kBezelMid - 0.5f * kMarkH, mw, kMarkH }, juce::RectanglePlacement::stretchToFit);
-            g.setOpacity (1.0f);
-        }
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillPath (wordPath, juce::AffineTransform::translation (0.0f, 0.7f));
-        g.setColour (Theme::gold);
-        g.fillPath (wordPath);
-
-        // The fader slot: a groove cut into the bezel on the left, its outer lip lit, five scale ticks outside it,
-        // DRY at the bottom end and WET at the top.
-        {
-            juce::Path slot;
-            slot.addCentredArc (kCx, kCy, kBezelMid, kBezelMid, 0.0f, kFaderA0 - 0.03f, kFaderA1 + 0.03f, true);
-            g.setColour (juce::Colours::black.withAlpha (0.85f));
-            g.strokePath (slot, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            juce::Path lip;
-            lip.addCentredArc (kCx, kCy, kBezelMid - 3.6f, kBezelMid - 3.6f, 0.0f, kFaderA0 - 0.02f, kFaderA1 + 0.02f, true);
-            g.setColour (juce::Colours::white.withAlpha (0.12f));
-            g.strokePath (lip, juce::PathStrokeType (0.8f));
-            for (int k = 0; k <= 4; ++k)
-            {
-                const float a = kFaderA0 + (kFaderA1 - kFaderA0) * 0.25f * (float) k;
-                g.setColour (Theme::ink.withAlpha (k == 0 || k == 4 ? 0.6f : 0.35f));
-                g.drawLine ({ polar (a, kBezelMid + 5.5f), polar (a, kUnitR - 2.5f) }, 0.9f);
-            }
-            for (auto* label : { &dryLabel, &wetLabel })
-            {
-                g.setColour (juce::Colours::black.withAlpha (0.55f));
-                g.fillPath (*label, juce::AffineTransform::translation (0.0f, 0.6f));
-                g.setColour (Theme::ink.withAlpha (0.8f));
-                g.fillPath (*label);
-            }
-        }
-
-        // The three rings: brushed steel. Anisotropic sheen (two light lobes at 10:30 and 4:30, as a top-left light on
-        // concentric brushing), fine concentric hairlines, a bevel on each edge, knurl ticks on the outer edge.
-        for (int b = 0; b < 3; ++b)
-        {
-            const float rIn = ringInner (b), rOut = ringOuter (b), rMid = 0.5f * (rIn + rOut);
-            constexpr int kSeg = 360;
-            for (int i = 0; i < kSeg; ++i)
-            {
-                const float a0 = 2.0f * kPi * (float) i / (float) kSeg, a1 = 2.0f * kPi * (float) (i + 1) / (float) kSeg + 0.004f;
-                const float am = 0.5f * (a0 + a1);
-                const float sheen = 0.5f + 0.5f * std::cos (2.0f * (am + 0.25f * kPi));       // peaks at 10:30 and 4:30
-                const float top = 0.5f + 0.5f * std::cos (am + 0.25f * kPi);                 // the 10:30 lobe a little brighter
-                const float t = juce::jlimit (0.0f, 1.0f, 0.18f + 0.62f * std::pow (sheen, 1.6f) + 0.18f * top);
-                juce::Path p;
-                p.addCentredArc (kCx, kCy, rMid, rMid, 0.0f, a0, a1, true);
-                g.setColour (Theme::steelDark.interpolatedWith (Theme::steelLight, t));
-                g.strokePath (p, juce::PathStrokeType (ringWidth (b), juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-            }
-            for (int k = 0; k < (int) ringWidth (b) * 2; ++k)                              // brushing hairlines
-            {
-                const float h = hash01 (k + 31 * b);
-                g.setColour ((h > 0.5f ? juce::Colours::white : juce::Colours::black).withAlpha (0.025f + 0.05f * std::abs (h - 0.5f)));
-                strokeCircle (g, rIn + 0.5f * (float) k + 0.25f, 0.5f);
-            }
-            // Bevels: light on the outer top edge, shadow on the inner top edge, and the reverse at the bottom.
-            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.55f), kCx, kCy - rOut,
-                                                     juce::Colours::black.withAlpha (0.45f), kCx, kCy + rOut, false));
-            strokeCircle (g, rOut - 0.75f, 1.5f);
-            g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.5f), kCx, kCy - rIn,
-                                                     juce::Colours::white.withAlpha (0.35f), kCx, kCy + rIn, false));
-            strokeCircle (g, rIn + 0.75f, 1.5f);
-            // Knurl: short ticks every 4 degrees along the outer edge.
-            for (int k = 0; k < 90; ++k)
-            {
-                const float a = 2.0f * kPi * (float) k / 90.0f;
-                g.setColour (Theme::steelEdge.withAlpha (0.55f));
-                g.drawLine ({ polar (a, rOut - 5.0f), polar (a, rOut - 1.5f) }, 1.0f);
-            }
-            g.setColour (Theme::steelEdge);
-            strokeCircle (g, rIn - 0.5f, 1.0f);
-            strokeCircle (g, rOut + 0.5f, 1.0f);
-
-            // Dome (owner, 8 Oct: "ortadan bombeli"): each ring's face slopes down towards its outer edge, lighter at
-            // the inner edge and darker at the outer one, so the three rings step up towards the ember.
-            juce::ColourGradient slope (juce::Colours::white.withAlpha (0.16f), kCx, kCy, juce::Colours::black.withAlpha (0.24f), kCx + rOut, kCy, true);
-            slope.addColour ((double) (rIn / rOut), juce::Colours::white.withAlpha (0.16f));
-            slope.addColour ((double) (rMid / rOut), juce::Colours::transparentBlack);
-            g.setGradientFill (slope);
-            g.fillPath (annulus (rIn, rOut));
-        }
-        // The step shadows: each inner ring sits higher and casts a soft shadow onto the face just outside it.
-        for (int b : { (int) high, (int) mid })
-        {
-            const float r = ringOuter (b) + 1.5f;
-            for (int k = 0; k < 4; ++k)
-            {
-                g.setColour (juce::Colours::black.withAlpha (0.16f - 0.035f * (float) k));
-                g.drawEllipse (kCx - r - (float) k, kCy - r - (float) k + 1.5f, 2.0f * (r + (float) k), 2.0f * (r + (float) k), 1.0f);
-            }
-        }
-
-        // Ring labels, engraved at 12 o'clock (under the pointers, which stand on the steel).
-        for (int b = 0; b < 3; ++b)
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.45f));
-            g.fillPath (labelPath[b], juce::AffineTransform::translation (0.0f, 0.7f));
-            g.setColour (Theme::engrave);
-            g.fillPath (labelPath[b]);
-        }
-
-        // The ember's well.
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
-        strokeCircle (g, kEmberR + 1.5f, 3.0f);
     }
+    for (auto& c : ctrls)
+        if (c.kind == Kind::bigKnob) paintKnobScale (g, c, c.band >= 0);
+        else if (c.kind == Kind::smallKnob) paintKnobScale (g, c, false);
 
-    // The coal's crust: Voronoi cells (fixed seeds), a dark crust over each cell that thins towards its edges, clear
-    // in the cracks between cells, so the glow underneath shows most through the cracks, as in a real ember.
+    // MASTER strip.
+    caption (g, "MIX", kMasterCx, 244.0f, 13.0f, Theme::ink);
+    caption (g, "DRY", kMasterCx - 64.0f, 398.0f, 9.0f, Theme::inkDim);
+    caption (g, "WET", kMasterCx + 64.0f, 398.0f, 9.0f, Theme::inkDim);
+    caption (g, "DYNAMICS", kMasterCx - 72.0f, 440.0f, 10.0f, Theme::ink);
+    caption (g, "OUTPUT", kMasterCx + 72.0f, 440.0f, 10.0f, Theme::ink);
+    caption (g, "AUTO GAIN", kMasterCx, 652.0f, 10.0f, Theme::ink);
+    // The ember's bezel ring (the glass itself is drawn live).
+    const auto er = juce::Rectangle<float> (176.0f, 176.0f).withCentre ({ kMasterCx, 132.0f });
+    g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (er.expanded (6.0f).translated (0.0f, 2.0f));
+    g.setColour (Theme::gold.withAlpha (0.65f)); g.drawEllipse (er.expanded (5.0f), 1.0f);
+
+    // Foot rail.
+    g.setColour (Theme::rail); g.fillRect (0.0f, kStripH, (float) kW, kRailH);
+    g.setColour (Theme::gold.withAlpha (0.7f)); g.fillRect (0.0f, kStripH, (float) kW, 0.8f);
+    g.setOpacity (0.9f);
+    g.drawImage (mark, svl::markRect (mark, (float) kW - 22.0f, kStripH + kRailH * 0.5f, 24.0f), juce::RectanglePlacement::stretchToFit);
+    g.setOpacity (1.0f);
+}
+
+// ------------------------------------------------------------------------------------------------ live parts
+
+void KorEditor::paintKnob (juce::Graphics& g, const Control& c)
+{
+    const float a = kKnobA0 + (kKnobA1 - kKnobA0) * (float) c.drawn;
+    const float d = c.size;
+    // Drop shadow under the knob, then the photographed knob turned to its angle.
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.fillEllipse (juce::Rectangle<float> (d * 0.98f, d * 0.98f).withCentre (c.centre.translated (0.0f, d * 0.05f)));
+    const float sc = d / (float) imgKnob.getWidth();
+    g.setOpacity (1.0f); g.drawImageTransformed (imgKnob, juce::AffineTransform::translation (-0.5f * (float) imgKnob.getWidth(), -0.5f * (float) imgKnob.getHeight())
+                                          .scaled (sc).rotated (a).translated (c.centre.x, c.centre.y));
+    if (c.kind == Kind::smallKnob)
     {
-        const int d = juce::roundToInt (2.0f * kEmberR * scale);
-        coalTex = juce::Image (juce::Image::ARGB, d, d, true);
-        constexpr int kSeeds = 70;
-        float sx[kSeeds], sy[kSeeds], sv[kSeeds];
-        for (int k = 0; k < kSeeds; ++k)
-        {
-            // Seeds spread evenly over the disc (sunflower spiral), jittered.
-            const float rr = std::sqrt (((float) k + 0.5f) / (float) kSeeds) * 1.05f;
-            const float th = (float) k * 2.39996f + 0.6f * hash01 (k + 101);
-            sx[k] = rr * std::cos (th) + 0.06f * (hash01 (k + 211) - 0.5f);
-            sy[k] = rr * std::sin (th) + 0.06f * (hash01 (k + 307) - 0.5f);
-            sv[k] = hash01 (k + 401);
-        }
-        juce::Image::BitmapData px (coalTex, juce::Image::BitmapData::writeOnly);
-        for (int y = 0; y < d; ++y)
-            for (int x = 0; x < d; ++x)
-            {
-                const float u = ((float) x + 0.5f) / (float) d * 2.0f - 1.0f, v = ((float) y + 0.5f) / (float) d * 2.0f - 1.0f;
-                if (u * u + v * v > 1.0f) continue;
-                float d1 = 1e9f, d2 = 1e9f; int n1 = 0;
-                for (int k = 0; k < kSeeds; ++k)
-                {
-                    const float e = (u - sx[k]) * (u - sx[k]) + (v - sy[k]) * (v - sy[k]);
-                    if (e < d1) { d2 = d1; d1 = e; n1 = k; } else if (e < d2) d2 = e;
-                }
-                const float edge = std::sqrt (d2) - std::sqrt (d1);              // 0 on a crack
-                const float crust = juce::jlimit (0.0f, 1.0f, (edge - 0.012f) / 0.07f);
-                const float a = crust * (0.30f + 0.22f * sv[n1]);
-                px.setPixelColour (x, y, juce::Colour::fromFloatRGBA (0.02f, 0.0f, 0.01f, a));
-            }
+        g.setFont (Theme::monoEm (9.5f));
+        g.setColour (Theme::ink.withAlpha (0.92f));
+        g.drawText (valueText (c), juce::Rectangle<float> (96.0f, 14.0f).withCentre (c.centre.translated (0.0f, d * 0.5f + 20.0f)), juce::Justification::centred, false);
     }
 }
 
-//==============================================================================
-void KorEditor::paint (juce::Graphics& g)
+void KorEditor::paintFader (juce::Graphics& g, const Control& c)
 {
-    const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
-    if (std::abs (scale - cacheScale) > 1.0e-3f) rebuildCaches (scale);
-    const auto toLogical = juce::AffineTransform::scale (1.0f / cacheScale);
-
-    g.drawImageTransformed (staticLayer, toLogical);
-    for (int b = 0; b < 3; ++b) paintPointer (g, b);
-    paintFader (g);
-    paintPushers (g);
-    paintEmber (g);
+    const float y = kFaderBottom - (float) c.drawn * (kFaderBottom - kFaderTop);
+    const auto r = juce::Rectangle<float> (30.0f, 53.0f).withCentre ({ c.centre.x, y });
+    g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (r.translated (0.0f, 3.0f).reduced (1.0f), 3.0f);
+    g.setOpacity (1.0f); g.drawImage (imgFader, r, juce::RectanglePlacement::stretchToFit);
 }
 
-void KorEditor::paintPointer (juce::Graphics& g, int b)
+void KorEditor::paintToggle (juce::Graphics& g, const Control& c)
 {
-    // The raised black-steel bar: a soft shadow cast down and to the right (fixed light at the top left, whatever the
-    // angle), the bar lit across its bounds, the side face towards the light bright and the other dark, a cream inlay.
-    const float a = kSpan * value (b);
-    const auto rot = juce::AffineTransform::rotation (kStart + a, kCx, kCy);
-    for (int k = 3; k >= 1; --k)
+    const bool on = c.choiceIndex >= 0 ? juce::roundToInt (c.param->convertFrom0to1 (c.param->getValue())) == c.choiceIndex
+                                       : c.param->getValue() > 0.5f;
+    const auto r = juce::Rectangle<float> (c.size, c.size).withCentre (c.centre);
+    if (c.id == "auto")
     {
-        g.setColour (juce::Colours::black.withAlpha (0.14f));
-        g.fillPath (pointer[b], rot.translated (0.55f * (float) k, 0.8f * (float) k));
-    }
-    g.setGradientFill (litFrom (pointer[b].getBoundsTransformed (rot), Theme::blackSteelLight, Theme::blackSteelDark));
-    g.fillPath (pointer[b], rot);
-    // Side 0's outward normal is (-1, 0) at 12 o'clock; rotated by a it is (-cos a, -sin a). Light from the top left.
-    const float facing = (std::cos (a) + std::sin (a)) * 0.7071f;
-    g.setColour (juce::Colours::white.withAlpha (0.42f * juce::jmax (0.0f, facing)));
-    g.fillPath (pointerSide[b][0], rot);
-    g.setColour (juce::Colours::white.withAlpha (0.42f * juce::jmax (0.0f, -facing)));
-    g.fillPath (pointerSide[b][1], rot);
-    g.setColour (juce::Colours::black.withAlpha (0.7f));
-    g.strokePath (pointer[b], juce::PathStrokeType (0.6f), rot);
-    g.setColour (Theme::ink.withAlpha (0.9f));
-    g.fillPath (pointerInlay[b], rot);
-}
-
-void KorEditor::paintFader (juce::Graphics& g)
-{
-    // The fader cap rides in the slot: a small brushed-steel block across the bezel, grip ridges, a cream index line.
-    const float a = kFaderA0 + (kFaderA1 - kFaderA0) * value (mix);
-    const auto rot = juce::AffineTransform::rotation (a, kCx, kCy);
-    const float top = kCy - (kUnitR - 1.5f), h = kUnitR - kBezelIn - 3.0f;
-    juce::Path cap;
-    cap.addRoundedRectangle (kCx - 6.5f, top, 13.0f, h, 2.5f);
-    for (int k = 3; k >= 1; --k)
-    {
-        g.setColour (juce::Colours::black.withAlpha (0.16f));
-        g.fillPath (cap, rot.translated (0.5f * (float) k, 0.8f * (float) k));
-    }
-    g.setGradientFill (litFrom (cap.getBoundsTransformed (rot), Theme::steelLight, Theme::steelDark));
-    g.fillPath (cap, rot);
-    for (float x : { -4.0f, 4.0f })
-    {
-        g.setColour (Theme::steelEdge.withAlpha (0.7f));
-        g.drawLine (xf (juce::Line<float> (kCx + x, top + 3.0f, kCx + x, top + h - 3.0f), rot), 0.8f);
-    }
-    g.setColour (juce::Colours::white.withAlpha (0.35f));
-    g.strokePath (cap, juce::PathStrokeType (0.7f), rot.translated (-0.3f, -0.3f));
-    g.setColour (juce::Colours::black.withAlpha (0.6f));
-    g.strokePath (cap, juce::PathStrokeType (0.6f), rot);
-    g.setColour (Theme::ink);
-    g.drawLine (xf (juce::Line<float> (kCx, top + 2.0f, kCx, top + h - 2.0f), rot), 1.4f);
-}
-
-void KorEditor::paintPushers (juce::Graphics& g)
-{
-    // Three pushers on the case at 2, 3 and 4 o'clock, as on a chronograph: a collar on the case, a stem, a steel cap.
-    // The chosen one is pushed in 4 px and its legend is gold; the others stand out and their legends are cream.
-    const int mode = linkMode();
-    for (int i = 0; i < 3; ++i)
-    {
-        const auto rot = juce::AffineTransform::rotation (kPushA[i], kCx, kCy);
-        const float depth = i == mode ? 4.0f : 0.0f;
-        juce::Path collar, stem, cap;
-        collar.addRoundedRectangle (kCx - 11.0f, kCy - (kUnitR + 3.5f), 22.0f, 5.5f, 2.0f);
-        stem.addRectangle (kCx - 5.0f, kCy - (kUnitR + 8.0f - depth), 10.0f, 5.5f - depth);
-        cap.addRoundedRectangle (kCx - 10.0f, kCy - (kUnitR + 20.0f - depth), 20.0f, 13.0f, 4.0f);
-        for (auto* part : { &stem, &cap })
-            for (int k = 3; k >= 1; --k)
-            {
-                g.setColour (juce::Colours::black.withAlpha (0.13f));
-                g.fillPath (*part, rot.translated (0.5f * (float) k, 0.8f * (float) k));
-            }
-        g.setGradientFill (litFrom (collar.getBoundsTransformed (rot), Theme::blackSteelLight, Theme::blackSteelDark));
-        g.fillPath (collar, rot);
-        g.setGradientFill (litFrom (stem.getBoundsTransformed (rot), Theme::steelDark, Theme::steelEdge));
-        g.fillPath (stem, rot);
-        g.setGradientFill (litFrom (cap.getBoundsTransformed (rot), Theme::steelLight, Theme::steelDark));
-        g.fillPath (cap, rot);
-        // Grip lines across the cap's end.
-        for (float x : { -6.0f, -3.0f, 0.0f, 3.0f, 6.0f })
+        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillEllipse (r.translated (0.0f, 2.0f));
+        if (on)
         {
-            g.setColour (Theme::steelEdge.withAlpha (0.45f));
-            g.drawLine (xf (juce::Line<float> (kCx + x, kCy - (kUnitR + 18.0f - depth), kCx + x, kCy - (kUnitR + 9.5f - depth)), rot), 0.7f);
+            juce::ColourGradient halo (Theme::ink.withAlpha (0.22f), r.getCentreX(), r.getCentreY(), Theme::ink.withAlpha (0.0f), r.getCentreX() + c.size, r.getCentreY(), true);
+            g.setGradientFill (halo); g.fillEllipse (r.expanded (c.size * 0.5f));
         }
-        g.setColour (juce::Colours::white.withAlpha (0.4f));
-        g.strokePath (cap, juce::PathStrokeType (0.7f), rot.translated (-0.3f, -0.3f));
-        g.setColour (juce::Colours::black.withAlpha (0.65f));
-        g.strokePath (cap, juce::PathStrokeType (0.6f), rot);
-        g.strokePath (collar, juce::PathStrokeType (0.5f), rot);
+        g.setOpacity (1.0f); g.drawImage (imgRound, r, juce::RectanglePlacement::stretchToFit);
+        if (! on) { g.setColour (juce::Colour (0xff141210).withAlpha (0.78f)); g.fillEllipse (r.reduced (c.size * 0.17f)); }
+        return;
+    }
+    g.setOpacity (1.0f); g.drawImage (on ? imgBtnLit : imgBtnOff, r, juce::RectanglePlacement::stretchToFit);
+    if (! on) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRect (r.reduced (c.size * 0.2f)); }
+}
 
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillPath (pushLabel[i], juce::AffineTransform::translation (0.0f, 0.6f));
-        g.setColour (i == mode ? Theme::gold : Theme::ink.withAlpha (0.55f));
-        g.fillPath (pushLabel[i]);
+void KorEditor::paintChoice (juce::Graphics& g, const Control& c)
+{
+    // TYPE: two legends on a small dark plate; the chosen one is lit (a lamp dot and cream letters), the other dim.
+    const bool on = juce::roundToInt (c.param->convertFrom0to1 (c.param->getValue())) == c.choiceIndex;
+    const auto r = juce::Rectangle<float> (c.size - 6.0f, 20.0f).withCentre (c.centre);
+    g.setColour (juce::Colour (0xff060606)); g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (on ? Theme::gold.withAlpha (0.8f) : juce::Colours::white.withAlpha (0.08f)); g.drawRoundedRectangle (r, 3.0f, 0.8f);
+    const auto lamp = juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ r.getX() + 9.0f, r.getCentreY() });
+    if (on)
+    {
+        g.setColour (Theme::heat3.withAlpha (0.35f)); g.fillEllipse (lamp.expanded (3.0f));
+        g.setColour (Theme::heat3); g.fillEllipse (lamp);
+    }
+    else { g.setColour (juce::Colour (0xff2a1a14)); g.fillEllipse (lamp); }
+    g.setFont (Theme::legendEm (9.0f).withExtraKerningFactor (0.06f));
+    g.setColour (on ? Theme::ink : Theme::inkDim.withAlpha (0.7f));
+    g.drawText (c.choiceIndex == 0 ? "CONSOLE" : "CLASSIC", r.withTrimmedLeft (14.0f), juce::Justification::centred, false);
+}
+
+void KorEditor::paintNeedles (juce::Graphics& g)
+{
+    for (int b = 0; b < 3; ++b)
+    {
+        const auto f = vuFace (b);
+        const auto pv = vuPivot (b);
+        const float a = -kVuA + 2.0f * kVuA * vuPos (vu[b]);
+        juce::Graphics::ScopedSaveState s (g);
+        g.reduceClipRegion (f.toNearestInt());
+        const auto tip = pv.getPointOnCircumference (pv.y - f.getY() - f.getHeight() * 0.26f, a);
+        g.setColour (juce::Colours::black.withAlpha (0.18f)); g.drawLine ({ pv.translated (2.0f, 1.5f), tip.translated (2.0f, 1.5f) }, 1.4f);
+        g.setColour (juce::Colour (0xff141210)); g.drawLine ({ pv, tip }, 1.3f);
+        // The pivot cover at the foot of the face.
+        g.setColour (juce::Colour (0xff1b1916)); g.fillEllipse (juce::Rectangle<float> (26.0f, 26.0f).withCentre ({ pv.x, f.getBottom() + 6.0f }));
     }
 }
 
 void KorEditor::paintEmber (juce::Graphics& g)
 {
-    const float lit = value (mix);
-    const juce::Rectangle<float> disc (kCx - kEmberR, kCy - kEmberR, 2.0f * kEmberR, 2.0f * kEmberR);
-    // Ignition when the panel opens: the ember comes up over 0.9 s (smoothstep).
-    const float t0 = juce::jlimit (0.0f, 1.0f, (float) clock / 0.9f);
-    const float ignite = t0 * t0 * (3.0f - 2.0f * t0);
+    const auto r = juce::Rectangle<float> (176.0f, 176.0f).withCentre ({ kMasterCx, 132.0f });
+    const float h = juce::jlimit (0.0f, 1.0f, emberHeat) * flicker;
+    // Outer glow on the panel around the glass, then the glass, dark when cold.
+    if (h > 0.02f)
+    {
+        juce::ColourGradient halo (Theme::heat2.withAlpha (0.28f * h), r.getCentreX(), r.getCentreY(),
+                                   Theme::heat2.withAlpha (0.0f), r.getCentreX() + r.getWidth() * 0.78f, r.getCentreY(), true);
+        g.setGradientFill (halo); g.fillEllipse (r.expanded (r.getWidth() * 0.28f));
+    }
+    g.setOpacity (1.0f); g.drawImage (imgEmber, r, juce::RectanglePlacement::stretchToFit);
+    const auto glass = r.reduced (r.getWidth() * 0.09f);
+    g.setColour (juce::Colour (0xff060203).withAlpha (juce::jlimit (0.0f, 0.88f, 0.88f * (1.0f - h))));
+    g.fillEllipse (glass);
+    if (h > 0.5f)
+    {
+        juce::ColourGradient core (Theme::heat3.withAlpha (0.35f * (h - 0.5f) * 2.0f), glass.getCentreX(), glass.getCentreY(),
+                                   Theme::heat3.withAlpha (0.0f), glass.getCentreX() + glass.getWidth() * 0.5f, glass.getCentreY(), true);
+        g.setGradientFill (core); g.fillEllipse (glass);
+    }
+}
 
-    // The coal: dark and unlit at mix 0, burgundy at mix 100.
-    coalGrad.setColour (0, Theme::coalCentre.interpolatedWith (Theme::litCentre, lit * ignite));
-    coalGrad.setColour (1, Theme::coalEdge.interpolatedWith (Theme::litEdge, lit * ignite));
-    g.setGradientFill (coalGrad);
-    g.fillEllipse (disc);
+void KorEditor::paintRail (juce::Graphics& g)
+{
+    const juce::String t = hoverText (hover);
+    if (t.isNotEmpty())
+    {
+        g.setFont (Theme::textEm (12.0f));
+        g.setColour (Theme::ink.withAlpha (0.92f));
+        g.drawText (t, juce::Rectangle<float> (22.0f, kStripH + 1.0f, 1060.0f, kRailH - 1.0f), juce::Justification::centredLeft, true);
+    }
+    const auto hb = helpButton();
+    g.setColour (helpOpen ? Theme::gold : Theme::inkDim.withAlpha (0.8f));
+    g.drawEllipse (hb.reduced (1.0f), 1.2f);
+    g.setFont (Theme::legendEm (12.0f));
+    g.drawText ("?", hb, juce::Justification::centred, false);
+}
 
-    // Three zones, LOW (the edge) first so the inner ones lie on top.
-    // Zones follow the rings (owner, 8 Oct): HIGH = the centre, MID = the middle ring, LOW = the edge. Each shows its
-    // band's heat: at rest 80 % of its ring's setting (so the spread is there with no audio) or the measured saturation
-    // when the music drives the band (fast attack, slow release: the ember breathes with the programme); a ring being
-    // turned (with LINK or GANG its followers too) shows its full setting and the others go dark. DRY/WET dims it all.
-    const float sat = 0.3f + 0.7f * lit;
-    const bool turningRing = active >= low && active <= high;
-    float heatShown[3];
+void KorEditor::paintHelp (juce::Graphics& g)
+{
+    struct Note { const char* anchor; juce::Point<float> at; const char* text; };
+    const Note notes[] {
+        { "in",   { 40.0f, 112.0f },  "INPUT drives all three bands; the crossovers set where LOW, MID and HIGH meet." },
+        { "low",  { 268.0f, 380.0f }, "DRIVE: how hard each band hits its saturator. The VU shows the band's level before DRIVE (0 VU = -18 dBFS); the ember shows the heat." },
+        { "type:1:0", { 486.0f, 150.0f }, "TYPE: CONSOLE = transformer and class-A colour. CLASSIC = the ALEV 1 sound. Sessions from ALEV 1 open in CLASSIC." },
+        { "lvl_mid", { 486.0f, 600.0f }, "SOLO hears one band, BYPASS lets it through clean. BLEND mixes the band with its clean self, LEVEL sets its level after." },
+        { "dyn",  { 930.0f, 540.0f }, "DYNAMICS: below 0 the hits get less drive, above 0 more. MIX: dry against saturated. AUTO GAIN keeps each band's loudness." },
+        { "link:1", { 30.0f, 586.0f }, "LINK: FREE turns one DRIVE knob, LINK lets the neighbours follow, GANG turns all three." },
+    };
+    g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRect (0.0f, 0.0f, (float) kW, kStripH);
+    for (const auto& n : notes)
+    {
+        const auto* c = find (n.anchor);
+        const auto box = juce::Rectangle<float> (n.at.x, n.at.y, 240.0f, 62.0f);
+        if (c != nullptr)
+        {
+            g.setColour (Theme::gold.withAlpha (0.8f));
+            const auto from = box.getConstrainedPoint (c->centre);
+            g.drawLine ({ from, c->centre }, 1.0f);
+            g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre (c->centre));
+        }
+        g.setColour (juce::Colour (0xf0101010)); g.fillRoundedRectangle (box, 5.0f);
+        g.setColour (Theme::gold.withAlpha (0.85f)); g.drawRoundedRectangle (box, 5.0f, 1.0f);
+        g.setColour (Theme::ink); g.setFont (Theme::textEm (11.0f));
+        g.drawFittedText (n.text, box.reduced (10.0f, 6.0f).toNearestInt(), juce::Justification::centredLeft, 4, 1.0f);
+    }
+}
+
+void KorEditor::paint (juce::Graphics& g)
+{
+    const float scale = juce::jmax (1.0f, (float) g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (std::abs (scale - cacheScale) > 1.0e-3f || ! staticLayer.isValid()) rebuildStatic (scale);
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+    g.setOpacity (1.0f); g.drawImage (staticLayer, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+
+    paintEmber (g);
+    paintNeedles (g);
+    for (auto& c : ctrls)
+        switch (c.kind)
+        {
+            case Kind::bigKnob: case Kind::smallKnob: paintKnob (g, c); break;
+            case Kind::fader:  paintFader (g, c); break;
+            case Kind::toggle: paintToggle (g, c); break;
+            case Kind::choice: paintChoice (g, c); break;
+        }
+    // A band you do not hear (bypassed, or another band is soloed) dims: its meter, DRIVE, BLEND and LEVEL. Its buttons
+    // and TYPE stay lit so you can see why.
+    bool anySolo = false;
+    for (int b = 0; b < 3; ++b) anySolo = anySolo || proc.apvts.getRawParameterValue (KorAudioProcessor::soloId (b))->load() > 0.5f;
     for (int b = 0; b < 3; ++b)
     {
-        heatShown[b] = turningRing ? (moveBy[b] > 0.0f ? juce::jmax (glow[b], value (b)) : -1.0f)
-                                   : juce::jmax (glow[b], 0.8f * value (b));
-        if (heatShown[b] < 0.0f) continue;
-        const float h = heatShown[b];
-        const float intensity = ignite * lit * (0.08f + 0.92f * std::pow (h, 0.75f)) * flick[b];
-        const auto col = Theme::heat (h).withMultipliedSaturation (sat).withMultipliedBrightness (flick[b]);
-        auto& gr = emberGrad[b];
-        gr.point2 = { kCx + kEmberR, kCy };
-        for (int s = 0; s < 5; ++s)
-            gr.setColour (s, col.withAlpha (juce::jlimit (0.0f, 1.0f, intensity * kGlowProfile[b][s].w)));
-        g.setGradientFill (gr);
-        g.fillEllipse (disc);
+        const bool solo = proc.apvts.getRawParameterValue (KorAudioProcessor::soloId (b))->load() > 0.5f;
+        const bool byp = proc.apvts.getRawParameterValue (KorAudioProcessor::bypId (b))->load() > 0.5f;
+        if (! byp && (! anySolo || solo)) continue;
+        g.setColour (juce::Colours::black.withAlpha (0.42f));
+        g.fillRect (bandX (b) + 2.0f, 0.0f, kBandW - 4.0f, kStripH);
+        for (auto& c : ctrls)
+            if (c.band == b && (c.kind == Kind::toggle || c.kind == Kind::choice)) { if (c.kind == Kind::toggle) paintToggle (g, c); else paintChoice (g, c); }
     }
-
-    // The crust over the glow, then the dome's inner shading.
-    if (coalTex.isValid())
-        g.drawImage (coalTex, disc, juce::RectanglePlacement::stretchToFit);
-
-    // The name, INSIDE the glass dome (owner, 8 Oct): magnified by the lens (throughDome), lit from below by the ember,
-    // a little translucent, and floating above the coal: its shadow falls well below and to the right, soft.
-    {
-        const juce::Path& title = active == none ? namePath : bandName[active];
-        float warm = 0.0f;
-        for (int b = 0; b < 3; ++b) warm = juce::jmax (warm, juce::jmax (glow[b], value (b)));
-        warm *= lit * ignite;
-        for (int k = 5; k >= 1; --k)
-        {
-            g.setColour (juce::Colours::black.withAlpha (0.075f));
-            g.fillPath (title, juce::AffineTransform::scale (1.0f + 0.006f * (float) k, 1.0f + 0.006f * (float) k, kCx, kCy)
-                                   .translated (1.2f + 0.45f * (float) k, 2.6f + 0.6f * (float) k));
-        }
-        // Light from the ember scattering in the glass around the letters.
-        const auto halo = Theme::heat3.withAlpha (0.10f * warm);
-        g.setColour (halo);
-        g.strokePath (title, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        // Refraction: the glass throws a faint warm ghost of each letter down and to the right.
-        g.setColour (Theme::heat3.withAlpha (0.16f + 0.10f * warm));
-        g.fillPath (title, juce::AffineTransform::translation (0.8f, 0.9f));
-        g.setColour (Theme::ink.interpolatedWith (Theme::heat3, 0.30f * warm).withAlpha (0.80f));
-        g.fillPath (title);
-        if (active != none)
-        {
-            g.setFont (Theme::legendEm (11.0f));
-            g.setColour (Theme::ink.withAlpha (0.8f));
-            g.drawText (pct (value (active)), juce::Rectangle<float> (kCx - 50.0f, kCy + 15.0f, 100.0f, 16.0f), juce::Justification::centred, false);
-        }
-    }
-
-    g.setGradientFill (rimGrad);
-    g.fillEllipse (disc);
-
-    // The glass. A broad soft sheen across the whole dome from the top left (it passes over the letters, which puts
-    // them under the glass), the window reflection as a crescent high on the left with a small hot spot, the ember's
-    // own light caught low on the right of the rim, and a thin meniscus where the glass meets the well.
-    {
-        juce::ColourGradient sheen (juce::Colours::transparentWhite, kCx - kEmberR, kCy - kEmberR,
-                                    juce::Colours::transparentWhite, kCx + kEmberR, kCy + kEmberR, false);
-        sheen.addColour (0.30, juce::Colours::white.withAlpha (0.10f));
-        sheen.addColour (0.47, juce::Colours::white.withAlpha (0.035f));
-        sheen.addColour (0.60, juce::Colours::transparentWhite);
-        g.setGradientFill (sheen);
-        g.fillEllipse (disc);
-
-        juce::Path crescent;
-        crescent.addCentredArc (kCx, kCy, kEmberR - 9.0f, kEmberR - 9.0f, 0.0f, 1.58f * kPi, 1.97f * kPi, true);
-        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.30f), kCx - 0.6f * kEmberR, kCy - 0.7f * kEmberR,
-                                                 juce::Colours::transparentWhite, kCx, kCy - 0.1f * kEmberR, false));
-        g.strokePath (crescent, juce::PathStrokeType (9.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.fillEllipse (kCx - 0.52f * kEmberR - 4.5f, kCy - 0.58f * kEmberR - 2.5f, 9.0f, 5.0f);
-
-        juce::Path caustic;
-        caustic.addCentredArc (kCx, kCy, kEmberR - 5.0f, kEmberR - 5.0f, 0.0f, 0.55f * kPi, 0.95f * kPi, true);
-        float hot = 0.0f;
-        for (int b = 0; b < 3; ++b) hot = juce::jmax (hot, heatShown[b]);
-        g.setColour (Theme::heat (hot).withAlpha (0.22f * lit * ignite));
-        g.strokePath (caustic, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-        juce::Path meniscus;
-        meniscus.addCentredArc (kCx, kCy, kEmberR - 1.0f, kEmberR - 1.0f, 0.0f, 1.35f * kPi, 2.15f * kPi, true);
-        g.setColour (juce::Colours::white.withAlpha (0.16f));
-        g.strokePath (meniscus, juce::PathStrokeType (1.0f));
-    }
+    paintRail (g);
+    if (helpOpen) paintHelp (g);
 }

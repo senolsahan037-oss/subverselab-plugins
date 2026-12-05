@@ -1,5 +1,5 @@
-// KOR processor: parameters and host glue around kor::Engine (Source/KorEngine.h). DEV shell (P2 preview):
-// a generic editor stands in for the panel (P4) and there is no licence gate yet (P5).
+// ALEV processor: parameters and host glue around kor::Multiband (Source/KorMultiband.h). 2.0.0: per-band TYPE (CONSOLE /
+// CLASSIC), BLEND, LEVEL, SOLO, BYPASS; movable crossovers, INPUT, OUTPUT, AUTO, DYN. See SPEC_V2.md section 6.
 #pragma once
 
 #include <JuceHeader.h>
@@ -40,14 +40,25 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    // Parameter ids. The 1.x ids (low, mid, high, mix, link) are kept so old sessions load.
+    static constexpr const char* kBand[3] { "low", "mid", "high" };
+    static juce::String typeId (int b)  { return juce::String ("type_") + kBand[b]; }
+    static juce::String bmixId (int b)  { return juce::String ("bmix_") + kBand[b]; }
+    static juce::String lvlId (int b)   { return juce::String ("lvl_") + kBand[b]; }
+    static juce::String soloId (int b)  { return juce::String ("solo_") + kBand[b]; }
+    static juce::String bypId (int b)   { return juce::String ("byp_") + kBand[b]; }
+
+    /** Display values from the engine (read by the editor's 30 Hz timer). */
+    float glow (int band) const noexcept { return engine.glowOf (band); }
+    float vuDb (int band) const noexcept { return engine.vuDb (band); }
+    float driveReductionDb (int band) const noexcept { return engine.driveReductionDb (band); }
+
+    /** True when the last loaded state came from ALEV 1.x (its bands were set to CLASSIC). For tests. */
+    bool loadedLegacyState() const noexcept { return legacyLoaded; }
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     kor::MbParams readParams() const;
-
-public:
-    float glow (int band) const noexcept { return engine.glowOf (band); }
-
-private:
     void render (juce::AudioBuffer<float>&, bool bypassed) noexcept;
 
     kor::Multiband engine;
@@ -55,11 +66,24 @@ private:
     std::vector<float> delayLine[2], dryChunk[2];   // latency-sized ring per channel; one chunk of delayed input
     int delayPos = 0;
     float wet = 1.0f, wetStep = 0.0f;               // 1 = processed, 0 = bypassed; ramps over 20 ms
-    bool wetPrimed = false;
-    std::atomic<float>* pLow = nullptr;
-    std::atomic<float>* pMid = nullptr;
-    std::atomic<float>* pHigh = nullptr;
-    std::atomic<float>* pMix = nullptr;
+    bool wetPrimed = false, legacyLoaded = false;
+
+    struct Raw
+    {
+        std::atomic<float>* drive[3] {};
+        std::atomic<float>* type[3] {};
+        std::atomic<float>* bmix[3] {};
+        std::atomic<float>* lvl[3] {};
+        std::atomic<float>* solo[3] {};
+        std::atomic<float>* byp[3] {};
+        std::atomic<float>* mix = nullptr;
+        std::atomic<float>* xlo = nullptr;
+        std::atomic<float>* xhi = nullptr;
+        std::atomic<float>* in = nullptr;
+        std::atomic<float>* out = nullptr;
+        std::atomic<float>* autoGain = nullptr;
+        std::atomic<float>* dyn = nullptr;
+    } raw;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KorAudioProcessor)
 };

@@ -1,8 +1,10 @@
 #!/usr/local/bin/python3
 """KOR v2 measurements (SPEC.md "KOR v2", N1-N10). Runs build/korraw_mb (Source/KorMultiband.h).
 
-  measure_mb.py           every check; exit code = number of failures
-  measure_mb.py N3 N8     only those
+  measure_mb.py                         every check; exit code = number of failures
+  measure_mb.py N3 N8                   only those
+  measure_mb.py --type classic|console  every run with that band TYPE on all bands (2.0; without it the binary's
+                                        default applies: CONSOLE since 2.0.0). New 2.0 checks: tools/measure_v2.py.
 """
 import os, sys, subprocess, time
 import numpy as np
@@ -10,6 +12,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ["KORRAW"] = os.environ.get("KORRAW_MB", os.path.join(HERE, "..", "build", "korraw_mb"))
 sys.path.insert(0, HERE)
 import measure as m
+
+TYPE = None
+if "--type" in sys.argv:
+    TYPE = {"classic": 1, "console": 0}[sys.argv[sys.argv.index("--type") + 1]]
+    _run = m.run
+    def _typed_run(x, **kw):
+        kw.setdefault("type", TYPE)
+        return _run(x, **kw)
+    m.run = _typed_run
 
 fails = 0
 def report(tag, ok, measured, want):
@@ -95,7 +106,7 @@ def N8():
     fi, fo = os.path.join(m.TMP, "b_in.f32"), os.path.join(m.TMP, "b_out.f32"); x.tofile(fi)
     ts = []
     for _ in range(3):
-        r = subprocess.run([m.RAW, fi, fo, str(SR), "--bench"], capture_output=True, text=True, check=True)
+        r = subprocess.run([m.RAW, fi, fo, str(SR), "--bench"] + ([f"type={TYPE}"] if TYPE is not None else []), capture_output=True, text=True, check=True)
         ts.append(float(r.stderr.strip().split()[-1]))
     t = sorted(ts)[1]
     report("N8", 60.0 / t >= 20, f"60 s pink 48 k stereo, defaults, process only: {', '.join(f'{v:.3f}' for v in ts)} s -> {60.0 / t:.0f}x", ">= 20x")
@@ -125,6 +136,7 @@ def N10():
 
 def main():
     which = [a for a in sys.argv[1:] if a.startswith("N")] or [f"N{i}" for i in range(1, 11)]
+    print(f"band type: {dict([(None, 'binary default'), (0, 'CONSOLE'), (1, 'CLASSIC')])[TYPE]}", flush=True)
     for w in which: globals()[w]()
     print(f"failures: {fails}"); sys.exit(fails)
 

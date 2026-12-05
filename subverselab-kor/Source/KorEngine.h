@@ -153,8 +153,11 @@ inline double logCosh (double x) noexcept
     return a > 20.0 ? a - kLn2 : a + fastLog1p (std::exp (-2.0 * a)) - kLn2;
 }
 
+class Console;   // ALEV 2.0 console stage (AlevConsole.h) reuses the oversampling chain below; access only
+
 class Engine
 {
+    friend class Console;
 public:
     static constexpr int kMaxChannels = 2;
 

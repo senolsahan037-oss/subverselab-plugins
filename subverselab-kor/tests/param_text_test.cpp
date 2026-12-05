@@ -8,7 +8,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     int fails = 0;
     KorAudioProcessor p;
-    const auto t = svl::paramtexttest::run (p, { "low", "mid", "high", "mix" });
+    const auto t = svl::paramtexttest::run (p, { "low", "mid", "high", "mix", "bmix_low", "bmix_mid", "bmix_high", "lvl_low", "lvl_mid", "lvl_high", "xlo", "xhi", "in", "out", "dyn" });
     std::printf ("[%s] typein_all_float_params: %d of %d type-in checks passed\n", t.fail == 0 ? "PASS" : "FAIL", t.pass, t.pass + t.fail);
     for (auto& f : t.failures) std::printf ("   %s\n", f.toRawUTF8());
     fails += t.fail;

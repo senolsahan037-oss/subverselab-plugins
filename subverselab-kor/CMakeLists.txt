@@ -8,7 +8,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Kor VERSION 1.0.1 LANGUAGES C CXX)
+project(Kor VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,7 +44,7 @@ juce_add_plugin(Kor
     PLUGIN_NAME "ALEV"
     PRODUCT_NAME "ALEV"
     BUNDLE_ID com.subverselab.alev
-    VERSION "1.0.1"
+    VERSION "2.0.0"
     FORMATS ${SVL_KOR_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -60,9 +60,13 @@ juce_generate_juce_header(Kor)
 # The SubverseLab wordmark (cream on transparent) and the panel typefaces, compiled in so no text on the panel
 # depends on a font installed on the machine.
 juce_add_binary_data(KorAssets SOURCES
-    Assets/mark_cream.png Assets/wordmark_cream.png
+    Assets/mark_cream.png
+    Assets/Images/knob.png Assets/Images/vu.png Assets/Images/button_lit.png Assets/Images/button_off.png
+    Assets/Images/fader_cap.png Assets/Images/ember_glass.png Assets/Images/round_lit.png Assets/Images/screw.png
+    Assets/Images/strip_face.png Assets/Images/strip_face_wide.png
     Assets/Fonts/texgyreheros-bold.otf Assets/Fonts/texgyreheros-regular.otf
-    Assets/Fonts/DejaVuSansMono-Bold.ttf)
+    Assets/Fonts/DejaVuSansMono-Bold.ttf
+    Assets/Fonts/Oswald-Regular.ttf Assets/Fonts/Cinzel-Bold.ttf)
 set_target_properties(KorAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(KOR_SOURCES
@@ -100,16 +104,20 @@ target_link_libraries(ui_snapshot PRIVATE
     juce::juce_gui_basics juce::juce_graphics juce::juce_core
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
-# ui_video: the demo video frames (real audio, real panel, scripted ring moves). Not part of the plug-in.
-juce_add_console_app(ui_video PRODUCT_NAME "ui_video")
-juce_generate_juce_header(ui_video)
-target_sources(ui_video PRIVATE tests/ui_video.cpp ${KOR_SOURCES})
-target_compile_definitions(ui_video PRIVATE ${KOR_TOOL_DEFS})
-target_link_libraries(ui_video PRIVATE
-    KorAssets
-    juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats
-    juce::juce_gui_basics juce::juce_graphics juce::juce_core
-    juce::juce_recommended_config_flags)
+# ui_video: the 2.0.0 video take (scripted controls, real audio, frames + the plug-in's output). The 1.x tool is in
+# _bak_v1_2026-12-05/tests/.
+# Only where the video tool's source is present (the Windows CI copy leaves video tools out).
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_video.cpp)
+    juce_add_console_app(ui_video PRODUCT_NAME "ui_video")
+    juce_generate_juce_header(ui_video)
+    target_sources(ui_video PRIVATE tests/ui_video.cpp ${KOR_SOURCES})
+    target_compile_definitions(ui_video PRIVATE ${KOR_TOOL_DEFS})
+    target_link_libraries(ui_video PRIVATE
+        KorAssets
+        juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats
+        juce::juce_gui_basics juce::juce_graphics juce::juce_core
+        juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()
 
 # param_text_test: type-in text of every float parameter (tests/SvlParamTextTests.h) plus literal cases. Exit code = failures.
 juce_add_console_app(param_text_test PRODUCT_NAME "param_text_test")
