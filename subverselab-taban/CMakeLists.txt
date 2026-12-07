@@ -7,7 +7,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Taban VERSION 1.0.0 LANGUAGES C CXX)
+project(Taban VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,7 +41,7 @@ juce_add_plugin(Taban
     PLUGIN_NAME "TABAN"
     PRODUCT_NAME "TABAN"
     BUNDLE_ID com.subverselab.taban
-    VERSION "1.0.0"
+    VERSION "2.0.0"
     FORMATS ${SVL_TABAN_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -95,3 +95,15 @@ target_compile_definitions(ui_snapshot PRIVATE ${TABAN_TOOL_DEFS})
 target_link_libraries(ui_snapshot PRIVATE TabanAssets
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_basics juce::juce_graphics juce::juce_core
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+# ui_video: the demo video frames (real audio, real panel, FLOOR moved by a script). Not part of the plug-in.
+# Mac only: the Windows CI tree does not carry tests/ui_video.cpp.
+if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui_video.cpp")
+juce_add_console_app(ui_video PRODUCT_NAME "ui_video")
+juce_generate_juce_header(ui_video)
+target_sources(ui_video PRIVATE tests/ui_video.cpp ${TABAN_SOURCES})
+target_compile_definitions(ui_video PRIVATE ${TABAN_TOOL_DEFS})
+target_link_libraries(ui_video PRIVATE TabanAssets
+    juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_basics juce::juce_graphics juce::juce_core
+    juce::juce_recommended_config_flags)
+endif()

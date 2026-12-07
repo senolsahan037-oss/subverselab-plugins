@@ -47,7 +47,9 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE/TABAN-windows-panel"
           ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --out "$GITHUB_WORKSPACE/TABAN-windows-panel/front_default.png"
-          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --out "$GITHUB_WORKSPACE/TABAN-windows-panel/front_lifting.png" --floor -18 --signal -36
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --out "$GITHUB_WORKSPACE/TABAN-windows-panel/riding_loud.png" --signal -8 --hover cut
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --out "$GITHUB_WORKSPACE/TABAN-windows-panel/riding_quiet.png" --signal -30
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --out "$GITHUB_WORKSPACE/TABAN-windows-panel/help.png" --help 1
 
       - uses: actions/upload-artifact@v4
         continue-on-error: true

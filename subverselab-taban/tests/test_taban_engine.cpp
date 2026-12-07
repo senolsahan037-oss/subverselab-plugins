@@ -1,8 +1,10 @@
-/*  TABAN engine self-test. Plain C++, no JUCE.
+/*  TABAN 2 engine self-test. Plain C++, no JUCE.
 
         c++ -std=c++17 -O2 -o build/test_taban_engine tests/test_taban_engine.cpp && ./build/test_taban_engine
 
     Every line prints the measured number and the limit. Exit code = number of failures.
+    Levels are the engine's own detector level (short-term, high-passed at 100 Hz): for a sine above ~300 Hz that is
+    its RMS, i.e. peak - 3.01 dB.
 */
 #include "../Source/TabanEngine.h"
 #include <cmath>
@@ -13,7 +15,7 @@
 
 namespace
 {
-constexpr double kFs = 48000.0;
+double kFs = 48000.0;
 constexpr double kPi = 3.14159265358979323846;
 int failures = 0;
 
@@ -21,7 +23,7 @@ void check (bool ok, const char* name, const char* fmt, double a, double b = 0.0
 {
     char buf[512];
     std::snprintf (buf, sizeof buf, fmt, a, b, c);
-    std::printf ("%s  %-34s %s\n", ok ? "PASS" : "FAIL", name, buf);
+    std::printf ("%s  %-36s %s\n", ok ? "PASS" : "FAIL", name, buf);
     failures += ok ? 0 : 1;
 }
 
@@ -30,18 +32,27 @@ double toDb (double a) { return a > 0.0 ? 20.0 * std::log10 (a) : -999.0; }
 
 struct Stereo { std::vector<float> l, r; };
 
-Stereo sine (double hz, double db, double seconds)
+/** A sine whose RMS is `rmsDb` dBFS. */
+Stereo sine (double hz, double rmsDb, double seconds)
 {
     const size_t n = (size_t) (seconds * kFs);
     Stereo s { std::vector<float> (n), std::vector<float> (n) };
+    const float a = amp (rmsDb + 3.0103);
     for (size_t i = 0; i < n; ++i)
-        s.l[i] = s.r[i] = amp (db) * (float) std::sin (2.0 * kPi * hz * (double) i / kFs);
+        s.l[i] = s.r[i] = a * (float) std::sin (2.0 * kPi * hz * (double) i / kFs);
+    return s;
+}
+
+Stereo concat (std::initializer_list<Stereo> parts)
+{
+    Stereo s;
+    for (const auto& p : parts) { s.l.insert (s.l.end(), p.l.begin(), p.l.end()); s.r.insert (s.r.end(), p.r.begin(), p.r.end()); }
     return s;
 }
 
 /** Runs the engine over a whole signal in blocks; params may change per block via the callback. */
 Stereo run (const Stereo& in, svl::TabanEngine::Parameters p, int block = 512,
-            std::function<void (size_t, svl::TabanEngine::Parameters&)> automate = {}, svl::TabanEngine* keep = nullptr)
+            std::function<void (size_t, svl::TabanEngine::Parameters&, svl::TabanEngine&)> each = {}, svl::TabanEngine* keep = nullptr)
 {
     svl::TabanEngine local;
     auto& e = keep != nullptr ? *keep : local;
@@ -50,7 +61,7 @@ Stereo run (const Stereo& in, svl::TabanEngine::Parameters p, int block = 512,
     for (size_t pos = 0; pos < in.l.size(); pos += (size_t) block)
     {
         const int n = (int) std::min ((size_t) block, in.l.size() - pos);
-        if (automate) automate (pos, p);
+        if (each) each (pos, p, e);
         const float* ins[2] { in.l.data() + pos, in.r.data() + pos };
         float* outs[2] { out.l.data() + pos, out.r.data() + pos };
         e.process (ins, outs, 2, n, p);
@@ -58,11 +69,11 @@ Stereo run (const Stereo& in, svl::TabanEngine::Parameters p, int block = 512,
     return out;
 }
 
-double peakDb (const std::vector<float>& x, size_t from, size_t to)
+double rmsDb (const std::vector<float>& x, size_t from, size_t to)
 {
-    double m = 0.0;
-    for (size_t i = from; i < to && i < x.size(); ++i) m = std::max (m, (double) std::abs (x[i]));
-    return toDb (m);
+    double s = 0.0; size_t n = 0;
+    for (size_t i = from; i < to && i < x.size(); ++i, ++n) s += (double) x[i] * x[i];
+    return n ? 10.0 * std::log10 (s / (double) n + 1e-30) : -999.0;
 }
 
 /** Distortion: residual after removing the best-fit scaled copy of the input, relative to the output. dB. */
@@ -82,186 +93,204 @@ bool identical (const std::vector<float>& a, const std::vector<float>& b)
     for (size_t i = 0; i < a.size(); ++i) if (a[i] != b[i]) return false;
     return true;
 }
+
+/** Seconds from `from` until the per-block gain is within 10 % of the way from `start` to `end` dB (i.e. 90 % there). */
+double t90 (const std::vector<float>& gainPerBlock, int block, size_t fromBlock, double start, double end)
+{
+    const double goal = start + 0.9 * (end - start);
+    for (size_t b = fromBlock; b < gainPerBlock.size(); ++b)
+        if ((end > start && gainPerBlock[b] >= goal) || (end < start && gainPerBlock[b] <= goal))
+            return (double) (b - fromBlock) * block / kFs;
+    return 99.0;
+}
 } // namespace
 
 int main()
 {
     using P = svl::TabanEngine::Parameters;
-    std::printf ("TABAN engine self-test, %.0f Hz\n", kFs);
+    std::printf ("TABAN 2 engine self-test, %.0f Hz\n", kFs);
+    const size_t one = (size_t) kFs;
 
-    // 1. FLOOR at OFF: bit-identical to the input.
+    // 1. LIFT and CUT at 0, OUTPUT 0: bit-identical.
     {
-        const auto in = sine (440.0, -30.0, 1.0);
-        P p; p.floorDb = -60.0f;
+        const auto in = concat ({ sine (440.0, -40.0, 1.0), sine (440.0, -6.0, 1.0) });
+        P p; p.liftDb = 0.0f; p.cutDb = 0.0f;
         const auto out = run (in, p);
-        check (identical (in.l, out.l) && identical (in.r, out.r), "off: FLOOR -60 passes through", "bit-identical", 0);
+        check (identical (in.l, out.l) && identical (in.r, out.r), "ranges 0: passes through", "bit-identical", 0);
     }
-    // 2. IN off: bit-identical to the input, whatever FLOOR and OUTPUT say.
+    // 2. IN off: bit-identical whatever the rest says.
     {
-        const auto in = sine (440.0, -40.0, 1.0);
-        P p; p.floorDb = -10.0f; p.outputDb = 6.0f; p.enabled = false;
+        const auto in = concat ({ sine (440.0, -40.0, 1.0), sine (440.0, -6.0, 1.0) });
+        P p; p.outputDb = 6.0f; p.enabled = false;
         const auto out = run (in, p);
-        check (identical (in.l, out.l), "bypass: IN off passes through", "bit-identical", 0);
+        check (identical (in.l, out.l), "IN off: passes through", "bit-identical", 0);
     }
-    // 2b. The LIFT read-out reports what is applied: 18 dB with IN on, 0 with IN off (nothing is lifted then).
+    // 3. Quiet passage lifted to TARGET, loud passage pulled down to TARGET (1 kHz, settled after 3 s).
+    for (double lvl : { -30.0, -24.0, -12.0, -6.0 })
     {
-        const auto in = sine (440.0, -36.0, 1.0);
-        P p; p.floorDb = -18.0f;
+        const auto in = sine (1000.0, lvl, 4.0);
+        P p;   // TARGET -18, LIFT 12, CUT 12, SPEED 250
         svl::TabanEngine e;
-        run (in, p, 512, {}, &e);
-        const double on = e.getLiftDb();
-        p.enabled = false;
-        run (in, p, 512, {}, &e);
-        const double off = e.getLiftDb();
-        check (std::abs (on - 18.0) < 0.25 && off == 0.0, "lift read-out follows IN", "IN on %.2f dB (want 18), IN off %.2f dB (want 0)", on, off);
+        const auto out = run (in, p, 512, {}, &e);
+        const double o = rmsDb (out.l, 3 * one, 4 * one), thd = residualDb (in.l, out.l, 3 * one, 4 * one);
+        char name[64]; std::snprintf (name, sizeof name, "ride %+.0f dBFS -> TARGET -18", lvl);
+        check (std::abs (o + 18.0) < 0.3 && thd < -80.0, name, "out %.2f dBFS (want -18 +-0.3), distortion %.1f dB (want < -80)", o, thd);
     }
-    // 3. Above the floor: gain exactly 1.
+    // 4. Ranges: a passage 22 dB under TARGET is lifted by LIFT only; 16 dB over, pulled down by CUT only.
     {
-        const auto in = sine (440.0, -6.0, 1.0);
-        P p; p.floorDb = -18.0f;
+        P p; p.liftDb = 12.0f; p.cutDb = 6.0f;
+        const auto q = run (sine (1000.0, -40.0, 4.0), p);
+        const auto l = run (sine (1000.0, -2.0, 4.0), p);
+        const double oq = rmsDb (q.l, 3 * one, 4 * one), ol = rmsDb (l.l, 3 * one, 4 * one);
+        check (std::abs (oq + 28.0) < 0.3 && std::abs (ol + 8.0) < 0.3, "LIFT 12 / CUT 6 limits", "-40 -> %.2f (want -28), -2 -> %.2f (want -8)", oq, ol);
+    }
+    // 5. Frequencies: settled lift is clean at 150 Hz, 1 kHz, 10 kHz (40 Hz: under the detector high-pass, see 5b).
+    for (double hz : { 150.0, 1000.0, 10000.0 })
+    {
+        const auto in = sine (hz, -30.0, 4.0);
+        P p;
         const auto out = run (in, p);
-        // The sine starts at zero: its first samples are quiet and are lifted. From 10 ms on it is above the floor.
-        const std::vector<float> a (in.l.begin() + 480, in.l.end()), b (out.l.begin() + 480, out.l.end());
-        check (identical (a, b), "above floor: untouched", "-6 dBFS sine, FLOOR -18: bit-identical after the first 10 ms", 0);
+        const double thd = residualDb (in.l, out.l, 3 * one, 4 * one), g = rmsDb (out.l, 3 * one, 4 * one) - rmsDb (in.l, 3 * one, 4 * one);
+        char name[64]; std::snprintf (name, sizeof name, "settled lift %.0f Hz clean", hz);
+        check (thd < -80.0 && g > 6.0, name, "gain %+.2f dB, distortion %.1f dB (want < -80)", g, thd);
     }
-    // 4. Under the floor: lifted to the floor (sample peak), at 40 Hz, 100 Hz, 1 kHz, 10 kHz.
-    for (double hz : { 40.0, 100.0, 1000.0, 10000.0 })
+    // 5b. Bass does not steer the ride: a 40 Hz tone 12 dB over TARGET is cut far less than a 1 kHz one.
     {
-        const auto in = sine (hz, -36.0, 2.0);
-        P p; p.floorDb = -18.0f;
+        P p;
+        const auto in = sine (40.0, -6.0, 4.0);
         const auto out = run (in, p);
-        const double pk = peakDb (out.l, (size_t) kFs, out.l.size());
-        const double thd = residualDb (in.l, out.l, (size_t) kFs, out.l.size());
-        char name[64]; std::snprintf (name, sizeof name, "lift %.0f Hz -36 -> FLOOR -18", hz);
-        check (std::abs (pk + 18.0) < 0.25 && thd < -80.0, name, "peak %.2f dBFS (want -18 +-0.25), distortion %.1f dB (want < -80)", pk, thd);
+        const double g = rmsDb (out.l, 3 * one, 4 * one) - rmsDb (in.l, 3 * one, 4 * one), thd = residualDb (in.l, out.l, 3 * one, 4 * one);
+        check (g > -6.0 && thd < -60.0, "40 Hz under the detector high-pass", "gain %+.2f dB (want > -6; 1 kHz gets -12), distortion %.1f dB", g, thd);
     }
-    // 5. The cap: -70 dBFS, FLOOR 0 -> lifted by 24 dB only.
+    // 6. Pause: far under the gate nothing is lifted (bit-identical); after a loud phrase the gain is held in a pause.
     {
-        const auto in = sine (1000.0, -70.0, 1.0);
-        P p; p.floorDb = 0.0f;
+        P p;   // gate = -18 - 12 - 12 = -42
+        const auto in = sine (1000.0, -55.0, 2.0);
         const auto out = run (in, p);
-        const double pk = peakDb (out.l, (size_t) (0.5 * kFs), out.l.size());
-        check (std::abs (pk + 46.0) < 0.25, "cap: lift at most 24 dB", "-70 dBFS, FLOOR 0: out %.2f dBFS (want -46 +-0.25)", pk);
+        check (identical (in.l, out.l), "under the gate: untouched", "-55 dBFS (gate -42): bit-identical", 0);
+
+        const auto phr = concat ({ sine (1000.0, -8.0, 3.0), sine (1000.0, -70.0, 2.0) });
+        std::vector<float> gains;
+        run (phr, p, 480, [&] (size_t, P&, svl::TabanEngine& e) { gains.push_back (e.getGainDb()); });
+        const double atEnd = gains[(size_t) (3.0 * kFs / 480) - 1], later = gains.back();
+        check (std::abs (atEnd + 10.0) < 0.5 && std::abs (later - atEnd) < 0.05, "pause holds the gain",
+               "end of phrase %.2f dB (want -10), 2 s into the pause %.2f dB", atEnd, later);
     }
-    // 6. Near silence: no lift below -96 dBFS; half the cap at -88.
+    // 7. SPEED: 90 % times scale with SPEED, and pulling down is faster than lifting.
     {
-        const auto in = sine (1000.0, -100.0, 1.0);
-        P p; p.floorDb = -10.0f;
-        const auto out = run (in, p);
-        check (identical (in.l, out.l), "gate: -100 dBFS left alone", "bit-identical", 0);
-        const auto in2 = sine (1000.0, -88.0, 1.0);
-        const auto out2 = run (in2, p);
-        const double lift = peakDb (out2.l, (size_t) (0.5 * kFs), out2.l.size()) + 88.0;
-        check (std::abs (lift - 12.0) < 0.3, "gate: -88 dBFS gets half the cap", "lift %.2f dB (want 12 +-0.3)", lift);
+        auto times = [&] (float speed, double& up, double& down)
+        {
+            P p; p.speedMs = speed;
+            const auto in = concat ({ sine (1000.0, -18.0, 2.0), sine (1000.0, -28.0, 6.0), sine (1000.0, -8.0, 6.0) });
+            std::vector<float> g;
+            run (in, p, 48, [&] (size_t, P&, svl::TabanEngine& e) { g.push_back (e.getGainDb()); });
+            up   = t90 (g, 48, (size_t) (2.0 * kFs / 48) + 1, 0.0, 10.0);
+            down = t90 (g, 48, (size_t) (8.0 * kFs / 48) + 1, 10.0, -10.0);
+        };
+        double u1, d1, u2, d2;
+        times (100.0f, u1, d1);
+        times (1000.0f, u2, d2);
+        check (u2 / u1 > 5.0 && u2 / u1 < 12.0, "SPEED scales the ride", "lift 90 %%: %.3f s at 100 ms, %.3f s at 1000 ms", u1, u2);
+        check (d1 < u1 && d2 < u2, "pulls down faster than it lifts", "1000 ms: down %.3f s, up %.3f s; 100 ms: down %.3f s", d2, u2, d1);
     }
-    // 7. Silence in, silence out.
+    // 8. Peak guard: a sudden loud sound after a lifted quiet passage never goes over max(|in|, TARGET + 12).
     {
-        Stereo in { std::vector<float> (48000, 0.0f), std::vector<float> (48000, 0.0f) };
-        P p; p.floorDb = 0.0f;
-        const auto out = run (in, p);
-        check (identical (in.l, out.l), "silence stays silence", "FLOOR 0: all zero", 0);
-    }
-    // 8. Never over the floor: |out| <= max(|in|, floor) on every sample. Quiet -> loud bursts, noise, sweeps.
-    {
+        P p; p.speedMs = 1000.0f;
         std::mt19937 rng (7);
         std::normal_distribution<float> nd (0.0f, 1.0f);
-        const size_t n = (size_t) (6 * kFs);
-        Stereo in { std::vector<float> (n), std::vector<float> (n) };
-        for (size_t i = 0; i < n; ++i)
+        Stereo in = concat ({ sine (300.0, -36.0, 3.0) });
+        for (int burst = 0; burst < 6; ++burst)
         {
-            const double t = (double) i / kFs;
-            const bool loud = std::fmod (t, 0.5) > 0.4;                          // 100 ms bursts every 500 ms
-            const double lvl = loud ? -3.0 : -45.0 + 15.0 * std::sin (t * 1.3);
-            const double f = 50.0 * std::pow (2.0, std::fmod (t, 3.0) * 3.0);  // 50 Hz .. 400 Hz glides
-            in.l[i] = amp (lvl) * (float) (0.7 * std::sin (2.0 * kPi * f * t) + 0.1 * nd (rng));
-            in.r[i] = amp (lvl) * (float) (0.7 * std::sin (2.0 * kPi * f * 1.01 * t) + 0.1 * nd (rng));
+            auto loud = sine (700.0 + 300.0 * burst, -4.0, 0.08);
+            for (auto& v : loud.l) v += 0.2f * nd (rng);
+            loud.r = loud.l;
+            in = concat ({ in, loud, sine (300.0, -36.0, 1.0) });
         }
+        const auto out = run (in, p, 64);
+        const double ceil = amp (-6.0);
         double worst = -999.0;
-        for (float floorDb : { -40.0f, -24.0f, -12.0f, -6.0f, 0.0f })
+        for (size_t i = 0; i < in.l.size(); ++i)
+            worst = std::max (worst, toDb (std::abs (out.l[i]) / std::max ((double) std::abs (in.l[i]), ceil)));
+        check (worst <= 1.0e-4, "peak guard", "worst |out| / max(|in|, -6 dBFS) %+.5f dB (want <= 0)", worst);
+    }
+    // 9. Control jumps: TARGET -18 -> -6 -> -30 on a steady tone, the gain never steps more than 0.05 dB per sample.
+    {
+        const auto in = sine (1000.0, -18.0, 3.0);
+        P p; p.speedMs = 20.0f;
+        std::vector<float> g;
+        run (in, p, 1, [&] (size_t pos, P& q, svl::TabanEngine& e)
         {
-            P p; p.floorDb = floorDb;
-            const auto out = run (in, p);
-            const float fa = amp (floorDb);
-            for (size_t i = 0; i < n; ++i)
-                for (int c = 0; c < 2; ++c)
-                {
-                    const float x = c == 0 ? in.l[i] : in.r[i], y = c == 0 ? out.l[i] : out.r[i];
-                    worst = std::max (worst, toDb (std::abs (y) / std::max (std::abs (x), fa)));
-                }
-        }
-        check (worst <= 0.001, "never over the floor", "worst |out| / max(|in|, floor) = %+.4f dB (want <= +0.001)", worst);
+            g.push_back (e.getGainDb());
+            q.targetDb = pos < one ? -18.0f : pos < 2 * one ? -6.0f : -30.0f;
+        });
+        double step = 0.0;
+        for (size_t i = (size_t) (0.5 * kFs); i < g.size(); ++i) step = std::max (step, (double) std::abs (g[i] - g[i - 1]));
+        check (step < 0.05, "no step on TARGET jumps (SPEED 20)", "largest gain step %.4f dB per sample (want < 0.05)", step);
     }
-    // 9. Recovery: -6 dBFS for 0.5 s, then -40 dBFS, FLOOR -20. Time until the output is within 1 dB of the floor.
+    // 10. Turning a range down takes the ride with it at once: CUT 12 -> 0 while cutting leaves 0 dB of cut.
     {
-        Stereo a = sine (200.0, -6.0, 0.5), b = sine (200.0, -40.0, 1.0);
-        a.l.insert (a.l.end(), b.l.begin(), b.l.end()); a.r = a.l;
-        P p; p.floorDb = -20.0f;
-        const auto out = run (a, p);
-        const size_t start = (size_t) (0.5 * kFs), win = (size_t) (kFs / 200.0);   // one 200 Hz period
-        double ms = -1.0;
-        for (size_t i = start; i + win < out.l.size(); i += 24)
-            if (std::abs (peakDb (out.l, i, i + win) + 20.0) < 1.0) { ms = (double) (i + win - start) / kFs * 1000.0; break; }
-        check (ms > 0.0 && ms < 400.0, "recovery after a loud passage", "within 1 dB of the floor after %.0f ms (want < 400)", ms);
-    }
-    // 10. Block size does not change the result (control changes on multiples of 4096; 37 with fixed controls).
-    {
-        auto in = sine (110.0, -30.0, 2.0);
-        for (size_t i = 0; i < in.l.size(); ++i) in.l[i] *= (float) (0.2 + std::abs (std::sin (i * 0.0003))), in.r[i] = in.l[i] * 0.5f;
-        auto automate = [] (size_t pos, P& p) { p.floorDb = pos < 49152 ? -30.0f : -12.0f; p.outputDb = pos < 65536 ? 0.0f : -3.0f; p.enabled = pos < 81920; };
+        const auto in = sine (1000.0, -6.0, 4.0);
         P p;
-        const auto ref = run (in, p, 512, automate);
+        svl::TabanEngine e;
+        run (in, p, 512, [&] (size_t pos, P& q, svl::TabanEngine&) { if (pos >= 2 * one) q.cutDb = 0.0f; }, &e);
+        check (std::abs (e.getGainDb()) < 1.0e-6, "CUT to 0 ends the cut", "gain %.6f dB (want 0)", e.getGainDb());
+    }
+    // 11. OUTPUT trims after the ride.
+    {
+        const auto in = sine (1000.0, -30.0, 4.0);
+        P a; P b; b.outputDb = 6.0f;
+        const auto oa = run (in, a), ob = run (in, b);
+        const double d = rmsDb (ob.l, 3 * one, 4 * one) - rmsDb (oa.l, 3 * one, 4 * one);
+        check (std::abs (d - 6.0) < 0.01, "OUTPUT +6", "%.3f dB (want 6.000)", d);
+    }
+    // 12. Silence stays silence.
+    {
+        Stereo in { std::vector<float> (one), std::vector<float> (one) };
+        const auto out = run (in, P {});
+        check (identical (in.l, out.l), "silence stays silence", "bit-identical zeros", 0);
+    }
+    // 13. Block sizes give the same output.
+    {
+        const auto in = concat ({ sine (220.0, -32.0, 1.0), sine (880.0, -4.0, 0.5), sine (330.0, -50.0, 0.5), sine (550.0, -20.0, 1.0) });
+        P p; p.speedMs = 80.0f;
+        const auto ref = run (in, p, 512);
         bool same = true;
-        for (int bs : { 1, 64, 4096 })
-        {
-            const auto o = run (in, p, bs, automate);
-            same = same && identical (ref.l, o.l) && identical (ref.r, o.r);
-        }
-        P q; q.floorDb = -20.0f;
-        const auto ref37 = run (in, q, 512), o37 = run (in, q, 37);
-        same = same && identical (ref37.l, o37.l);
+        for (int b : { 1, 37, 64, 4096 }) { const auto o = run (in, p, b); same = same && identical (ref.l, o.l) && identical (ref.r, o.r); }
         check (same, "block sizes 1/37/64/512/4096", "bit-identical", 0);
     }
-    // 11. No clicks: FLOOR -60 -> -10, OUTPUT 0 -> +12, IN off -> on, in one go, on a -40 dBFS 100 Hz tone.
+    // 14. NaN / Inf in: the state survives and the ride settles again.
     {
-        const auto in = sine (100.0, -40.0, 2.0);
-        P p; p.floorDb = -60.0f; p.enabled = false;
-        const auto out = run (in, p, 256, [] (size_t pos, P& q) { if (pos >= 48000) { q.floorDb = -10.0f; q.outputDb = 12.0f; q.enabled = true; } });
-        // The largest sample-to-sample step, against the step of a clean tone at the final level (-10 + 12 = +2 dBFS... clipped by nothing).
-        double worstStep = 0.0;
-        for (size_t i = 1; i < out.l.size(); ++i) worstStep = std::max (worstStep, (double) std::abs (out.l[i] - out.l[i - 1]));
-        const double cleanStep = amp (2.0) * 2.0 * std::sin (kPi * 100.0 / kFs);
-        check (worstStep <= cleanStep * 1.05, "no click on control jumps", "largest step %.5f, clean tone at the end level %.5f (want <= 1.05x)", worstStep, cleanStep);
+        auto in = concat ({ sine (1000.0, -30.0, 1.0), sine (1000.0, -30.0, 3.0) });
+        in.l[1000] = NAN; in.r[2000] = INFINITY; in.l[3000] = -INFINITY;
+        const auto out = run (in, P {});
+        bool finite = true;
+        for (size_t i = 4000; i < out.l.size(); ++i) finite = finite && std::isfinite (out.l[i]) && std::isfinite (out.r[i]);
+        const double o = rmsDb (out.l, 3 * one, 4 * one);
+        check (finite && std::abs (o + 18.0) < 0.3, "NaN / Inf survived", "finite after, settles at %.2f dBFS", o);
     }
-    // 12. NaN / Inf in: the state is not poisoned.
+    // 15. Mono and other rates: the same ride.
     {
-        auto in = sine (440.0, -30.0, 1.0);
-        in.l[1000] = std::nanf (""); in.r[1001] = INFINITY; in.l[1002] = -INFINITY;
-        P p; p.floorDb = -12.0f;
-        const auto out = run (in, p);
-        bool finiteAfter = true;
-        for (size_t i = 2000; i < out.l.size(); ++i) finiteAfter = finiteAfter && std::isfinite (out.l[i]) && std::isfinite (out.r[i]);
-        const double pk = peakDb (out.l, 24000, out.l.size());
-        check (finiteAfter && std::abs (pk + 12.0) < 0.25, "NaN/Inf in does not poison the state", "finite afterwards, peak %.2f dBFS (want -12)", pk);
-    }
-    // 13. Mono, and the sample rates.
-    for (double fs : { 44100.0, 96000.0, 192000.0 })
-    {
-        svl::TabanEngine e; e.prepare (fs, 512);
-        std::vector<float> x ((size_t) fs), y ((size_t) fs);
-        for (size_t i = 0; i < x.size(); ++i) x[i] = amp (-36.0) * (float) std::sin (2.0 * kPi * 60.0 * (double) i / fs);
-        P p; p.floorDb = -18.0f;
-        for (size_t pos = 0; pos < x.size(); pos += 512)
+        bool ok = true; double worst = 0.0;
+        for (double fs : { 44100.0, 96000.0, 192000.0 })
         {
-            const int n = (int) std::min<size_t> (512, x.size() - pos);
-            const float* ins[1] { x.data() + pos }; float* outs[1] { y.data() + pos };
-            e.process (ins, outs, 1, n, p);
+            kFs = fs;
+            const auto in = sine (1000.0, -30.0, 4.0);
+            svl::TabanEngine e; e.prepare (fs, 256);
+            std::vector<float> out (in.l.size());
+            for (size_t pos = 0; pos < in.l.size(); pos += 256)
+            {
+                const int n = (int) std::min ((size_t) 256, in.l.size() - pos);
+                const float* ins[1] { in.l.data() + pos }; float* outs[1] { out.data() + pos };
+                e.process (ins, outs, 1, n, P {});
+            }
+            const double o = rmsDb (out, (size_t) (3 * fs), (size_t) (4 * fs));
+            worst = std::max (worst, std::abs (o + 18.0));
+            ok = ok && std::abs (o + 18.0) < 0.3;
         }
-        double m = 0.0; for (size_t i = x.size() / 2; i < x.size(); ++i) m = std::max (m, (double) std::abs (y[i]));
-        const double thd = residualDb (x, y, x.size() / 2, x.size());
-        char name[64]; std::snprintf (name, sizeof name, "mono 60 Hz at %.1f kHz", fs / 1000.0);
-        check (std::abs (toDb (m) + 18.0) < 0.25 && thd < -80.0, name, "peak %.2f dBFS, distortion %.1f dB", toDb (m), thd);
+        kFs = 48000.0;
+        check (ok, "mono at 44.1 / 96 / 192 kHz", "worst miss %.3f dB (want < 0.3)", worst);
     }
 
-    std::printf (failures == 0 ? "ALL PASS\n" : "FAILURES: %d\n", failures);
+    std::printf (failures == 0 ? "ALL PASS\n" : "%d FAILED\n", failures);
     return failures;
 }

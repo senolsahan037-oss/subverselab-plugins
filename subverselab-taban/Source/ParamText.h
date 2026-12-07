@@ -2,167 +2,77 @@
 
 #include <JuceHeader.h>
 
-/*  How TUTKAL prints and reads its parameter values. One place, used by the parameters themselves (so Live's device
-    view and automation lane show the same strings as the panel) and by the panel's type-in boxes.
+/*  How TABAN prints and reads its values. One place, used by the parameters themselves (so the host's device view and
+    automation lane show the same strings as the panel) and by the panel's type-in boxes.
 
-      threshold  -18.0 dB       ratio  4.0 : 1        attack   10.0 ms / 0.10 ms     release  0.30 s
-      makeup/depth  6.0 dB      mix/drive  100 %      peakReduction  5.0 (0 .. 10)   scHpf  AUTO / OFF / 200 Hz
-      pumpNote  1/8             pumpShape  EXP / LINEAR / SWELL
+      target  -18.0 dBFS     lift / cut  12.0 dB     speed  250 ms / 1.20 s     output  +1.5 dB
 
-    parse() is strict: it returns false for text it cannot read (so a typo changes nothing), accepts a unit only when it
-    is one that belongs to the parameter, and gives the plain value in the parameter's own range (not clamped).
+    The readers take what the printers write, a bare number, either minus sign and a comma for the decimal point.
+    Text with no number in it gives back the fallback the caller passes (the host never sees NaN).
 */
-namespace tutkal::ptext
+namespace taban::ptext
 {
+inline const juce::String& minus() { static const juce::String m (juce::CharPointer_UTF8 ("\xe2\x88\x92")); return m; }
+
 inline juce::String normalised (juce::String s)
 {
-    s = s.replace (juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92")), "-")    // U+2212 minus
-         .replace (juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x93")), "-")    // en dash
-         .replace (juce::String (juce::CharPointer_UTF8 ("\xc2\xa0")), " ");
-    return s.trim();
+    return s.replace (minus(), "-")
+            .replace (juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x93")), "-")
+            .replace (",", ".")
+            .trim().toLowerCase();
 }
 
-/** First number in the text (sign, digits, one decimal point or comma); `unit` gets what follows, lower case, without blanks. */
-inline bool firstNumber (const juce::String& raw, double& value, juce::String& unit)
+/** First number in the text; `unit` gets the letters after it. False when there is no number. */
+inline bool number (const juce::String& raw, double& value, juce::String& unit)
 {
     const auto s = normalised (raw);
-    const int n = s.length();
-    int i = 0;
-    if (i < n && (s[i] == '-' || s[i] == '+')) ++i;
-    const int digitsFrom = i;
-    bool dot = false;
-    int digits = 0;
-    while (i < n && (juce::CharacterFunctions::isDigit (s[i]) || ((s[i] == '.' || s[i] == ',') && ! dot)))
+    const int start = s.indexOfAnyOf ("+-.0123456789");
+    if (start < 0) return false;
+    int i = start;
+    if (s[i] == '+' || s[i] == '-') ++i;
+    int digits = 0; bool dot = false;
+    while (i < s.length() && (juce::CharacterFunctions::isDigit (s[i]) || (s[i] == '.' && ! dot)))
     {
-        if (s[i] == '.' || s[i] == ',') dot = true; else ++digits;
+        if (s[i] == '.') dot = true; else ++digits;
         ++i;
     }
     if (digits == 0) return false;
-    value = s.substring (0, digitsFrom).getCharPointer()[0] == '-' ? -1.0 : 1.0;
-    value *= s.substring (digitsFrom, i).replaceCharacter (',', '.').getDoubleValue();
-    unit = s.substring (i).toLowerCase().removeCharacters (" \t");
+    value = s.substring (start, i).getDoubleValue();
+    unit = s.substring (i).removeCharacters (" ");
     return true;
 }
 
-inline bool oneOf (const juce::String& u, std::initializer_list<const char*> list)
+inline juce::String db (float v, const juce::String& unit, bool signedPlus = false)
 {
-    for (const char* c : list) if (u == c) return true;
-    return false;
+    const auto mag = juce::String (std::abs (v), 1);
+    const juce::String sign = v < -0.049f ? minus() : (signedPlus && v > 0.049f ? juce::String ("+") : juce::String());
+    return sign + mag + " " + unit;
 }
 
-inline juce::String fixed (double v, int decimals)
+inline float parseDb (const juce::String& t, float fallback)
 {
-    if (std::abs (v) < 0.5 * std::pow (10.0, -decimals)) v = 0.0;   // never "-0.0"
-    return juce::String (v, decimals);
+    double v; juce::String u;
+    return number (t, v, u) ? (float) v : fallback;
 }
 
-inline juce::String percent (float v)
+inline juce::String range (float v) { return juce::String (v, 1) + " dB"; }
+
+inline float parseRange (const juce::String& t, float fallback)
 {
-    return std::abs (v - std::round (v)) < 0.05f ? juce::String ((int) std::lround (v)) + " %" : fixed (v, 1) + " %";
+    double v; juce::String u;
+    return number (t, v, u) ? (float) std::abs (v) : fallback;
 }
 
-inline juce::String hpf (float v)
+inline juce::String time (float ms)
 {
-    if (v < 0.5f)  return "AUTO";
-    if (v < 20.0f) return "OFF";
-    return juce::String (juce::roundToInt (v)) + " Hz";
+    return ms < 999.5f ? juce::String (juce::roundToInt (ms)) + " ms" : juce::String (ms / 1000.0f, 2) + " s";
 }
 
-inline const char* noteName (int i)  { static const char* n[4] { "1/16", "1/8", "1/4", "1/2" }; return n[juce::jlimit (0, 3, i)]; }
-inline const char* shapeName (int i) { static const char* n[3] { "EXP", "LINEAR", "SWELL" }; return n[juce::jlimit (0, 2, i)]; }
-
-/** The readable text for a value in the parameter's own range (peakReduction: 0 .. 1 is printed 0 .. 10). */
-inline juce::String format (const juce::String& id, float v)
+/** "250", "250 ms", "0.25 s", "1.2s": a bare number is milliseconds. */
+inline float parseTime (const juce::String& t, float fallback)
 {
-    if (id == "threshold" || id == "makeup" || id == "depth") return fixed (v, 1) + " dB";
-    if (id == "ratio")   return fixed (v, 1) + " : 1";
-    if (id == "attack")  return fixed (v, v < 1.0f ? 2 : 1) + " ms";
-    if (id == "release") return fixed (v / 1000.0f, 2) + " s";
-    if (id == "mix" || id == "drive") return percent (v);
-    if (id == "peakReduction") return fixed (v * 10.0f, 1);
-    if (id == "scHpf")   return hpf (v);
-    if (id == "pumpNote")  return noteName (juce::roundToInt (v));
-    if (id == "pumpShape") return shapeName (juce::roundToInt (v));
-    return fixed (v, 2);
+    double v; juce::String u;
+    if (! number (t, v, u)) return fallback;
+    return (float) (u.startsWith ("s") || u.startsWith ("sec") ? v * 1000.0 : v);
 }
-
-/** Reads typed text for a numeric parameter. Returns false when the text is not a value for it. */
-inline bool parse (const juce::String& id, const juce::String& text, float& plain)
-{
-    const auto t = normalised (text);
-    if (t.isEmpty()) return false;
-    if (id == "scHpf")
-    {
-        const auto l = t.toLowerCase();
-        if (l.startsWith ("auto") || l == "a") { plain = 0.0f; return true; }
-        if (l.startsWith ("off")) { plain = 10.0f; return true; }
-    }
-    double v = 0.0;
-    juce::String u;
-    if (! firstNumber (t, v, u)) return false;
-
-    if (id == "threshold" || id == "makeup" || id == "depth")
-    {
-        if (! oneOf (u, { "", "db", "dbfs" })) return false;
-        plain = (float) v;
-    }
-    else if (id == "ratio")
-    {
-        if (! oneOf (u, { "", ":1", ":", "x", ":1.0", "to1" })) return false;
-        plain = (float) v;
-    }
-    else if (id == "attack")
-    {
-        if (oneOf (u, { "", "ms", "msec" })) plain = (float) v;
-        else if (oneOf (u, { "s", "sec" })) plain = (float) (v * 1000.0);
-        else return false;
-    }
-    else if (id == "release")
-    {
-        if (oneOf (u, { "ms", "msec" })) plain = (float) v;
-        else if (oneOf (u, { "s", "sec" })) plain = (float) (v * 1000.0);
-        else if (u.isEmpty()) plain = (float) (v <= 5.0 ? v * 1000.0 : v);   // a bare number: seconds up to 5, else milliseconds
-        else return false;
-    }
-    else if (id == "mix" || id == "drive")
-    {
-        if (! oneOf (u, { "", "%", "pct", "percent" })) return false;
-        plain = (float) v;
-    }
-    else if (id == "peakReduction")
-    {
-        if (! u.isEmpty()) return false;
-        plain = (float) (v * 0.1);
-    }
-    else if (id == "scHpf")
-    {
-        if (oneOf (u, { "", "hz" })) plain = (float) v;
-        else if (oneOf (u, { "khz", "k" })) plain = (float) (v * 1000.0);
-        else return false;
-        if (plain < 20.0f) plain = 10.0f;   // below 20 Hz there is no filter: OFF
-    }
-    else
-        return false;
-    return std::isfinite (plain);
-}
-
-/** Reads typed text for a choice parameter (pumpNote, pumpShape) into an index. */
-inline bool parseChoice (const juce::String& id, const juce::String& text, int& index)
-{
-    const auto l = normalised (text).toLowerCase().removeCharacters (" \t");
-    if (l.isEmpty()) return false;
-    if (id == "pumpNote")
-    {
-        for (int i = 0; i < 4; ++i)
-            if (l == juce::String (noteName (i))) { index = i; return true; }
-        return false;
-    }
-    if (id == "pumpShape")
-    {
-        for (int i = 0; i < 3; ++i)
-            if (juce::String (shapeName (i)).toLowerCase().startsWith (l)) { index = i; return true; }
-        return false;
-    }
-    return false;
-}
-} // namespace tutkal::ptext
+} // namespace taban::ptext

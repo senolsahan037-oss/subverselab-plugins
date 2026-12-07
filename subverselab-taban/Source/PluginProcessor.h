@@ -35,8 +35,9 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    /** For the panel: largest lift of the last block (dB), detector level (dBFS), output sample peak (dBFS). */
-    float getLiftDb() const noexcept     { return liftDb.load (std::memory_order_relaxed); }
+    /** For the panel: the ride's gain now (dB, + lift / - cut), short-term input and output level (dBFS), pause hold. */
+    float getGainDb() const noexcept     { return gainDb.load (std::memory_order_relaxed); }
+    bool isHolding() const noexcept      { return holding.load (std::memory_order_relaxed); }
     float getInputDb() const noexcept    { return inputDb.load (std::memory_order_relaxed); }
     float getOutputDb() const noexcept   { return outputDb.load (std::memory_order_relaxed); }
 
@@ -49,7 +50,10 @@ private:
     svl::TabanEngine::Parameters readParams() const noexcept;
 
     svl::TabanEngine engine;
-    std::atomic<float> liftDb   { 0.0f };
+    void migrateFromFloor (const juce::ValueTree& saved);
+
+    std::atomic<float> gainDb   { 0.0f };
+    std::atomic<bool>  holding  { false };
     std::atomic<float> inputDb  { -200.0f };
     std::atomic<float> outputDb { -200.0f };
 
