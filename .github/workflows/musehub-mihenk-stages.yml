@@ -1,4 +1,5 @@
 # MIHENK 1.0.3 Windows, MuseDRM ID dd3ebb63: the three stages of the MuseHub package, each on its own clean Windows runner.
+#   site      - Mihenk-1.0.3-Windows.zip              : our site build, no musedrm, not signed (the reference)
 #   ours      - MIHENK-1.0.3-Windows-unsigned-v2.zip  : exe + VST3 wrapped by us with musedrm, not signed
 #   signed    - MIHENK-1.0.3-Windows-SIGNED-v2.zip    : the same files after MuseHub signed them
 #   installer - MIHENK-1.0.3-Windows-Setup-v2-SIGNED.exe : our NSIS installer of the signed files, then signed by MuseHub
@@ -13,6 +14,7 @@ on:
       ours_url:      { description: 'URL of MIHENK-1.0.3-Windows-unsigned-v2.zip', required: true }
       signed_url:    { description: 'URL of MIHENK-1.0.3-Windows-SIGNED-v2.zip', required: true }
       installer_url: { description: 'URL of MIHENK-1.0.3-Windows-Setup-v2-SIGNED.exe', required: true }
+      site_url:      { description: 'URL of Mihenk-1.0.3-Windows.zip (site build, no DRM)', required: true }
 
 jobs:
   test:
@@ -21,6 +23,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - stage: site
+            url_input: site_url
+            file: pkg.zip
+            sha: b423d706754e21e8126d60fb07b091bc588f072017be1072fea7fe670b7e9c18
+            exe_sha: f6bdbe3b1cce23fd0799278d8bf75bba939355897897662660a12ffd2cb8a715
+            vst_sha: 9628ec6cadc5d9eb39310680e81b4c228348ea9c19355789c513c4704cc07d1b
+            want_sig: NotSigned
           - stage: ours
             url_input: ours_url
             file: pkg.zip
