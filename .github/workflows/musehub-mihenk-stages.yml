@@ -1,0 +1,136 @@
+# MIHENK 1.0.3 Windows, MuseDRM ID dd3ebb63: the three stages of the MuseHub package, each on its own clean Windows runner.
+#   ours      - MIHENK-1.0.3-Windows-unsigned-v2.zip  : exe + VST3 wrapped by us with musedrm, not signed
+#   signed    - MIHENK-1.0.3-Windows-SIGNED-v2.zip    : the same files after MuseHub signed them
+#   installer - MIHENK-1.0.3-Windows-Setup-v2-SIGNED.exe : our NSIS installer of the signed files, then signed by MuseHub
+# Run by hand only; the download links are short-lived URLs passed as inputs and revoked after the run, never stored in the repo.
+# Checks: sha256 of the download, Authenticode of every PE file, files placed where a buyer gets them (zip stages: copied;
+# installer stage: silent install + uninstall), app start without Muse Hub for 30 s (informational, screenshot).
+name: musehub-mihenk-stages
+
+on:
+  workflow_dispatch:
+    inputs:
+      ours_url:      { description: 'URL of MIHENK-1.0.3-Windows-unsigned-v2.zip', required: true }
+      signed_url:    { description: 'URL of MIHENK-1.0.3-Windows-SIGNED-v2.zip', required: true }
+      installer_url: { description: 'URL of MIHENK-1.0.3-Windows-Setup-v2-SIGNED.exe', required: true }
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stage: ours
+            url_input: ours_url
+            file: pkg.zip
+            sha: 7617d624a3b36f5fdc32f7692e4d047d1dec777061bb90e3376656e47f918399
+            exe_sha: ca3576f10653b3d768d45eeee38e58e64875ff95bf3d20d633f915ac4b5f5ca7
+            vst_sha: 684e1cf7261f20a11377ecf68eddae54ef27a27a697266a5732903390c36f338
+            want_sig: NotSigned
+          - stage: signed
+            url_input: signed_url
+            file: pkg.zip
+            sha: ef5438a07cb084bf90068f93355d7c8f541e0c6d06c04a928d8b7f7de736cb9a
+            exe_sha: 3234f082f1576fb6c307c7ad6f3be21a17dbcfd7844b8572ee8af600cd2bf27d
+            vst_sha: db5b06dd307957b2904f3fe21cca411ef2e32467992f3a3b5813a945e5a0b38f
+            want_sig: Valid
+          - stage: installer
+            url_input: installer_url
+            file: setup.exe
+            sha: 47ea58769d84bb19eca33bc1fef027e0545973506804d74038c78ab2fe35facb
+            exe_sha: 3234f082f1576fb6c307c7ad6f3be21a17dbcfd7844b8572ee8af600cd2bf27d
+            vst_sha: db5b06dd307957b2904f3fe21cca411ef2e32467992f3a3b5813a945e5a0b38f
+            want_sig: Valid
+    name: MIHENK ${{ matrix.stage }}
+    env:
+      AD: C:\Program Files\SubverseLab\MIHENK
+      VB: C:\Program Files\Common Files\VST3\MIHENK.vst3
+    steps:
+      - name: Download, sha256
+        shell: pwsh
+        env:
+          URL: ${{ inputs[matrix.url_input] }}
+        run: |
+          $f = "$env:RUNNER_TEMP\${{ matrix.file }}"
+          Invoke-WebRequest -Uri $env:URL -OutFile $f
+          $h = (Get-FileHash $f).Hash.ToLower()
+          "size $((Get-Item $f).Length) B, sha256 $h"
+          if ($h -ne '${{ matrix.sha }}') { "FAIL: sha256 differs from the file we hold"; exit 1 }
+
+      - name: Authenticode of the download (installer stage)
+        if: matrix.stage == 'installer'
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature "$env:RUNNER_TEMP\setup.exe"
+          "status: $($s.Status) / $($s.StatusMessage)"; "signer: $($s.SignerCertificate.Subject)"; "timestamp: $($s.TimeStamperCertificate.Subject)"
+          if ($s.Status -ne 'Valid') { exit 1 }
+
+      - name: Place the files (zip stages copy, installer stage installs silently)
+        shell: pwsh
+        run: |
+          if ('${{ matrix.stage }}' -eq 'installer') {
+            $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
+            "installer exit code: $($p.ExitCode)"; if ($p.ExitCode -ne 0) { exit 1 }
+            $k = Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubverseLab_MIHENK" -ErrorAction SilentlyContinue
+            "uninstall key: $($k.DisplayName) $($k.DisplayVersion)"
+          } else {
+            Expand-Archive "$env:RUNNER_TEMP\pkg.zip" "$env:RUNNER_TEMP\x" -Force
+            New-Item -ItemType Directory -Force $env:AD, (Split-Path $env:VB) | Out-Null
+            Copy-Item "$env:RUNNER_TEMP\x\MIHENK.exe" $env:AD
+            Copy-Item "$env:RUNNER_TEMP\x\MIHENK.vst3" (Split-Path $env:VB) -Recurse
+          }
+          "---- placed files"
+          Get-ChildItem $env:AD, $env:VB -Recurse -File | ForEach-Object { "{0,12}  {1}  {2}" -f $_.Length, (Get-FileHash $_.FullName).Hash.Substring(0,16).ToLower(), $_.FullName }
+
+      - name: Bytes and Authenticode of every PE file
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($pr in @(,@("$env:AD\MIHENK.exe", '${{ matrix.exe_sha }}')) + @(,@("$env:VB\Contents\x86_64-win\MIHENK.vst3", '${{ matrix.vst_sha }}'))) {
+            if (-not (Test-Path $pr[0])) { "MISSING $($pr[0])"; $bad++; continue }
+            $h = (Get-FileHash $pr[0]).Hash.ToLower()
+            if ($h -ne $pr[1]) { "DIFFERS $($pr[0]) $h"; $bad++ } else { "OK same bytes $($pr[0])" }
+          }
+          Get-ChildItem $env:AD, $env:VB -Recurse -File | Where-Object { $_.Extension -in '.exe','.dll','.vst3','.musedrm' } | ForEach-Object {
+            $s = Get-AuthenticodeSignature $_.FullName
+            "{0,-10} {1}  [{2}]" -f $s.Status, $_.FullName, $s.SignerCertificate.Subject
+            if ($_.Extension -in '.exe','.vst3' -and "$($s.Status)" -ne '${{ matrix.want_sig }}') { "   expected ${{ matrix.want_sig }}"; $bad++ }
+          }
+          "failures: $bad"; if ($bad) { exit 1 }
+
+      # Informational: no Muse Hub on the runner, so no licence. Records what starts and what Windows or the app says.
+      - name: Start the app for 30 s (no Muse Hub, informational)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:AD\MIHENK.exe" -PassThru
+          for ($i = 0; $i -lt 30 -and -not $p.HasExited; $i++) { Start-Sleep 1 }
+          if ($p.HasExited) { "exited after ~$i s, code $($p.ExitCode)" } else { "still running after 30 s" }
+          Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "window: [$($_.ProcessName)] $($_.MainWindowTitle)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$env:RUNNER_TEMP\MIHENK-${{ matrix.stage }}-start.png")
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          "---- application event log (last 5 min)"
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'MIHENK' } | Select-Object -First 10 | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName): $($_.Message)" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MIHENK-${{ matrix.stage }}-start-screen
+          path: ${{ runner.temp }}/MIHENK-${{ matrix.stage }}-start.png
+          if-no-files-found: ignore
+
+      - name: Silent uninstall, nothing left (installer stage)
+        if: matrix.stage == 'installer'
+        shell: pwsh
+        run: |
+          $left = @($env:AD, $env:VB, "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SubverseLab_MIHENK")
+          Start-Process -FilePath "$env:AD\Uninstall MIHENK.exe" -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60 -and @($left | Where-Object { Test-Path $_ }).Count -gt 0; $i++) { Start-Sleep 1 }
+          $bad = 0
+          foreach ($t in $left) { if (Test-Path $t) { "LEFT BEHIND $t"; $bad++ } else { "removed $t" } }
+          if ($bad) { exit 1 }
