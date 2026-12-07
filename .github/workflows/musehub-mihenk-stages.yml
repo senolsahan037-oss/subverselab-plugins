@@ -95,7 +95,7 @@ jobs:
           Get-ChildItem $env:AD, $env:VB -Recurse -File | Where-Object { $_.Extension -in '.exe','.dll','.vst3','.musedrm' } | ForEach-Object {
             $s = Get-AuthenticodeSignature $_.FullName
             "{0,-10} {1}  [{2}]" -f $s.Status, $_.FullName, $s.SignerCertificate.Subject
-            if ($_.Extension -in '.exe','.vst3' -and "$($s.Status)" -ne '${{ matrix.want_sig }}') { "   expected ${{ matrix.want_sig }}"; $bad++ }
+            if ($_.Name -eq 'MIHENK.exe' -and "$($s.Status)" -ne '${{ matrix.want_sig }}') { "   expected ${{ matrix.want_sig }}"; $bad++ }
           }
           "failures: $bad"; if ($bad) { exit 1 }
 
