@@ -1,0 +1,89 @@
+# AHENK 1.0.2 Windows, MuseHub build (MuseSDK, no musedrm): our Inno Setup installer BEFORE MuseHub signed it
+# (AHENK-1.0.2-Windows-Setup.exe, 2,456,518,682 B), on a clean Windows runner without Muse Hub.
+# Run by hand only; the download link is a short-lived URL passed as input and revoked after the run, never stored in the repo.
+# Checks: sha256, Authenticode (expected NotSigned), silent install, placed files, app start for 30 s with screenshots, silent uninstall.
+name: musehub-ahenk-unsigned
+
+on:
+  workflow_dispatch:
+    inputs:
+      setup_url: { description: 'URL of AHENK-1.0.2-Windows-Setup.exe (unsigned)', required: true }
+
+jobs:
+  test:
+    runs-on: windows-latest
+    name: AHENK unsigned installer
+    env:
+      AD: C:\Program Files\SubverseLab\AHENK
+      VB: C:\Program Files\Common Files\VST3\AHENK.vst3
+      SHA: a0546dd918f387de9282629a0c9e6674aec174f0d6496213650471e6ea91ec3b
+    steps:
+      - name: Download, sha256, Authenticode
+        shell: pwsh
+        env:
+          URL: ${{ inputs.setup_url }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $f = "$env:RUNNER_TEMP\setup.exe"
+          Invoke-WebRequest -Uri $env:URL -OutFile $f
+          $h = (Get-FileHash $f).Hash.ToLower()
+          "size $((Get-Item $f).Length) B, sha256 $h"
+          if ($h -ne $env:SHA) { "FAIL: sha256 differs from the file we hold"; exit 1 }
+          $s = Get-AuthenticodeSignature $f
+          "setup signature: $($s.Status) [$($s.SignerCertificate.Subject)]"
+
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $t = Get-Date
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$env:RUNNER_TEMP\setup.log" -Wait -PassThru
+          "installer exit code: $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; exit 1 }
+          "---- placed files (app + VST3)"
+          Get-ChildItem $env:AD, $env:VB -Recurse -File | ForEach-Object {
+            $s = Get-AuthenticodeSignature $_.FullName
+            "{0,12}  {1}  {2,-10} {3}" -f $_.Length, (Get-FileHash $_.FullName).Hash.Substring(0,16).ToLower(), $s.Status, $_.FullName }
+          $d = "$env:LOCALAPPDATA\SubverseLab\AHENK\Samples"
+          if (Test-Path $d) { $m = Get-ChildItem $d -Recurse -File | Measure-Object Length -Sum; "samples: $($m.Count) files, $([math]::Round($m.Sum/1GB,2)) GB in $d" } else { "samples folder missing: $d" }
+
+      # Informational: no Muse Hub on the runner. Records what the app shows (expected: free mode, no error).
+      - name: Start the app for 30 s, screenshots at 10 s and 30 s
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($n) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$env:RUNNER_TEMP\shots\AHENK-unsigned-$n.png") }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
+          $p = Start-Process -FilePath "$env:AD\AHENK.exe" -PassThru
+          for ($i = 0; $i -lt 10 -and -not $p.HasExited; $i++) { Start-Sleep 1 }
+          Shot '10s'
+          for (; $i -lt 30 -and -not $p.HasExited; $i++) { Start-Sleep 1 }
+          Shot '30s'
+          if ($p.HasExited) { "exited after ~$i s, code $($p.ExitCode)" } else { "still running after 30 s" }
+          Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "window: [$($_.ProcessName)] $($_.MainWindowTitle)" }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          "---- application event log (last 5 min)"
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'AHENK' } | Select-Object -First 10 | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName): $($_.Message)" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AHENK-unsigned-screens
+          path: |
+            ${{ runner.temp }}/shots/*.png
+            ${{ runner.temp }}/setup.log
+          if-no-files-found: ignore
+
+      - name: Silent uninstall
+        shell: pwsh
+        run: |
+          $u = Get-ChildItem $env:AD -Filter 'unins*.exe' | Select-Object -First 1
+          if (-not $u) { "no uninstaller found"; exit 1 }
+          $p = Start-Process -FilePath $u.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          "uninstaller exit code: $($p.ExitCode)"
+          Start-Sleep 5
+          foreach ($t in @("$env:AD\AHENK.exe", $env:VB)) { if (Test-Path $t) { "LEFT BEHIND $t" } else { "removed $t" } }
