@@ -1,0 +1,103 @@
+# ELEK 2.0.0 Windows: the stages of the MuseHub package, each on its own clean Windows runner without Muse Hub.
+#   site      - Elek-2.0.0-Windows.zip                : our site build, no musedrm, not signed (the reference)
+#   ours      - ELEK-2.0.0-Windows-unsigned.zip        : exe + VST3 wrapped by us with musedrm (6ad5da5d), not signed
+#   signed    - ELEK-2.0.0-Windows-SIGNED.zip          : the same files after MuseHub signed them
+#   installer - ELEK-2.0.0-Windows-Setup-SIGNED.exe    : our NSIS installer of the signed files, then signed by MuseHub (submission 8/9)
+# Run by hand only; the download links are short-lived URLs passed as inputs and revoked after the run, never stored in the repo.
+# Zip stages place the files as the installer does: VST3 to Common Files\VST3, ELEK.exe + onnxruntime.dll + models to Program Files\SubverseLab\ELEK.
+name: musehub-elek-stages
+
+on:
+  workflow_dispatch:
+    inputs:
+      site_url:      { description: 'URL of Elek-2.0.0-Windows.zip (site build, no DRM)', required: true }
+      ours_url:      { description: 'URL of ELEK-2.0.0-Windows-unsigned.zip', required: true }
+      signed_url:    { description: 'URL of ELEK-2.0.0-Windows-SIGNED.zip', required: true }
+      installer_url: { description: 'URL of ELEK-2.0.0-Windows-Setup-SIGNED.exe', required: true }
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { stage: site,      url_input: site_url,      file: pkg.zip,   sha: '',                                                                 want_sig: NotSigned }
+          - { stage: ours,      url_input: ours_url,      file: pkg.zip,   sha: 86577d7f69bf252cdbd7f47d535f59b931e216d41f8f76ad27409a398da9a723, want_sig: NotSigned }
+          - { stage: signed,    url_input: signed_url,    file: pkg.zip,   sha: 7116fb6735bcc34fcead62e5ae076e9d7c0cec627c2bdde52996286c78495bda, want_sig: Valid }
+          - { stage: installer, url_input: installer_url, file: setup.exe, sha: 84430d1d4209fd641f8e0f30a1c73b34f505687a891489b7024a80fde8c4af4f, want_sig: Valid }
+    name: ELEK ${{ matrix.stage }}
+    env:
+      AD: C:\Program Files\SubverseLab\ELEK
+      VB: C:\Program Files\Common Files\VST3\ELEK.vst3
+    steps:
+      - name: Download, sha256
+        shell: pwsh
+        env:
+          URL: ${{ inputs[matrix.url_input] }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $f = "$env:RUNNER_TEMP\${{ matrix.file }}"
+          Invoke-WebRequest -Uri $env:URL -OutFile $f
+          $h = (Get-FileHash $f).Hash.ToLower()
+          "size $((Get-Item $f).Length) B, sha256 $h"
+          if ('${{ matrix.sha }}' -and $h -ne '${{ matrix.sha }}') { "FAIL: sha256 differs from the file we hold"; exit 1 }
+          if ('${{ matrix.stage }}' -eq 'installer') { $s = Get-AuthenticodeSignature $f; "setup signature: $($s.Status) [$($s.SignerCertificate.Subject)]" }
+
+      - name: Place the files
+        shell: pwsh
+        run: |
+          if ('${{ matrix.stage }}' -eq 'installer') {
+            $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
+            "installer exit code: $($p.ExitCode)"; if ($p.ExitCode -ne 0) { exit 1 }
+          } else {
+            Expand-Archive "$env:RUNNER_TEMP\pkg.zip" "$env:RUNNER_TEMP\x" -Force
+            $exe = Get-ChildItem "$env:RUNNER_TEMP\x" -Recurse -Filter ELEK.exe | Select-Object -First 1
+            $vst = Get-ChildItem "$env:RUNNER_TEMP\x" -Recurse -Directory -Filter ELEK.vst3 | Select-Object -First 1
+            "zip: exe $($exe.FullName), vst3 $($vst.FullName)"
+            New-Item -ItemType Directory -Force $env:AD, (Split-Path $env:VB) | Out-Null
+            Copy-Item "$($exe.DirectoryName)\*" $env:AD -Recurse -Exclude 'ELEK.vst3'
+            Copy-Item $vst.FullName (Split-Path $env:VB) -Recurse
+            foreach ($n in 'onnxruntime.dll','htdemucs.onnx','htdemucs_6s.onnx','drumsep.onnx') {
+              if (-not (Test-Path "$env:AD\$n")) { Copy-Item "$env:VB\Contents\x86_64-win\$n" $env:AD } }
+          }
+          "---- placed files"
+          Get-ChildItem $env:AD, $env:VB -Recurse -File | ForEach-Object {
+            $s = Get-AuthenticodeSignature $_.FullName
+            "{0,12}  {1}  {2,-10} {3}" -f $_.Length, (Get-FileHash $_.FullName).Hash.Substring(0,16).ToLower(), $s.Status, $_.FullName }
+          $s = Get-AuthenticodeSignature "$env:AD\ELEK.exe"
+          if ("$($s.Status)" -ne '${{ matrix.want_sig }}') { "ELEK.exe signature $($s.Status), expected ${{ matrix.want_sig }}"; exit 1 }
+
+      - name: Start the app for 30 s, screenshots at 10 s and 30 s (informational)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($n) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$env:RUNNER_TEMP\shots\ELEK-${{ matrix.stage }}-$n.png") }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
+          $p = Start-Process -FilePath "$env:AD\ELEK.exe" -PassThru
+          for ($i = 0; $i -lt 10 -and -not $p.HasExited; $i++) { Start-Sleep 1 }
+          Shot '10s'
+          for (; $i -lt 30 -and -not $p.HasExited; $i++) { Start-Sleep 1 }
+          Shot '30s'
+          if ($p.HasExited) { "exited after ~$i s, code $($p.ExitCode)" } else { "still running after 30 s" }
+          Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "window: [$($_.ProcessName)] $($_.MainWindowTitle)" }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ELEK-${{ matrix.stage }}-screens
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: ignore
+
+      - name: Silent uninstall (installer stage)
+        if: matrix.stage == 'installer'
+        shell: pwsh
+        run: |
+          Start-Process -FilePath "$env:AD\Uninstall ELEK.exe" -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path "$env:AD\ELEK.exe"); $i++) { Start-Sleep 1 }
+          foreach ($t in @("$env:AD\ELEK.exe", $env:VB)) { if (Test-Path $t) { "LEFT BEHIND $t" } else { "removed $t" } }
