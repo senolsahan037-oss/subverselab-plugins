@@ -1,5 +1,5 @@
 # AHENK 1.0.2 Windows, MuseHub build (MuseSDK, no musedrm): our Inno Setup installer BEFORE MuseHub signed it
-# (AHENK-1.0.2-Windows-Setup.exe, 2,456,518,682 B), on a clean Windows runner without Muse Hub.
+# (AHENK-1.0.2-Windows-Setup.exe, 2,456,518,682 B), or (stage=signed) the same setup after MuseHub signed it (…-SIGNED.exe, 2,456,532,512 B), on a clean Windows runner without Muse Hub.
 # Run by hand only; the download link is a short-lived URL passed as input and revoked after the run, never stored in the repo.
 # Checks: sha256, Authenticode (expected NotSigned), silent install, placed files, app start for 30 s with screenshots, silent uninstall.
 name: musehub-ahenk-unsigned
@@ -7,16 +7,17 @@ name: musehub-ahenk-unsigned
 on:
   workflow_dispatch:
     inputs:
-      setup_url: { description: 'URL of AHENK-1.0.2-Windows-Setup.exe (unsigned)', required: true }
+      setup_url: { description: 'URL of the AHENK 1.0.2 Windows setup', required: true }
+      stage: { description: 'unsigned (ours, a0546dd9) or signed (MuseHub-signed, 439d74be)', required: true, default: 'unsigned' }
 
 jobs:
   test:
     runs-on: windows-latest
-    name: AHENK unsigned installer
+    name: AHENK ${{ inputs.stage }} installer
     env:
       AD: C:\Program Files\SubverseLab\AHENK
       VB: C:\Program Files\Common Files\VST3\AHENK.vst3
-      SHA: a0546dd918f387de9282629a0c9e6674aec174f0d6496213650471e6ea91ec3b
+      SHA: ${{ inputs.stage == 'signed' && '439d74be493e5941d406a263b39872861935901eb7f7c5e99bba4a88343ff040' || 'a0546dd918f387de9282629a0c9e6674aec174f0d6496213650471e6ea91ec3b' }}
     steps:
       - name: Download, sha256, Authenticode
         shell: pwsh
@@ -55,7 +56,7 @@ jobs:
           function Shot($n) {
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("$env:RUNNER_TEMP\shots\AHENK-unsigned-$n.png") }
+            $bmp.Save("$env:RUNNER_TEMP\shots\AHENK-${{ inputs.stage }}-$n.png") }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
           $p = Start-Process -FilePath "$env:AD\AHENK.exe" -PassThru
           for ($i = 0; $i -lt 10 -and -not $p.HasExited; $i++) { Start-Sleep 1 }
@@ -72,7 +73,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: AHENK-unsigned-screens
+          name: AHENK-${{ inputs.stage }}-screens
           path: |
             ${{ runner.temp }}/shots/*.png
             ${{ runner.temp }}/setup.log
