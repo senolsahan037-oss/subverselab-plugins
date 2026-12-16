@@ -1,0 +1,69 @@
+name: JOGGERNOISE
+
+# JOGGERNOISE alone (project folder subverselab-joggernoise). By hand (gh workflow run joggernoise.yml) or by a push that touches it.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'subverselab-joggernoise/**'
+      - '.github/workflows/joggernoise.yml'
+
+jobs:
+  windows:
+    name: windows-vst3 (JoggerNoise)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: subverselab-joggernoise
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE FetchContent
+        uses: actions/cache@v4
+        with:
+          path: subverselab-joggernoise/build/_deps
+          key: ${{ runner.os }}-juce-9.0.1-subverselab-joggernoise
+
+      - name: Configure (Release, x64)
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 + checks
+        run: cmake --build build --config Release --target JoggerNoise_VST3 ui_snapshot --parallel
+
+      # The sound checks are a hard gate. The panel checks include a frame-time limit that a shared runner can miss (12 ms on Apple silicon, 33 ms on x64): reported, not a gate.
+      - name: Sound self-test
+        run: ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --selftest
+
+      - name: Panel checks
+        continue-on-error: true
+        run: ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --check
+
+      - name: pluginval (strictness 10)
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y pluginval.zip
+          ./pluginval.exe --strictness-level 10 --validate-in-process --validate "build/JoggerNoise_artefacts/Release/VST3/JOGGERNOISE.vst3"
+
+      - name: Zip VST3 bundle
+        run: |
+          cd "build/JoggerNoise_artefacts/Release/VST3"
+          7z a -r "$GITHUB_WORKSPACE/JOGGERNOISE-windows-vst3.zip" "JOGGERNOISE.vst3"
+
+      - name: Panel snapshot (as Windows draws it)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/JOGGERNOISE-windows-panel"
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --out "$GITHUB_WORKSPACE/JOGGERNOISE-windows-panel/front.png" --scale 2 --beats 14.9 --bpm 128 --settle 30 preset=1
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --out "$GITHUB_WORKSPACE/JOGGERNOISE-windows-panel/help.png" --scale 2 --help preset=1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: JOGGERNOISE-windows-panel
+          path: JOGGERNOISE-windows-panel/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JOGGERNOISE-windows-vst3
+          path: JOGGERNOISE-windows-vst3.zip
