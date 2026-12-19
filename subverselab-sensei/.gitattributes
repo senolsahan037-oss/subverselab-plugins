@@ -1,0 +1,2 @@
+# SENSEI golden files are compared byte for byte on Windows CI: keep LF.
+*.txt text eol=lf

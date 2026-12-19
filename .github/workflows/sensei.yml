@@ -1,0 +1,59 @@
+name: SENSEI
+
+# SENSEI alone (project folder subverselab-sensei: plugin/ + engine/cpp/). By hand (gh workflow run sensei.yml) or by a push that touches it.
+# This repo is public, so it holds no sound bank: the VST3 built here has no Resources/Bank. The bank (our sample packs' sounds) is
+# added to the zip on the Mac before publishing (subverselab-sensei/STATUS.md, "Windows release"). pluginval runs on the bankless build
+# (the plug-in loads and plays silence without a bank); the engine golden proves the patterns are bit-identical to the Mac's.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'subverselab-sensei/**'
+      - '.github/workflows/sensei.yml'
+
+jobs:
+  windows:
+    name: windows-vst3 (SENSEI)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: subverselab-sensei
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE FetchContent
+        uses: actions/cache@v4
+        with:
+          path: subverselab-sensei/plugin/build/_deps
+          key: ${{ runner.os }}-juce-9.0.1-subverselab-sensei
+
+      # Gate 1: the engine on MSVC writes exactly the patterns of the JS reference (8,240 cases).
+      - name: Engine golden (bit-exact)
+        run: |
+          cmake -S engine/cpp -B engine/cpp/build -A x64 -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/cpp/build --config Release --target sensei_golden sensei_selftest --parallel
+          ./engine/cpp/build/Release/sensei_golden.exe engine/cpp/golden/golden.txt
+          ./engine/cpp/build/Release/sensei_selftest.exe
+
+      - name: Configure plug-in (Release, x64)
+        run: cmake -S plugin -B plugin/build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3
+        run: cmake --build plugin/build --config Release --target SENSEI_VST3 --parallel
+
+      - name: pluginval (strictness 10, no bank)
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y pluginval.zip
+          ./pluginval.exe --strictness-level 10 --validate-in-process --validate "plugin/build/SENSEI_artefacts/Release/VST3/SENSEI.vst3"
+
+      - name: Zip VST3 bundle (no bank)
+        run: |
+          cd "plugin/build/SENSEI_artefacts/Release/VST3"
+          7z a -r "$GITHUB_WORKSPACE/SENSEI-windows-vst3-nobank.zip" "SENSEI.vst3"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SENSEI-windows-vst3-nobank
+          path: SENSEI-windows-vst3-nobank.zip

@@ -67,6 +67,7 @@ sync_plugin subverselab-mihenk
 sync_plugin subverselab-taban
 sync_plugin subverselab-kor        # ALEV (working name KOR)
 sync_plugin subverselab-kiyma
+sync_plugin subverselab-joggernoise  # JOGGERNOISE (tempo-synced distortion; CI: .github/workflows/joggernoise.yml)
 sync_plugin subverselab-highstereo   # HIGH STEREO (free stereo tool; CI: .github/workflows/highstereo.yml)
 # BOE-B (free dedication plug-in; CI: .github/workflows/boeb.yml, -DBOEB_PLUGIN=ON). Assets/Portrait/ (the downloaded source photo
 # and its working copies) is not used by the build and stays on the Mac: only Assets/Images/portrait_ink.png is compiled in.
@@ -107,6 +108,24 @@ rsync -av --prune-empty-dirs --delete $DRY \
   --include 'tools/svl.cpp' --include 'tools/svl_gen_checks.h' \
   --exclude '*' \
   "$SRC_ROOT/subverselab-studio/" "$DEST_ROOT/subverselab-studio/"
+
+# SENSEI (drum generator, 0.9.0 early access, owner 19 Dec 2026; CI: .github/workflows/sensei.yml). Two parts: plugin/ (JUCE shell)
+# and engine/cpp/ (the C++ engine + its golden file, so CI proves Windows patterns are bit-identical to the Mac's). NOT the sound bank
+# (engine/cpp/sound/bank) nor proto2/sounds: those are our paid sample packs' sounds and this repo is public. The Windows zip gets
+# its Resources/Bank added on the Mac after the CI run (subverselab-sensei/STATUS.md, "Windows release").
+echo "Syncing subverselab-sensei (SENSEI, no sound bank)..."
+rsync -av --prune-empty-dirs --delete $DRY \
+  "${EXCLUDES[@]}" \
+  --exclude 'sound/bank/' --exclude 'sound/golden/' --exclude 'sound/tools/' \
+  --include '/plugin/' --include '/plugin/CMakeLists.txt' --include '/plugin/copy_bank.cmake' \
+  --include '/plugin/Source/***' --include '/plugin/tests/***' --include '/plugin/Assets/***' \
+  --include '/engine/' --include '/engine/cpp/' --include '/engine/cpp/CMakeLists.txt' --include '/engine/cpp/README.md' \
+  --include '/engine/cpp/src/***' --include '/engine/cpp/include/***' --include '/engine/cpp/generated/***' \
+  --include '/engine/cpp/cli/***' --include '/engine/cpp/golden/***' \
+  --include '/engine/cpp/sound/' --include '/engine/cpp/sound/src/***' --include '/engine/cpp/sound/include/***' \
+  --include '/engine/cpp/sound/cli/***' \
+  --exclude '*' \
+  "$SRC_ROOT/subverselab-sensei/" "$DEST_ROOT/subverselab-sensei/"
 
 echo "Syncing subverselab-plugin-common..."
 rsync -av --prune-empty-dirs $DRY \
