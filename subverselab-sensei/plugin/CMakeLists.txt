@@ -118,6 +118,8 @@ foreach(t SENSEI_Standalone SENSEI_VST3 SENSEI_AU)
     endif()
 endforeach()
 
+# Mac only: it reads the dev bank and the bundle bank by path (TARGET_BUNDLE_DIR is a bundle-only expression; Windows CI builds the VST3 alone).
+if(APPLE)
 # sensei_check: the processor offline against the raw engine (MIDI timing, audio level, state, CPU). --selftest runs everything.
 juce_add_console_app(sensei_check PRODUCT_NAME "sensei_check")
 juce_generate_juce_header(sensei_check)
@@ -133,3 +135,4 @@ target_include_directories(sensei_check PRIVATE Source)
 target_link_libraries(sensei_check PRIVATE SenseiAssets sensei_engine sensei_sound
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_basics juce::juce_graphics juce::juce_core
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()
