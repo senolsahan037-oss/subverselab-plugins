@@ -8,7 +8,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Kor VERSION 2.4.3 LANGUAGES C CXX)
+project(Kor VERSION 2.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,7 +50,7 @@ juce_add_plugin(Kor
     PLUGIN_NAME "ALEV"
     PRODUCT_NAME "ALEV"
     BUNDLE_ID com.subverselab.alev
-    VERSION "2.4.3"
+    VERSION "2.1.0"
     FORMATS ${SVL_KOR_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -97,7 +97,7 @@ target_link_libraries(Kor
 # ui_snapshot: draws the panel to PNGs without a screen (docs/ui/kor_*.png) after real programme has gone through
 # the real processor, and checks the controls' hit areas, resets, size and colours.
 set(KOR_TOOL_DEFS ${KOR_DEFS}
-    JucePlugin_Name="ALEV" JucePlugin_VersionString="2.4.3"
+    JucePlugin_Name="ALEV" JucePlugin_VersionString="2.1.0"
     SVL_CONNECT_OFFLINE=1   # SvlConnect: test and snapshot tools never use the network or the real data folder (CONNECT.md)
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
     JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
