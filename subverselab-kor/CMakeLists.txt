@@ -8,7 +8,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Kor VERSION 2.0.0 LANGUAGES C CXX)
+project(Kor VERSION 2.4.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,12 @@ if(APPLE)
 else()
     set(SVL_KOR_FORMATS VST3)
 endif()
+# Real-window checks only (2026-12-20): -DSVL_KOR_STANDALONE=ON adds a Standalone app in its own build folder.
+# Never in a release build; the standalone is not installed or shipped.
+option(SVL_KOR_STANDALONE "Also build a Standalone app (window checks only)" OFF)
+if(SVL_KOR_STANDALONE)
+    list(APPEND SVL_KOR_FORMATS Standalone)
+endif()
 if(APPLE AND SVL_COPY_PLUGINS)
     set(SVL_KOR_COPY_AFTER_BUILD TRUE)
 else()
@@ -44,7 +50,7 @@ juce_add_plugin(Kor
     PLUGIN_NAME "ALEV"
     PRODUCT_NAME "ALEV"
     BUNDLE_ID com.subverselab.alev
-    VERSION "2.0.0"
+    VERSION "2.4.3"
     FORMATS ${SVL_KOR_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -61,7 +67,7 @@ juce_generate_juce_header(Kor)
 # depends on a font installed on the machine.
 juce_add_binary_data(KorAssets SOURCES
     Assets/mark_cream.png
-    Assets/Images/knob.png Assets/Images/vu.png Assets/Images/button_lit.png Assets/Images/button_off.png
+    Assets/Images/knob_body.png Assets/Images/knob_light.png Assets/Images/vu.png Assets/Images/button_lit.png Assets/Images/button_off.png
     Assets/Images/fader_cap.png Assets/Images/ember_glass.png Assets/Images/round_lit.png Assets/Images/screw.png
     Assets/Images/strip_face.png Assets/Images/strip_face_wide.png
     Assets/Fonts/texgyreheros-bold.otf Assets/Fonts/texgyreheros-regular.otf
@@ -91,7 +97,8 @@ target_link_libraries(Kor
 # ui_snapshot: draws the panel to PNGs without a screen (docs/ui/kor_*.png) after real programme has gone through
 # the real processor, and checks the controls' hit areas, resets, size and colours.
 set(KOR_TOOL_DEFS ${KOR_DEFS}
-    JucePlugin_Name="ALEV"
+    JucePlugin_Name="ALEV" JucePlugin_VersionString="2.4.3"
+    SVL_CONNECT_OFFLINE=1   # SvlConnect: test and snapshot tools never use the network or the real data folder (CONNECT.md)
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
     JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
 juce_add_console_app(ui_snapshot PRODUCT_NAME "ui_snapshot")

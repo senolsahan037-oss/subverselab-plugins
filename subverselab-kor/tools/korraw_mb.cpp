@@ -43,7 +43,7 @@ static void assign (kor::MbParams& p, const std::string& k, float v)
     else if (k == "type") for (auto& t : p.type) t = v > 0.5f ? kor::BandType::Classic : kor::BandType::Console;
     else if (k == "xlo") p.xoLowHz = v; else if (k == "xhi") p.xoHighHz = v;
     else if (k == "in") p.inDb = v; else if (k == "out") p.outDb = v;
-    else if (k == "auto") p.autoGain = v > 0.5f; else if (k == "dyn") p.dyn = v;
+    else if (k == "auto") p.autoGain = v > 0.5f; else if (k == "dyn") p.dyn = v; else if (k == "glue") p.glue = v;
     else
     {
         for (int b = 0; b < 3; ++b)

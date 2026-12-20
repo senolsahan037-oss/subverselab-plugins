@@ -47,6 +47,8 @@ def report(tag, ok, measured, want):
     print(f"{tag:<4} {measured} | want {want} | {'PASS' if ok else 'FAIL'}", flush=True)
     if not ok: fails += 1
 
+GLUE_LAT = 57   # one kor::Engine latency: the GLUE stage (2026-12-20)
+
 def run(x, raw=NEW, flags=(), **p):
     x = np.asarray(x, dtype=np.float32)
     if x.ndim == 1: x = np.stack([x, x], 1)
@@ -77,27 +79,30 @@ def hp(y, fc, sr=SR):
 def G1():
     x = m.corpus(); worst = -999.0; n = 0; ident = 0; where = ""
     cases = []
-    for lo, mi, hi in ((0, 0, 0), (.3, .3, .2), (.5, 0, 1), (1, 1, 1), (.7, .5, .6), (.12, .9, .35)):
+    # 2026-12-20: CLASSIC is 1.0.1 up to heat 0.7 (above it the top of DRIVE is new), one engine latency later
+    # (GLUE's stage; GLUE 0 passes the 2.0 output through a delay of exactly Engine latency = 57 samples).
+    for lo, mi, hi in ((0, 0, 0), (.3, .3, .2), (.5, 0, .7), (.7, .7, .7), (.7, .5, .6), (.12, .7, .35)):
         for mx in (1, .5, .25):
             cases.append((x, SR, dict(low=lo, mid=mi, high=hi, mix=mx), ()))
-    cases.append((x, SR, dict(low="0:1", mid="1:0", high="0.2:0.8", mix="1:0.3"), ()))                # glide
-    cases.append((x, SR, dict(low=.6, mid=.4, high=.8, mix=.7), ("--block", "64")))
-    cases.append((x, SR, dict(low=.6, mid=.4, high=.8, mix=.7), ("--blocks", "random")))
+    cases.append((x, SR, dict(low="0:0.7", mid="0.7:0", high="0.2:0.7", mix="1:0.3"), ()))            # glide
+    cases.append((x, SR, dict(low=.6, mid=.4, high=.7, mix=.7), ("--block", "64")))
+    cases.append((x, SR, dict(low=.6, mid=.4, high=.7, mix=.7), ("--blocks", "random")))
     cases.append((m.pink(10.0, seed=9), 96000, dict(low=.5, mid=.5, high=.5), ()))
     d = drums2(); xm, srm = master()
     pk = lambda l, mi, h, mx=1.0: dict(low=l / 100, mid=mi / 100, high=h / 100, mix=mx)
-    for pp in (pk(30, 30, 20), pk(80, 0, 0), pk(0, 80, 0), pk(0, 0, 80), pk(70, 70, 70), pk(100, 100, 100)):
+    for pp in (pk(30, 30, 20), pk(70, 0, 0), pk(0, 70, 0), pk(0, 0, 70), pk(70, 70, 70), pk(60, 70, 50)):
         cases.append((d, SR, pp, ()))
     for pp in (pk(20, 20, 15), pk(30, 30, 20), pk(60, 40, 20), pk(20, 30, 70), pk(60, 60, 60)):
         cases.append((xm, srm, pp, ()))
     for sig, sr, p, fl in cases:
         a = run(sig, raw=OLD, flags=fl, sr=sr, **p)
         b = run(sig, raw=NEW, flags=fl, sr=sr, type=1, **p)
+        a, b = a[: len(a) - GLUE_LAT], b[GLUE_LAT:]
         dmax = float(np.max(np.abs(a.astype(np.float64) - b)))
         n += 1; ident += bool(np.array_equal(a, b))
         if dbfs(dmax) > worst: worst, where = dbfs(dmax), str(p)
-    lat_ok = subprocess.check_output([OLD, "--latency"]).strip() == subprocess.check_output([NEW, "--latency"]).strip()
-    report("G1", worst <= -120 and lat_ok, f"{n} renders (corpus, 13_ALEV settings on drums + master, glide, blocks, 96 k): bit-identical {ident}/{n}, worst {worst:.1f} dBFS ({where}); latency equal {lat_ok}", "<= -120 dBFS, latency 92 = 1.0.1")
+    lat_ok = int(subprocess.check_output([OLD, "--latency"])) + GLUE_LAT == int(subprocess.check_output([NEW, "--latency"]))
+    report("G1", worst <= -120 and lat_ok, f"{n} renders, heat <= 0.7 (corpus, 13_ALEV settings on drums + master, glide, blocks, 96 k): bit-identical {ident}/{n} after {GLUE_LAT} samples, worst {worst:.1f} dBFS ({where}); latency 1.0.1 + {GLUE_LAT} {lat_ok}", "<= -120 dBFS, latency 92 + 57 = 149")
 
 # --------------------------------------------------------------------------------------------- C
 def stage(x, drive=0.0):
@@ -170,12 +175,12 @@ def A2():
     ok = True
     for ty in (0, 1):
         for f in (1000, 100):
-            x = m.sine(f, -40, 2.0)
+            x = m.sine(f, -60, 2.0)   # heat 1 is +43 / +36 dB since the top of DRIVE (2026-12-20): -40 dBFS is no longer small
             y = run(x, type=ty, low=1, mid=1, high=1, auto=0)[SR:, 0]
             g = dbfs(rms(y)) - dbfs(rms(x[SR:]))
             out.append(f"{'CONSOLE' if ty == 0 else 'CLASSIC'} {f} Hz {g:+.3f}")
             ok &= abs(g) <= 0.2
-    report("A2", ok, "AUTO off, heat 1, -40 dBFS: gain " + ", ".join(out) + " dB", "+-0.2 dB")
+    report("A2", ok, "AUTO off, heat 1, -60 dBFS: gain " + ", ".join(out) + " dB", "+-0.2 dB")
 
 # --------------------------------------------------------------------------------------------- F
 def F1():
@@ -313,12 +318,12 @@ def M1():
     run(x, low=0, mid=1, high=0, flags=("--meters",))
     met = {l.split()[1]: (float(l.split()[3]), float(l.split()[5])) for l in run.stderr.splitlines() if l.startswith("meter")}
     vu1, dr1 = met["mid"]
-    out.append(f"MID heat 1 (+31 dB): vu {vu1:.2f}, DR {dr1:.2f} dB")
-    ok &= abs(vu1 - (-21.03 + 31.0)) <= 0.3 and dr1 > 3
+    out.append(f"MID heat 1 (+43 dB): vu {vu1:.2f}, DR {dr1:.2f} dB")
+    ok &= abs(vu1 - (-21.03 + 43.0)) <= 0.3 and dr1 > 3
     run(x, type=1, low=0, mid=1, high=0, flags=("--meters",))
     met = {l.split()[1]: (float(l.split()[3]), float(l.split()[5])) for l in run.stderr.splitlines() if l.startswith("meter")}
-    out.append(f"CLASSIC MID heat 1 (+24 dB): vu {met['mid'][0]:.2f}, DR {met['mid'][1]:.2f} dB")
-    ok &= abs(met["mid"][0] - (-21.03 + 24.0)) <= 0.3 and met["mid"][1] > 3
+    out.append(f"CLASSIC MID heat 1 (+36 dB): vu {met['mid'][0]:.2f}, DR {met['mid'][1]:.2f} dB")
+    ok &= abs(met["mid"][0] - (-21.03 + 36.0)) <= 0.3 and met["mid"][1] > 3
     report("M1", ok, "; ".join(out), "vu = band RMS + drive (+-0.3 dB); DR 0 clean, > 3 dB at heat 1")
 
 def S1():
@@ -373,8 +378,8 @@ def B2():
         pk = int(np.argmax(np.abs(np.fromfile(fo, np.float32)))) - 100
         same = bool(np.array_equal(st, mo))
         out.append(f"{'CONSOLE' if ty == 0 else 'CLASSIC'}: mono = stereo L {same}, impulse peak {pk}")
-        ok &= same and abs(pk - 92) <= 2
-    report("B2", ok, "; ".join(out), "bit-identical, 92 +-2 (allpass smear)")
+        ok &= same and abs(pk - 149) <= 2
+    report("B2", ok, "; ".join(out), "bit-identical, 149 +-2 (allpass smear; 92 + GLUE's 57)")
 
 ALL = ["G1", "C1", "C2", "C3", "C4", "C5", "A1", "A2", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "M1", "B1", "B2", "S1", "Z1"]
 def main():

@@ -2,7 +2,7 @@
 // konsol görünümü"; concept A, docs/v2_concept/strips.png). Five strips on charcoal brushed aluminium:
 //   INPUT  : the name, INPUT, the two crossovers, LINK (FREE / LINK / GANG)
 //   LOW, MID, HIGH : VU (band level into its saturator), TYPE (CONSOLE / CLASSIC), DRIVE, SOLO, BYPASS, BLEND, LEVEL fader
-//   MASTER : the ember (the heat of the three bands), MIX, DYN, OUTPUT, AUTO GAIN
+//   MASTER : the ember (the heat of the three bands), MIX, DYN, OUTPUT, GLUE (2026-12-20), AUTO GAIN
 // A rail along the foot: hover summary bottom left, "?" help, the SubverseLab icon bottom right (opens the manual).
 // The photographic parts (knob, VU housing, buttons, fader cap, ember glass) are cut from the approved concept by
 // tools/concept_v2/cut_parts.py; everything else is drawn here. See SPEC_V2.md.
@@ -40,6 +40,9 @@ public:
         juce::RangedAudioParameter* param = nullptr;
         double drawn = 0.0;              // normalised 0..1 as drawn (glides)
         bool held = false;
+        // Knob only: the turned body times the still room light, kept until the angle or the pixel size changes.
+        juce::Image lit;
+        double litDrawn = -1.0;
     };
 
     explicit KorEditor (KorAudioProcessor&);
@@ -76,6 +79,8 @@ public:
     double drawnValue (const juce::String& id) const { if (auto* c = find (id)) return c->drawn; return -1.0; }
     /** Tests: let the knobs glide although the editor is not on screen (a hidden editor normally jumps). */
     void setGlideWhenHidden (bool b) { glideWhenHidden = b; }
+    /** Snapshot tool: draw the SvlConnect line (crash or update) whatever its state. */
+    void forceNoticeForSnapshot (svl::connect::Connect::Line l, const juce::String& v = {}) { notice.forceForSnapshot (l, v); }
 
     /** LINK mode (owner, 8 Oct): the next band in frequency takes 70 % of the move, the one after it 49 %. */
     static float linkShare (int turned, int band) noexcept { return std::pow (kFollow, (float) std::abs (band - turned)); }
@@ -112,8 +117,13 @@ private:
 
     float cacheScale = 0.0f;
     juce::Image staticLayer;
-    juce::Image imgKnob, imgVu, imgBtnLit, imgBtnOff, imgFader, imgEmber, imgRound, imgScrew, imgFace, imgFaceWide, mark;
+    // The knob is two layers (tools/knob_light/split_knob.py): the body turns, the light (amber right and below,
+    // silver top left) stays where the room puts it. Owner 2026-12-20: the reflection must not turn with the knob.
+    juce::Image imgKnobBody, imgKnobLight, knobLightScaled;
+    juce::Image renderKnob (int px, float angle);
+    juce::Image imgVu, imgBtnLit, imgBtnOff, imgFader, imgEmber, imgRound, imgScrew, imgFace, imgFaceWide, mark;
     svl::MarkLink markLink { "https://subverselab.com/plugins/alev/manual" };
+    svl::connect::NoticeLine notice;   // SvlConnect: crash report / update line, bottom centre of the foot rail
 
     // Live state.
     float vu[3] { -60.0f, -60.0f, -60.0f };      // needle position in VU (0 VU = -18 dBFS into the stage)

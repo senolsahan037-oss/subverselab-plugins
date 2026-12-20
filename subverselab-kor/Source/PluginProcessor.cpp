@@ -39,6 +39,7 @@ KorAudioProcessor::KorAudioProcessor()
     raw.out = apvts.getRawParameterValue ("out");
     raw.autoGain = apvts.getRawParameterValue ("auto");
     raw.dyn = apvts.getRawParameterValue ("dyn");
+    raw.glue = apvts.getRawParameterValue ("glue");
     setLatencySamples (kor::Multiband::latencySamples());
 }
 
@@ -79,6 +80,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout KorAudioProcessor::createLay
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "auto", 2 }, "AUTO GAIN", true));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dyn", 2 }, "DYNAMICS", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
                      svl::paramtext::percent (AudioParameterFloatAttributes().withStringFromValueFunction (dynText), -1.0f, 1.0f, 0.0f)));
+    // 2026-12-20, version hint 3: GLUE, one broadband saturator over the band sum (KorMultiband.h). 0 = off, so a
+    // session saved before it (no "glue" in its state) keeps its sound.
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "glue", 3 }, "GLUE", unit, 0.0f, pct));
     return { p.begin(), p.end() };
 }
 
@@ -105,6 +109,7 @@ kor::MbParams KorAudioProcessor::readParams() const
     p.inDb = raw.in->load(); p.outDb = raw.out->load();
     p.autoGain = raw.autoGain->load() > 0.5f;
     p.dyn = raw.dyn->load();
+    p.glue = raw.glue->load();
     return p;
 }
 
@@ -203,10 +208,16 @@ void KorAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     // A 1.x session has no type_low: its bands keep the 1.x sound (CLASSIC), every new control stays at its default,
     // so an update never changes a mix that was already made (SPEC_V2.md section 6, migration).
-    bool hasType = false;
+    bool hasType = false, hasGlue = false;
     for (auto* e : xml->getChildIterator())
-        if (e->getStringAttribute ("id") == typeId (0)) { hasType = true; break; }
+    {
+        if (e->getStringAttribute ("id") == typeId (0)) hasType = true;
+        if (e->getStringAttribute ("id") == "glue") hasGlue = true;
+    }
     apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    // A session saved before GLUE (2026-12-20) has none: GLUE 0, its sound (replaceState would keep the current value).
+    if (! hasGlue)
+        if (auto* prm = apvts.getParameter ("glue")) prm->setValueNotifyingHost (0.0f);
     legacyLoaded = ! hasType;
     if (legacyLoaded)
         for (int b = 0; b < 3; ++b)
@@ -214,3 +225,5 @@ void KorAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new KorAudioProcessor(); }
+
+svl::connect::Product svl::connect::product() { return { "alev", "ALEV", JucePlugin_VersionString, "ALEV" }; }

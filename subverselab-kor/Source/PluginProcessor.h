@@ -1,9 +1,11 @@
 // ALEV processor: parameters and host glue around kor::Multiband (Source/KorMultiband.h). 2.0.0: per-band TYPE (CONSOLE /
 // CLASSIC), BLEND, LEVEL, SOLO, BYPASS; movable crossovers, INPUT, OUTPUT, AUTO, DYN. See SPEC_V2.md section 6.
+// 2026-12-20: GLUE (id "glue", version hint 3), the broadband stage after the band sum; default 0 = the 2.0 sound.
 #pragma once
 
 #include <JuceHeader.h>
 #include "KorMultiband.h"
+#include "SvlConnect.h"
 
 class KorAudioProcessor final : public juce::AudioProcessor
 {
@@ -62,6 +64,7 @@ private:
     void render (juce::AudioBuffer<float>&, bool bypassed) noexcept;
 
     kor::Multiband engine;
+    juce::SharedResourcePointer<svl::connect::Connect> connect;   // crash reports and the update notice (CONNECT.md); never touches the audio thread
     static constexpr int kChunk = 1024;
     std::vector<float> delayLine[2], dryChunk[2];   // latency-sized ring per channel; one chunk of delayed input
     int delayPos = 0;
@@ -83,6 +86,7 @@ private:
         std::atomic<float>* out = nullptr;
         std::atomic<float>* autoGain = nullptr;
         std::atomic<float>* dyn = nullptr;
+        std::atomic<float>* glue = nullptr;
     } raw;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KorAudioProcessor)

@@ -10,6 +10,7 @@
       alev2_legacy.png   : a 1.x session loaded (bands open in CLASSIC)
       alev2_hover.png    : the pointer on LOW DRIVE (hover summary bottom left)
       alev2_help.png     : "?" open (help popovers)
+      alev2_notice_crash.png / alev2_notice_update.png : the SvlConnect line bottom centre (forced)
 
     The programme: a 4 s drum-like loop generated here (55 Hz kick, noise snare, hats, peak -3 dBFS), 512-sample blocks
     at 48 kHz; the editor's 30 Hz timer is called every 1600 samples. Prints [PASS]/[FAIL]; exit code = failures.
@@ -176,7 +177,8 @@ int main (int argc, char** argv)
     dir.createDirectory();
     const auto loop = drumLoop();
 
-    struct Shot { const char* file; std::function<void (KorAudioProcessor&)> setup; bool silent = false; juce::String hover; bool help = false; };
+    struct Shot { const char* file; std::function<void (KorAudioProcessor&)> setup; bool silent = false; juce::String hover; bool help = false;
+                  svl::connect::Connect::Line notice = svl::connect::Connect::Line::none; };
     const std::vector<Shot> shots {
         { "alev2_default.png", [] (KorAudioProcessor&) {} },
         { "alev2_hot.png", [] (KorAudioProcessor& p) { setParam (p, "low", 0.9f); setParam (p, "mid", 0.7f); setParam (p, "high", 1.0f);
@@ -186,8 +188,15 @@ int main (int argc, char** argv)
                                                           setParam (p, "bmix_low", 0.6f); setParam (p, "lvl_low", -6.0f); setParam (p, "lvl_mid", 4.0f);
                                                           setParam (p, "xlo", 120.0f); setParam (p, "xhi", 5000.0f); } },
         { "alev2_legacy.png", [] (KorAudioProcessor& p) { loadXml (p, legacyStateXml()); } },
+        // Site room "heat" moods (owner 2026-12-07: "altlar / ortalar / üstler ısınmış"): one band driven, the other two at DRIVE 0.
+        { "alev2_heat_low.png",  [] (KorAudioProcessor& p) { setParam (p, "low", 0.9f); setParam (p, "mid", 0.0f); setParam (p, "high", 0.0f); } },
+        { "alev2_heat_mid.png",  [] (KorAudioProcessor& p) { setParam (p, "low", 0.0f); setParam (p, "mid", 0.9f); setParam (p, "high", 0.0f); } },
+        { "alev2_heat_high.png", [] (KorAudioProcessor& p) { setParam (p, "low", 0.0f); setParam (p, "mid", 0.0f); setParam (p, "high", 0.9f); } },
         { "alev2_hover.png", [] (KorAudioProcessor&) {}, false, "low" },
+        { "alev2_glue.png", [] (KorAudioProcessor& p) { setParam (p, "glue", 0.6f); }, false, "glue" },
         { "alev2_help.png", [] (KorAudioProcessor&) {}, false, {}, true },
+        { "alev2_notice_crash.png", [] (KorAudioProcessor&) {}, false, {}, false, svl::connect::Connect::Line::crash },
+        { "alev2_notice_update.png", [] (KorAudioProcessor&) {}, false, {}, false, svl::connect::Connect::Line::update },
     };
     for (const auto& shot : shots)
     {
@@ -195,6 +204,7 @@ int main (int argc, char** argv)
         {
             if (shot.hover.isNotEmpty()) editor.setHoverForSnapshot (shot.hover);
             if (shot.help) editor.setHelpOpen (true);
+            if (shot.notice != svl::connect::Connect::Line::none) editor.forceNoticeForSnapshot (shot.notice, "2.4.4");
             const auto image = editor.createComponentSnapshot (editor.getLocalBounds(), true, 1.0f);
             check (save (image, dir.getChildFile (shot.file)), juce::String ("write ") + shot.file);
             std::printf ("       %s: VU %.1f / %.1f / %.1f dBFS into the stages, glow %.2f / %.2f / %.2f\n", shot.file,
@@ -209,7 +219,7 @@ int main (int argc, char** argv)
             juce::String why;
             check (svl::markLinkReachable (editor, kUrl, why), "marklink: " + why);
             if (shot.hover.isNotEmpty())
-                check (editor.hoverText (shot.hover).startsWith ("LOW DRIVE 30 %"), "hover line: " + editor.hoverText (shot.hover));
+                check (editor.hoverText (shot.hover).startsWith (shot.hover == "glue" ? "GLUE 60 %" : "LOW DRIVE 30 %"), "hover line: " + editor.hoverText (shot.hover));
         }, shot.silent);
     }
 
@@ -258,7 +268,7 @@ int main (int argc, char** argv)
                 check (juce::roundToInt (prm->convertFrom0to1 (prm->getValue())) == c.choiceIndex, c.id + ": a click chooses it (" + prm->getCurrentValueAsText() + ")");
             }
         }
-        check (knobs == 15 && toggles == 7, "controls: " + juce::String (knobs) + " knobs/faders (want 15), " + juce::String (toggles) + " buttons (want 7)");
+        check (knobs == 16 && toggles == 7, "controls: " + juce::String (knobs) + " knobs/faders (want 16, GLUE since 2026-12-20), " + juce::String (toggles) + " buttons (want 7)");
         // Leave everything at defaults for the next block.
         for (auto* p : proc.getParameters()) p->setValueNotifyingHost (p->getDefaultValue());
     }
@@ -326,6 +336,12 @@ int main (int argc, char** argv)
         for (int i = 0; i < a.getParameters().size(); ++i)
             if (std::abs (a.getParameters()[i]->getValue() - b.getParameters()[i]->getValue()) > 1.0e-6f) ++lost;
         check (lost == 0 && ! b.loadedLegacyState(), "2.0 state round trip: " + juce::String (a.getParameters().size()) + " parameters, " + juce::String (lost) + " lost");
+        // A 2.0 session saved before GLUE existed (no "glue" in it) opens with GLUE 0 = the sound it was mixed with.
+        KorAudioProcessor c;
+        setParam (c, "glue", 0.8f);
+        loadXml (c, "<ALEV alevVersion=\"2\"><PARAM id=\"type_low\" value=\"0.0\"/><PARAM id=\"low\" value=\"0.5\"/></ALEV>");
+        check (raw (c, "glue") == 0.0f && std::abs (raw (c, "low") - 0.5f) < 1e-6f, "2.0 session from before GLUE opens with GLUE 0 (was 80 % before loading)");
+
     }
 
     // Host bypass: the input delayed by exactly the reported latency once settled.

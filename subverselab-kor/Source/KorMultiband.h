@@ -8,6 +8,10 @@
 //     -> BMIX against the band's own clean signal -> LVL -> BYP crossfade to the clean band -> sum = wet
 //   x -> the same crossover summed untouched (allpass), through an engine at -60 dB = dry (same latency and fraction)
 //   out = dry + mix (wet - dry)        (any SOLO: out = sum over audible bands of clean_b + mix (wet_b - clean_b))
+//   GLUE (2026-12-20): GLUE 0 = that out, delayed by one engine latency (bit-identical, the glue stage idle);
+//     GLUE > 0 = ref' + mix (G (wet) - ref'), G = one more kor::Engine over the whole band sum (8x, ADAA, one shaper,
+//     so the bands meet: bass moves the top), ref' = dry (or the clean sum under SOLO) through the same linear
+//     response (the clean FIR); AUTO holds G's programme loudness. 20 ms crossfade between the two.
 //   out * OUT -> true-peak limiter (4x interpolated detection, lookahead) -> clamp -1 dBFS
 //
 // The clean band (for BMIX, BYP, SOLO) is the band through an FIR equal to the engines' linear response (up/down
@@ -28,16 +32,16 @@ namespace kor
 // made on full-band pink, a single band needs this on top so one ring 0 -> 100 keeps the loudness (N4). CLASSIC only.
 static constexpr int kTrimN = 11;
 static constexpr float kBandTrimDb[3][kTrimN] = {
-    { 0.000f, 0.014f, -0.031f, -0.133f, -0.332f, -0.618f, -0.971f, -1.366f, -1.815f, -2.250f, -2.629f },
-    { 0.000f, 0.020f, -0.077f, -0.295f, -0.700f, -1.245f, -1.860f, -2.434f, -2.945f, -3.380f, -3.734f },
-    { 0.000f, 0.018f, -0.096f, -0.349f, -0.812f, -1.434f, -2.143f, -2.801f, -3.350f, -3.788f, -4.127f },
+    { 0.000f, 0.014f, -0.031f, -0.133f, -0.332f, -0.618f, -0.971f, -1.366f, -2.807f, -4.244f, -5.625f },
+    { 0.000f, 0.020f, -0.077f, -0.295f, -0.700f, -1.245f, -1.860f, -2.434f, -3.338f, -4.844f, -6.178f },
+    { 0.000f, 0.018f, -0.096f, -0.349f, -0.812f, -1.434f, -2.143f, -2.801f, -3.693f, -5.198f, -6.273f },
 };
 // CONSOLE static loudness trim (dB) vs heat, same grid, by tools/make_bandtrim.py --console (pink -18 dBFS RMS, the
 // programme correction off). The programme correction then follows the material (drums, a master) on top.
 static constexpr float kConsoleTrimDb[3][kTrimN] = {
-    { 0.000f, 0.020f, 0.057f, 0.136f, 0.326f, 0.710f, 1.309f, 2.089f, 2.995f, 3.975f, 4.998f },
-    { 0.000f, 0.000f, 0.000f, 0.004f, 0.051f, 0.225f, 0.587f, 1.141f, 1.851f, 2.673f, 3.568f },
-    { 0.000f, 0.000f, 0.000f, 0.001f, 0.026f, 0.144f, 0.429f, 0.910f, 1.574f, 2.380f, 3.286f },
+    { 0.000f, 0.020f, 0.057f, 0.136f, 0.326f, 0.710f, 1.309f, 2.089f, 3.846f, 7.901f, 14.978f },
+    { 0.000f, 0.000f, 0.000f, 0.004f, 0.051f, 0.225f, 0.587f, 1.141f, 2.515f, 6.230f, 13.167f },
+    { 0.000f, 0.000f, 0.000f, 0.001f, 0.026f, 0.144f, 0.429f, 0.910f, 2.219f, 6.053f, 13.382f },
 };
 inline float trimLookup (const float (&t)[3][kTrimN], int b, float heat) noexcept
 {
@@ -48,14 +52,24 @@ inline float trimLookup (const float (&t)[3][kTrimN], int b, float heat) noexcep
 inline float bandTrimDb (int b, float heat) noexcept { return trimLookup (kBandTrimDb, b, heat); }
 inline float consoleTrimDb (int b, float heat) noexcept { return trimLookup (kConsoleTrimDb, b, heat); }
 
-/** CLASSIC heat -> drive (dB), 1.x taper (2026-10-08): -18 + 42 heat^0.4. */
-inline float classicDriveDb (float heat) noexcept { return -18.0f + 42.0f * std::pow (std::clamp (heat, 0.0f, 1.0f), 0.4f); }
+/** The top of DRIVE (2026-12-20, owner: "drive üst ucu"): above heat kTopHeat both types get extra drive,
+    E x t^2 with t = (heat - kTopHeat) / (1 - kTopHeat): zero value and zero slope at kTopHeat, so everything up to
+    there is exactly as before (CLASSIC still bit-identical to 1.0.1 there). */
+static constexpr float kTopHeat = 0.70f, kClassicTopDb = 12.0f, kConsoleTopDb = 12.0f;
+inline float topDb (float heat, float e) noexcept
+{
+    const float t = (std::clamp (heat, 0.0f, 1.0f) - kTopHeat) / (1.0f - kTopHeat);
+    return t > 0.0f ? e * t * t : 0.0f;
+}
+/** CLASSIC heat -> drive (dB), 1.x taper (2026-10-08): -18 + 42 heat^0.4, plus the top. Over 24 dB (the engine's
+    range) the rest is a pre-gain in front of the engine, undone after it. */
+inline float classicDriveDb (float heat) noexcept { return -18.0f + 42.0f * std::pow (std::clamp (heat, 0.0f, 1.0f), 0.4f) + topDb (heat, kClassicTopDb); }
 /** CONSOLE heat -> drive into the module (dB): -6 + 37 heat^0.4 (heat 0 -6 dB = clean, 0.3 +16.9 dB, 1.0 +31 dB).
     Calibrated 2026-12-05 so the change vs dry (loudness-matched residual against MIX 0) follows CLASSIC's: drum loop
     0.3 -31.8 dB (CLASSIC -29.5), 1.0 -7.7 (-7.8); master (bag_asis) 0.3 -24.8 (-25.3), 1.0 -7.8 (-7.4); heat 0.1
     is cleaner than CLASSIC (-60.5 vs -46.8 on drums). Drive 0 dB = heat (6/37)^2.5 = 0.0106. */
 static constexpr float kConDriveLo = -6.0f, kConDriveSpan = 37.0f;
-inline float consoleDriveDb (float heat) noexcept { return kConDriveLo + kConDriveSpan * std::pow (std::clamp (heat, 0.0f, 1.0f), 0.4f); }
+inline float consoleDriveDb (float heat) noexcept { return kConDriveLo + kConDriveSpan * std::pow (std::clamp (heat, 0.0f, 1.0f), 0.4f) + topDb (heat, kConsoleTopDb); }
 
 enum class BandType { Console = 0, Classic = 1 };
 
@@ -71,6 +85,43 @@ struct MbParams
     float inDb = 0.0f, outDb = 0.0f;                   // -12 .. +12
     bool autoGain = true;
     float dyn = 0.0f;                                  // -1 .. +1
+    float glue = 0.0f;                                 // GLUE 0 .. 1: the broadband stage after the band sum (2026-12-20)
+};
+
+/** GLUE amount -> drive (dB) into the glue engine. Calibrated 2026-12-20 (STATUS, research/saturator_2026-12-20/README.md):
+    the first guess (-24 + 42 g^0.5) did nothing up to 0.4 and all of it between 0.4 and 0.7. Now linear, -1 .. +18 dB:
+    at the default heat, drums crest (vs dry) CONSOLE -1.2 / -2.0 / -4.2 / -5.8 / -8.6 dB and CLASSIC -0.5 / -1.5 / -4.1 /
+    -6.0 / -7.9 dB at GLUE 0 / 0.25 / 0.5 / 0.75 / 1 (Saturator Analog Clip +12 -2.7, +24 -7.1, Hard Curve +24 -8.2);
+    IMD 60 Hz + 7 kHz 0 -> 133 % / 122 % (Saturator +24: 130 %); the master's loudness within 0.25 LU (AUTO). */
+static constexpr float kGlueLoDb = -1.0f, kGlueSpanDb = 19.0f, kGlueTaper = 1.0f, kGlueChar = 0.7f;
+inline float glueDriveDb (float g) noexcept { return kGlueLoDb + kGlueSpanDb * std::pow (std::clamp (g, 0.0f, 1.0f), kGlueTaper); }
+
+/** GLUE band limit (2026-12-20): 5th-order elliptic low-pass, pass 0.44 fs (ripple 0.05 dB), stop 0.48 fs (-60 dB), on the
+    glue engine's input and on its linear reference. Content just under Nyquist (e.g. CONSOLE's H2 of 11 kHz at 22 kHz,
+    44.1 kHz) otherwise meets its own up-sampling image in the 2x stage's transition band, and the glue shaper turns
+    the pair into a difference tone (100 Hz, -50.6 dBc). Normalised design (scipy ellip, ellipord .88/.96): the same
+    coefficients at every rate. Biquads b0 b1 b2 a1 a2. */
+struct GlueLp
+{
+    static constexpr double k[3][5] = {
+        { 5.689623134111e-01, 5.689623134111e-01, 0.0, 5.577334252153e-01, 0.0 },
+        { 1.0, 1.988552171821e+00, 1.0, 1.488548027950e+00, 6.312018005819e-01 },
+        { 1.0, 1.972030800560e+00, 1.0, 1.801072409176e+00, 9.085394622795e-01 },
+    };
+    double z[3][2] {};
+    void clear() noexcept { for (auto& s : z) s[0] = s[1] = 0.0; }
+    inline float run (float in) noexcept
+    {
+        double x = in;
+        for (int i = 0; i < 3; ++i)   // transposed direct form II
+        {
+            const double y = k[i][0] * x + z[i][0];
+            z[i][0] = k[i][1] * x - k[i][3] * y + z[i][1];
+            z[i][1] = k[i][2] * x - k[i][4] * y;
+            x = y;
+        }
+        return (float) x;
+    }
 };
 
 class Multiband
@@ -83,7 +134,7 @@ public:
     static constexpr int kTpTaps = 8, kTpPhases = 4;            // 4x interpolated peak detection
     static constexpr int kTpDelay = kTpTaps / 2;                // samples
     static constexpr int kLook = 32;                            // limiter lookahead (samples, every rate)
-    static constexpr int latencySamples() noexcept { return Engine::latencySamples() + kTpDelay + kLook - 1; }
+    static constexpr int latencySamples() noexcept { return 2 * Engine::latencySamples() + kTpDelay + kLook - 1; }   // bands + GLUE
     static_assert (Console::latencySamples() == Engine::latencySamples(), "both band types must share one latency");
 
     /** Tools only: false = CONSOLE loudness from the static table alone (make_bandtrim.py --console). */
@@ -96,12 +147,18 @@ public:
         for (auto& e : eng) e.prepare (fs, maxBlk, numCh);
         for (auto& c : con) c.prepare (fs);
         dryEng.prepare (fs, maxBlk, numCh);
+        glueEng.prepare (fs, maxBlk, numCh);
+        { Params gp; gp.driveDb = 0.0f; gp.character = kGlueChar; gp.toneDb = 0.0f; gp.ceilingDb = 0.0f; gp.mix = 1.0f; gp.autoGain = false; gp.in = true; gp.safetyClip = false; glueEng.setParams (gp); }
         { Params dp; dp.driveDb = 0.0f; dp.character = kCharacter; dp.toneDb = 0.0f; dp.ceilingDb = 0.0f; dp.mix = 1.0f; dp.autoGain = false; dp.in = true; dryEng.setParams (dp); }
         measureCleanFir();
         for (auto& b : band) for (auto& v : b) v.assign ((size_t) maxBlk, 0.0f);
         for (auto& b : conOut) for (auto& v : b) v.assign ((size_t) maxBlk, 0.0f);
         for (auto& b : raw) for (auto& v : b) v.assign ((size_t) (hist + maxBlk + 4), 0.0f);   // +4: the padded FIR taps (zero) read up to 3 samples ahead
         for (auto& v : dryBuf) v.assign ((size_t) maxBlk, 0.0f);
+        for (auto& v : glueBuf) v.assign ((size_t) maxBlk, 0.0f);
+        for (auto& v : oldBuf) v.assign ((size_t) maxBlk, 0.0f);
+        for (auto& v : refRaw) v.assign ((size_t) (hist + maxBlk + 4), 0.0f);
+        gScale.assign ((size_t) maxBlk, 1.0f); mixBuf.assign ((size_t) maxBlk, 1.0f);
         for (auto& v : monoScratch) v.assign ((size_t) maxBlk, 0.0f);
         for (int b = 0; b < kBands; ++b)
         {
@@ -132,6 +189,12 @@ public:
         for (auto& e : eng) e.reset();
         for (auto& c : con) c.reset();
         dryEng.reset();
+        glueEng.reset();
+        for (auto& f : glueLpIn) f.clear(); for (auto& f : glueLpRef) f.clear();
+        for (auto& v : refRaw) std::fill (v.begin(), v.end(), 0.0f);
+        for (auto& l : oldLine) l.fill (0.0f);
+        gLine.fill (1.0f); gPos = 0; gIn = gOut = 0.0;
+        sGlueLin = tGlueLin; wG = wGT; runG = wG > 0.0f; prerollG = 0;
         for (auto& c : ch) c.clear();   // states only: the coefficients stay (designFilters)
         for (auto& b : raw) for (auto& v : b) std::fill (v.begin(), v.end(), 0.0f);
         hist_.fill ({}); histPos = 0;
@@ -160,17 +223,24 @@ public:
             // Taper (2026-10-08, panel v4): drive = -18 + 42 * heat^0.4 dB. The linear map left the first half of each
             // ring inaudible (change vs dry below -45 dB up to heat 0.5 on drums and a master); with the taper heat 0.1
             // is just audible, the default 0.3 is a clear warmth and the top keeps the old +24 dB.
-            const float driveDb = -18.0f + 42.0f * std::pow (heat, 0.4f);
+            const float driveDb = classicDriveDb (heat);
+            const float engDb = std::clamp (driveDb, 0.0f, 24.0f);
             Params ep;
-            ep.driveDb = std::max (driveDb, 0.0f);
-            ep.character = kCharacter; ep.toneDb = 0.0f; ep.ceilingDb = 0.0f; ep.mix = 1.0f; ep.autoGain = autoOn; ep.in = true;
+            ep.driveDb = engDb;
+            // The engine always runs with its own auto-gain: with it off the engine's output sits at +drive and its
+            // base-rate safety clamp cut the downsampled peaks (CLASSIC, AUTO off: 11 kHz at -6 dBFS aliased at
+            // -33 dBc, 2026-12-20). AUTO off is then small-signal unity outside the engine (offTarget).
+            ep.character = kCharacter; ep.toneDb = 0.0f; ep.ceilingDb = 0.0f; ep.mix = 1.0f; ep.autoGain = true; ep.in = true;
+            // 2026-12-20: no base-rate safety clip in the bands (it aliased loud highs, -31 dBc at 11 kHz -1 dBFS, IN +12,
+            // heat 0.1); the true-peak limiter after the sum holds the output. Same arithmetic wherever the clip never hit (G1).
+            ep.safetyClip = false;
             eng[b].setParams (ep);
-            preTarget[b] = driveDb < 0.0f ? std::pow (10.0f, driveDb / 20.0f) : 1.0f;
+            preTarget[b] = driveDb < 0.0f ? std::pow (10.0f, driveDb / 20.0f) : (driveDb > 24.0f ? std::pow (10.0f, (driveDb - 24.0f) / 20.0f) : 1.0f);
             trimTarget[b] = autoOn ? std::pow (10.0f, bandTrimDb (b, heat) / 20.0f) : 1.0f;
             glowGain[b] = std::pow (10.0f, driveDb / 20.0f);
-            // CLASSIC with AUTO off: small-signal unity (the engine's +drive is undone, nothing else).
-            offTarget[b] = autoOn ? 1.0f : std::pow (10.0f, -std::max (driveDb, 0.0f) / 20.0f);
-            clsLinGain[b] = std::pow (10.0f, (std::max (driveDb, 0.0f) + (autoOn ? autoGainDb (std::max (driveDb, 0.0f), kCharacter) : 0.0f)) / 20.0f);
+            const float agDb = autoGainDb (engDb, kCharacter);
+            offTarget[b] = autoOn ? 1.0f : std::pow (10.0f, -(engDb + agDb + std::max (driveDb - 24.0f, 0.0f)) / 20.0f);
+            clsLinGain[b] = std::pow (10.0f, (engDb + agDb) / 20.0f);
 
             conDriveT[b] = std::pow (10.0f, consoleDriveDb (heat) / 20.0f);
             conTrimT[b] = std::pow (10.0f, consoleTrimDb (b, heat) / 20.0f);
@@ -191,6 +261,11 @@ public:
         tXoLo = (double) sane (p.xoLowHz, 60.0f, 600.0f, 200.0f);
         tXoHi = std::max ((double) sane (p.xoHighHz, 1500.0f, 10000.0f, 3000.0f), 2.5 * tXoLo);
         tMix = std::clamp (p.mix, 0.0f, 1.0f);
+        {
+            const float g = sane (p.glue, 0.0f, 1.0f, 0.0f);
+            wGT = g > 0.0f ? 1.0f : 0.0f;
+            if (g > 0.0f) tGlueLin = std::pow (10.0f, glueDriveDb (g) / 20.0f);   // at 0 the last value stays for the fade out
+        }
         if (first)
         {
             for (int b = 0; b < kBands; ++b)
@@ -202,7 +277,7 @@ public:
             }
             sAutoC = tAutoC; sIn = tIn; sOut = tOut; sDyn = tDyn;
             if (sXoLo != tXoLo || sXoHi != tXoHi) { sXoLo = tXoLo; sXoHi = tXoHi; designFilters(); }
-            sMix = tMix; first = false;
+            sMix = tMix; sGlueLin = tGlueLin; wG = wGT; runG = wG > 0.0f; prerollG = 0; first = false;
         }
     }
 
@@ -491,13 +566,15 @@ private:
             dryEng.process (ptrs, nCh, len);
         }
 
-        // 3. Per band: type output, auto, BMIX, LVL, BYP; sum, mix with the delayed dry (or SOLO), OUT, limit.
+        // 3. Per band: type output, auto, BMIX, LVL, BYP; sum, mix with the delayed dry (or SOLO) = the 2.0 output;
+        //    the band sum and its reference for GLUE.
+        if (wGT > 0.0f && ! runG) { glueEng.reset(); for (auto& f : glueLpIn) f.clear(); for (auto& f : glueLpRef) f.clear(); runG = true; prerollG = kPreroll; gIn = gOut = 0.0; }
         const float maxG = std::pow (10.0f, kAutoMaxDb / 20.0f);
         for (int i = 0; i < len; ++i)
         {
             sMix += (tMix - sMix) * smoothCoef;
-            glide (sOut, tOut, smoothCoef);
             glide (sAutoC, tAutoC, smoothCoef);
+            glide (sGlueLin, tGlueLin, smoothCoef);
             bool anyMute = false;
             float wb[kBands][Engine::kMaxChannels], cl[kBands][Engine::kMaxChannels];
             for (int b = 0; b < kBands; ++b)
@@ -561,26 +638,72 @@ private:
                     drOut[b] += (0.5 * ((double) o0 * o0 + (double) o1 * o1) / (gl * gl) - drOut[b]) * drCoef;
                 }
             }
-            float out[Engine::kMaxChannels] = { 0, 0 };
+            double eIn = 0.0;
             for (int c = 0; c < nCh; ++c)
             {
+                float o, wsum, ref;
                 if (! anyMute)
                 {
                     const float wet = wb[0][c] + wb[1][c] + wb[2][c];
                     const float dry = dryBuf[(size_t) c][(size_t) i] * (1.0f / kDryScale);
-                    out[c] = dry + sMix * (wet - dry);
+                    o = dry + sMix * (wet - dry); wsum = wet; ref = dry;
                 }
                 else
                 {
-                    float acc = 0.0f;
-                    for (int b = 0; b < kBands; ++b) acc += aud[b] * (cl[b][c] + sMix * (wb[b][c] - cl[b][c]));
-                    out[c] = acc;
+                    float acc = 0.0f, ws = 0.0f, rf = 0.0f;
+                    for (int b = 0; b < kBands; ++b) { acc += aud[b] * (cl[b][c] + sMix * (wb[b][c] - cl[b][c])); ws += aud[b] * wb[b][c]; rf += aud[b] * cl[b][c]; }
+                    o = acc; wsum = ws; ref = rf;
                 }
-                if (sOut != 1.0f) out[c] *= sOut;
+                oldBuf[(size_t) c][(size_t) i] = o;
+                refRaw[(size_t) c][(size_t) (hist + i)] = ref;
+                glueBuf[(size_t) c][(size_t) i] = runG ? glueLpIn[c].run (wsum) * sGlueLin : wsum * sGlueLin;
+                eIn += (double) wsum * wsum;
             }
+            if (runG) gIn += (eIn / nCh - gIn) * autoCoef;
+            gScale[(size_t) i] = sGlueLin; mixBuf[(size_t) i] = sMix;
+        }
+
+        // 4. GLUE: the band sum through one more engine (scaled in by its drive, out by the same drive, latency-lined up).
+        if (runG)
+        {
+            float* ptrs[Engine::kMaxChannels] = { glueBuf[0].data(), glueBuf[1].data() };
+            glueEng.process (ptrs, nCh, len);
+        }
+        // 5. The 2.0 output one engine latency later, crossfaded to the GLUE output; OUT, limit.
+        for (int i = 0; i < len; ++i)
+        {
+            glide (sOut, tOut, smoothCoef);
+            const float sDel = gLine[(size_t) gPos];
+            gLine[(size_t) gPos] = gScale[(size_t) i];
+            float out[Engine::kMaxChannels] = { 0, 0 };
+            for (int c = 0; c < nCh; ++c)
+            {
+                out[c] = oldLine[(size_t) c][(size_t) gPos];
+                oldLine[(size_t) c][(size_t) gPos] = oldBuf[(size_t) c][(size_t) i];
+            }
+            if (runG)
+            {
+                float gs[Engine::kMaxChannels] = { 0, 0 };
+                double e = 0.0;
+                for (int c = 0; c < nCh; ++c) { gs[c] = glueBuf[(size_t) c][(size_t) i] / sDel; e += (double) gs[c] * gs[c]; }
+                gOut += (e / nCh - gOut) * autoCoef;
+                const float gp = std::clamp ((float) std::sqrt ((gIn + 1.0e-12) / (gOut + 1.0e-12)), 0.5f, 2.0f);
+                const float gg = 1.0f + sAutoC * (gp - 1.0f);
+                for (int c = 0; c < nCh; ++c)
+                {
+                    const float r = glueLpRef[c].run (cleanAt (refRaw[(size_t) c].data(), i));
+                    const float G = r + mixBuf[(size_t) i] * (gs[c] * gg - r);
+                    out[c] += wG * (G - out[c]);
+                }
+                if (prerollG > 0) --prerollG; else ramp (wG, wGT, typeStep);
+            }
+            if (++gPos == kLat) gPos = 0;
+            for (int c = 0; c < nCh; ++c) if (sOut != 1.0f) out[c] *= sOut;
             limit (out, nCh);
             for (int c = 0; c < nCh; ++c) io[c][off + i] = out[c];
         }
+        if (runG && wG == 0.0f && wGT == 0.0f) runG = false;
+        for (auto& v : refRaw) std::copy (v.begin() + len, v.begin() + len + hist, v.begin());
         for (int b = 0; b < kBands; ++b)
         {
             drOutDb[b] = (float) std::max (0.0, 10.0 * std::log10 ((drIn[b] + 1.0e-12) / (drOut[b] + 1.0e-12)));
@@ -592,7 +715,9 @@ private:
     // The pre-gain of a band, as it was when the sample now leaving its engine went in. The pre-gain is smoothed
     // over 20 ms and the engine latency is ~1 ms, so the current value is used; the error is bounded by one
     // latency's worth of smoothing and is zero once a heat move has settled.
-    inline float postGain (int b) const noexcept { return pre[b] / trim[b]; }
+    // pre < 1 (drive below 0 dB) is a linear pad and is undone here; pre > 1 (the top of DRIVE, past the engine's
+    // 24 dB) drives the shaper and stays: undoing it would only turn the clipped band down. Its loudness is in the trim.
+    inline float postGain (int b) const noexcept { return std::min (pre[b], 1.0f) / trim[b]; }
 
     void limit (float* s, int nCh) noexcept
     {
@@ -650,7 +775,16 @@ private:
     std::array<std::array<std::vector<float>, Engine::kMaxChannels>, kBands> band, conOut, raw;
     std::array<std::vector<float>, Engine::kMaxChannels> dryBuf, monoScratch;
     std::vector<float> gPad[kBands], gAmp[kBands], dynDel[kBands], dDel[kBands];
-    Engine dryEng, firEng;
+    Engine dryEng, firEng, glueEng;
+    GlueLp glueLpIn[Engine::kMaxChannels], glueLpRef[Engine::kMaxChannels];
+    std::array<std::vector<float>, Engine::kMaxChannels> glueBuf, oldBuf, refRaw;
+    std::vector<float> gScale, mixBuf;
+    std::array<std::array<float, kLatency>, Engine::kMaxChannels> oldLine {};
+    std::array<float, kLatency> gLine {};
+    int gPos = 0, prerollG = 0;
+    float tGlueLin = 1.0f, sGlueLin = 1.0f, wGT = 0.0f, wG = 0.0f;
+    bool runG = false;
+    double gIn = 0.0, gOut = 0.0;
     std::array<Chan, Engine::kMaxChannels> ch {};
     float preTarget[kBands] { 1, 1, 1 }, pre[kBands] { 1, 1, 1 }, trimTarget[kBands] { 1, 1, 1 }, trim[kBands] { 1, 1, 1 }, glowGain[kBands] { 1, 1, 1 };
     float offTarget[kBands] { 1, 1, 1 }, offG[kBands] { 1, 1, 1 }, clsLinGain[kBands] { 1, 1, 1 };

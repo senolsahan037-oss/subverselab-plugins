@@ -8,7 +8,7 @@
 //
 //   base rate: x * pad -> T1 input transformer -> / pad            (process)
 //   8x:        * drive -> class-A line amp (ADAA-1) -> / drive      (process)
-//   base rate: residual against the clean band DC-blocked -> * drive' -> T2 output transformer -> / drive'   (post)
+//   base rate: amp output minus its 3 Hz low-pass -> * drive' -> T2 -> / drive', + the clean band's 3 Hz low-pass   (post)
 //   drive' = the drive as it was when the sample entered (latency-delayed by the caller), so T2 sees the amp level.
 //
 // The transformers run at the base rate (2026-12-05, speed): their gain 1 / (1 + m^2) follows the low-frequency flux
@@ -45,7 +45,7 @@ static constexpr double kAlpha = 0.002;                  // H2 of the class-A st
 static constexpr double kPhiSat = 0.19;                  // flux (V/Hz units) where the core's coupling halves
 static constexpr double kHystW = 0.02 * kPhiSat;         // backlash width of the core
 static constexpr double kHystK = 0.80;                   // reversible fraction of the flux
-static constexpr double kLeakHz = 3.0, kDcHz = 5.0;
+static constexpr double kLeakHz = 3.0, kDcHz = 3.0;   // DC estimate: 2nd-order low-pass, 3 Hz (was a 1st-order 5 Hz high-pass, see post())
 
 struct Side
 {
@@ -103,7 +103,10 @@ public:
         const double fsB = sampleRate > 0.0 ? sampleRate : 48000.0;   // transformers and DC blocker: base rate
         leak = std::exp (-2.0 * M_PI * console::kLeakHz / fsB);
         integ = 2.0 * M_PI / fsB;
-        dcR = std::exp (-2.0 * M_PI * console::kDcHz / fsB);
+        {   // 2nd-order Butterworth low-pass (RBJ) at kDcHz: the DC estimate (see post())
+            const double w = 2.0 * M_PI * console::kDcHz / fsB, cw = std::cos (w), al = std::sin (w) / (2.0 * 0.70710678118654752440), a0 = 1.0 + al;
+            hb0 = (1.0 - cw) / 2.0 / a0; hb1 = (1.0 - cw) / a0; hb2 = hb0; ha1 = -2.0 * cw / a0; ha2 = (1.0 - al) / a0;
+        }
         reset();
     }
 
@@ -160,21 +163,41 @@ public:
     inline float post (int k, float z, float clean, double dDel) noexcept
     {
         State& s = st[k];
-        const double r = (double) z - (double) clean;
-        const double hp = r - s.rx + dcR * s.ry;
-        s.rx = r; s.ry = std::abs (hp) < 1.0e-30 ? 0.0 : hp;
-        const double v = (double) clean + s.ry;
-        return (float) (xformer (s.phi2, s.p2, v * dDel) / dDel);
+        // The amp's DC (its asymmetry) is blocked; the clean band's own sub-3 Hz part is passed around the stage.
+        //   LP = 2nd-order low-pass at kDcHz.  T2 gets (z - LP(z)) at the amp's level; LP(clean) is added after T2.
+        // Linear: z = clean, so the output is clean - LP(clean) + LP(clean) = clean (T2 is identity at small flux).
+        // 2026-12-20: before, the output was clean + HP1(z - clean) (1st order, 5 Hz), i.e. HP1(z) + (1 - HP1)(clean):
+        // (1 - HP1) falls at only 6 dB/oct (-20 dB at 50 Hz), so at heavy drive, where z is small, that much of the
+        // clean kick came through (x drive into T2 as well): the kick's dynamics returned past +31 dB (LOW-passed
+        // drums crest 5.2 dB at +31 dB, 10.6 at +50; a 50 Hz sine at +50 dB came out 4x above the rails).
+        // Now the leak is LP(clean): 12 dB/oct, -49 dB at 50 Hz.
+        // 2026-12-20 (later): LP(clean) does not shrink with the drive, the stage output does (rail / drive): past ~+40 dB
+        // the leak was again a large part of the output (drums crest 6.05 dB at +40, back up to 6.93 at +50). Above
+        // kLeakKneeDb the leak is scaled by kneeLin / drive, so it stays the same fraction of the clipped output.
+        // At or below kLeakKneeDb nothing changes (bit-identical); above it only the sub-3 Hz part of the clean band moves.
+        const double lz = lpRun (s.hz, (double) z), lc = lpRun (s.hc, (double) clean);
+        const double w = dDel > kLeakKneeLin ? kLeakKneeLin / dDel : 1.0;
+        return (float) (xformer (s.phi2, s.p2, ((double) z - lz) * dDel) / dDel + lc * w);
     }
 
     struct State
     {
         double phi1 = 0, p1 = 0, phi2 = 0, p2 = 0;   // T1 / T2 flux and backlash
         double s1 = 0, F1 = 0;                       // ADAA memory
-        double rx = 0, ry = 0;                       // DC blocker on the amp residual
+        double hz[2] {}, hc[2] {};                   // DC low-passes of the amp output and of the clean band (TDF-II)
     };
 
 private:
+    inline double lpRun (double (&zs)[2], double x) const noexcept
+    {
+        double y = hb0 * x + zs[0];
+        zs[0] = hb1 * x - ha1 * y + zs[1];
+        zs[1] = hb2 * x - ha2 * y;
+        if (std::abs (zs[0]) < 1.0e-30) zs[0] = 0.0;
+        if (std::abs (zs[1]) < 1.0e-30) zs[1] = 0.0;
+        return y;
+    }
+
     inline double xformer (double& phi, double& p, double v) const noexcept
     {
         phi = leak * phi + integ * v;
@@ -204,6 +227,7 @@ private:
     float pad[kMaxCh] {};
     State st[kMaxCh] {};
     console::Curve curve;
-    double leak = 1.0, integ = 0.0, dcR = 1.0;
+    static constexpr double kLeakKneeLin = 15.848931924611135;   // +24 dB, see post()
+    double leak = 1.0, integ = 0.0, hb0 = 1.0, hb1 = 0.0, hb2 = 0.0, ha1 = 0.0, ha2 = 0.0;
 };
 } // namespace kor

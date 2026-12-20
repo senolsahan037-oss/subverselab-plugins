@@ -30,6 +30,11 @@ struct Params
     float mix       = 1.0f;    // 0 .. 1
     bool  autoGain  = true;
     bool  in        = true;
+    // Safety hard limit at +-ceiling (base rate). false (2026-12-20, ALEV GLUE only): +-4 x ceiling. A clipped high tone
+    // comes out of the down-sampler up to 4/pi x the shaper's bound (an 11 kHz square keeps only its fundamental), which
+    // the base-rate limit then clipped again: aliasing (-29 dBc at 11 kHz). Callers with a true-peak limiter after
+    // them turn it off. Default true = unchanged arithmetic.
+    bool  safetyClip = true;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -191,6 +196,7 @@ public:
         tMix   = sane (p.mix, 0.0f, 1.0f, 1.0f);
         tAuto  = p.autoGain ? 1.0f : 0.0f;
         tIn    = p.in ? 1.0f : 0.0f;
+        clipMul = p.safetyClip ? 1.0f : 4.0f;
     }
 
     static constexpr int latencySamples() noexcept { return kLatency; }
@@ -290,8 +296,8 @@ public:
 
                 float wet0 = chans.deX1[0] * wetMult;
                 float wet1 = chans.deX1[1] * wetMult;
-                wet0 = std::clamp (wet0, -post.ceil, post.ceil);
-                wet1 = std::clamp (wet1, -post.ceil, post.ceil);
+                wet0 = std::clamp (wet0, -post.ceil * clipMul, post.ceil * clipMul);
+                wet1 = std::clamp (wet1, -post.ceil * clipMul, post.ceil * clipMul);
 
                 float& slot0 = chans.dry[0][postPos];
                 float& slot1 = chans.dry[1][postPos];
@@ -346,7 +352,7 @@ public:
                     chans.deX1[k] = flush (d); chans.deZ1[k] = z;
 
                     float wet = chans.deX1[k] * wetMult;
-                    wet = std::clamp (wet, -post.ceil, post.ceil);
+                    wet = std::clamp (wet, -post.ceil * clipMul, post.ceil * clipMul);
 
                     float& slot = chans.dry[k][postPos];
                     const float dry = slot;
@@ -669,6 +675,7 @@ private:
     float tDrive = 6.0f, tChar = 0.35f, tTone = 0.0f, tCeil = -0.3f, tMix = 1.0f, tAuto = 1.0f, tIn = 1.0f;
     float sDrive = 6.0f, sChar = 0.35f, sTone = 0.0f, sCeil = -0.3f, sMix = 1.0f, sAuto = 1.0f, sIn = 1.0f;
     bool first = true, lamp = false;
+    float clipMul = 1.0f;
     Post cur;
     Post postLine[kLatency] {};
     int postPos = 0;

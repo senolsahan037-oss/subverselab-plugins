@@ -30,7 +30,8 @@ juce::Point<float> vuPivot (int b) { const auto f = vuFace (b); return { f.getCe
 
 KorEditor::KorEditor (KorAudioProcessor& p) : AudioProcessorEditor (&p), proc (p)
 {
-    imgKnob     = loadImage (BinaryData::knob_png, BinaryData::knob_pngSize);
+    imgKnobBody  = loadImage (BinaryData::knob_body_png, BinaryData::knob_body_pngSize);
+    imgKnobLight = loadImage (BinaryData::knob_light_png, BinaryData::knob_light_pngSize);
     imgVu       = loadImage (BinaryData::vu_png, BinaryData::vu_pngSize);
     imgBtnLit   = loadImage (BinaryData::button_lit_png, BinaryData::button_lit_pngSize);
     imgBtnOff   = loadImage (BinaryData::button_off_png, BinaryData::button_off_pngSize);
@@ -48,6 +49,8 @@ KorEditor::KorEditor (KorAudioProcessor& p) : AudioProcessorEditor (&p), proc (p
     setResizable (false, false);
     setWantsKeyboardFocus (true);
     addAndMakeVisible (markLink);
+    notice.setStyle ({ Theme::legendEm (11.0f), Theme::ink, Theme::gold, Theme::rail, Theme::gold.withAlpha (0.4f) });
+    addChildComponent (notice);   // SvlConnect line: shows itself only when there is something to say
     resized();
     updateTimer();
 }
@@ -58,6 +61,7 @@ void KorEditor::resized()
 {
     const auto r = svl::markRect (mark, (float) kW - 22.0f, kStripH + kRailH * 0.5f, 24.0f);
     markLink.setBounds (r.getSmallestIntegerContainer());
+    notice.setBounds (juce::Rectangle<int> (520, 28).withCentre ({ kW / 2, juce::roundToInt (kStripH + kRailH * 0.5f) }));   // bottom centre of the foot rail
 }
 
 void KorEditor::updateTimer()
@@ -109,7 +113,9 @@ void KorEditor::buildControls()
     addControl ("mix", "mix", Kind::bigKnob, P (kMasterCx, 326.0f), 112.0f);
     addControl ("dyn", "dyn", Kind::smallKnob, P (kMasterCx - 72.0f, 488.0f), 58.0f);
     addControl ("out", "out", Kind::smallKnob, P (kMasterCx + 72.0f, 488.0f), 58.0f);
-    addControl ("auto", "auto", Kind::toggle, P (kMasterCx, 608.0f), 56.0f);
+    // 2026-12-20: GLUE under DYNAMICS, AUTO GAIN moved beside it under OUTPUT (a 2 x 2 grid below MIX).
+    addControl ("glue", "glue", Kind::smallKnob, P (kMasterCx - 72.0f, 620.0f), 58.0f);
+    addControl ("auto", "auto", Kind::toggle, P (kMasterCx + 72.0f, 620.0f), 56.0f);
 }
 
 const KorEditor::Control* KorEditor::find (const juce::String& id) const noexcept
@@ -296,7 +302,7 @@ void KorEditor::timerCallback()
         // The heat itself is the ember's job. (DYNAMICS moves the drive on hits; the meter ignores that on purpose.)
         const float heat = proc.apvts.getRawParameterValue (KorAudioProcessor::kBand[b])->load();
         const bool classic = proc.apvts.getRawParameterValue (KorAudioProcessor::typeId (b))->load() > 0.5f;
-        const float driveDb = classic ? -18.0f + 42.0f * std::pow (juce::jlimit (0.0f, 1.0f, heat), 0.4f) : kor::consoleDriveDb (heat);
+        const float driveDb = classic ? kor::classicDriveDb (heat) : kor::consoleDriveDb (heat);
         const float target = proc.vuDb (b) - driveDb + 18.0f;
         vu[b] += (target - vu[b]) * 0.45f;
         glow[b] += (proc.glow (b) - glow[b]) * 0.35f;
@@ -374,8 +380,9 @@ juce::String KorEditor::hoverText (const juce::String& id) const
     if (id == "xhi")  return "MID / HIGH " + v + " - where the mid band ends and the high band starts";
     if (id == "mix")  return "MIX " + v + " - dry against saturated, in phase";
     if (id == "dyn")  return "DYNAMICS " + v + " - below 0 hits get less drive (keeps the punch), above 0 hits get more grit";
+    if (id == "glue") return "GLUE " + v + " - one saturator over the whole mix after the bands: the bands meet, the low end moves the top";
     if (id == "out")  return "OUTPUT " + v + " - level after the saturation; the output never passes -1 dBTP";
-    if (id == "auto") return juce::String ("AUTO GAIN ") + (c->param->getValue() > 0.5f ? "on" : "off") + " - each band keeps its loudness as DRIVE goes up";
+    if (id == "auto") return juce::String ("AUTO GAIN ") + (c->param->getValue() > 0.5f ? "on" : "off") + " - each band, and GLUE, keep their loudness as the drive goes up";
     return {};
 }
 
@@ -538,7 +545,8 @@ void KorEditor::rebuildStatic (float scale)
     caption (g, "WET", kMasterCx + 64.0f, 398.0f, 9.0f, Theme::inkDim);
     caption (g, "DYNAMICS", kMasterCx - 72.0f, 440.0f, 10.0f, Theme::ink);
     caption (g, "OUTPUT", kMasterCx + 72.0f, 440.0f, 10.0f, Theme::ink);
-    caption (g, "AUTO GAIN", kMasterCx, 652.0f, 10.0f, Theme::ink);
+    caption (g, "GLUE", kMasterCx - 72.0f, 572.0f, 10.0f, Theme::ink);
+    caption (g, "AUTO GAIN", kMasterCx + 72.0f, 572.0f, 10.0f, Theme::ink);
     // The ember's bezel ring (the glass itself is drawn live).
     const auto er = juce::Rectangle<float> (176.0f, 176.0f).withCentre ({ kMasterCx, 132.0f });
     g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (er.expanded (6.0f).translated (0.0f, 2.0f));
@@ -558,18 +566,55 @@ void KorEditor::paintKnob (juce::Graphics& g, const Control& c)
 {
     const float a = kKnobA0 + (kKnobA1 - kKnobA0) * (float) c.drawn;
     const float d = c.size;
-    // Drop shadow under the knob, then the photographed knob turned to its angle.
+    // Drop shadow under the knob, then the knob: body turned to its angle, room light still.
     g.setColour (juce::Colours::black.withAlpha (0.55f));
     g.fillEllipse (juce::Rectangle<float> (d * 0.98f, d * 0.98f).withCentre (c.centre.translated (0.0f, d * 0.05f)));
-    const float sc = d / (float) imgKnob.getWidth();
-    g.setOpacity (1.0f); g.drawImageTransformed (imgKnob, juce::AffineTransform::translation (-0.5f * (float) imgKnob.getWidth(), -0.5f * (float) imgKnob.getHeight())
-                                          .scaled (sc).rotated (a).translated (c.centre.x, c.centre.y));
+    const float scale = juce::jmax (1.0f, (float) g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int px = juce::roundToInt (d * scale);
+    auto& cc = const_cast<Control&> (c);
+    if (! cc.lit.isValid() || cc.lit.getWidth() != px || cc.litDrawn != c.drawn)
+    {
+        cc.lit = renderKnob (px, a);
+        cc.litDrawn = c.drawn;
+    }
+    g.setOpacity (1.0f);
+    g.drawImage (cc.lit, juce::Rectangle<float> (d, d).withCentre (c.centre), juce::RectanglePlacement::stretchToFit);
     if (c.kind == Kind::smallKnob)
     {
         g.setFont (Theme::monoEm (9.5f));
         g.setColour (Theme::ink.withAlpha (0.92f));
         g.drawText (valueText (c), juce::Rectangle<float> (96.0f, 14.0f).withCentre (c.centre.translated (0.0f, d * 0.5f + 20.0f)), juce::Justification::centred, false);
     }
+}
+
+juce::Image KorEditor::renderKnob (int px, float angle)
+{
+    if (knobLightScaled.getWidth() != px)
+        knobLightScaled = imgKnobLight.rescaled (px, px, juce::Graphics::highResamplingQuality).convertedToFormat (juce::Image::ARGB);
+    juce::Image out (juce::Image::ARGB, px, px, true);
+    {
+        juce::Graphics kg (out);
+        kg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        const float w = (float) imgKnobBody.getWidth(), sc = (float) px / w;
+        kg.drawImageTransformed (imgKnobBody, juce::AffineTransform::translation (-0.5f * w, -0.5f * w)
+                                                  .rotated (angle).scaled (sc).translated (0.5f * (float) px, 0.5f * (float) px));
+    }
+    // body x light, per channel, on premultiplied pixels: out = (c + 3a) * gain - 3a, gain = light / 255 * 12
+    // (the same offset and range split_knob.py used when it took the light out).
+    juce::Image::BitmapData bo (out, juce::Image::BitmapData::readWrite);
+    const juce::Image::BitmapData bl (knobLightScaled, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < px; ++y)
+        for (int x = 0; x < px; ++x)
+        {
+            auto* p = reinterpret_cast<juce::PixelARGB*> (bo.getPixelPointer (x, y));
+            const int al = p->getAlpha();
+            if (al == 0) continue;
+            const auto* l = reinterpret_cast<const juce::PixelARGB*> (bl.getPixelPointer (x, y));
+            const float off = 3.0f * (float) al / 255.0f, k = 12.0f / 255.0f;
+            auto ch = [&] (int v, int lv) { return (juce::uint8) juce::jlimit (0, al, juce::roundToInt (((float) v + off) * (float) lv * k - off)); };
+            p->setARGB ((juce::uint8) al, ch (p->getRed(), l->getRed()), ch (p->getGreen(), l->getGreen()), ch (p->getBlue(), l->getBlue()));
+        }
+    return out;
 }
 
 void KorEditor::paintFader (juce::Graphics& g, const Control& c)
@@ -667,7 +712,8 @@ void KorEditor::paintRail (juce::Graphics& g)
     {
         g.setFont (Theme::textEm (12.0f));
         g.setColour (Theme::ink.withAlpha (0.92f));
-        g.drawText (t, juce::Rectangle<float> (22.0f, kStripH + 1.0f, 1060.0f, kRailH - 1.0f), juce::Justification::centredLeft, true);
+        const float w = notice.isVisible() ? (float) notice.getX() - 34.0f : 1060.0f;   // stops short of the SvlConnect line while it shows
+        g.drawText (t, juce::Rectangle<float> (22.0f, kStripH + 1.0f, w, kRailH - 1.0f), juce::Justification::centredLeft, true);
     }
     const auto hb = helpButton();
     g.setColour (helpOpen ? Theme::gold : Theme::inkDim.withAlpha (0.8f));
@@ -684,7 +730,8 @@ void KorEditor::paintHelp (juce::Graphics& g)
         { "low",  { 268.0f, 380.0f }, "DRIVE: how hard each band hits its saturator. The VU shows the band's level before DRIVE (0 VU = -18 dBFS); the ember shows the heat." },
         { "type:1:0", { 486.0f, 150.0f }, "TYPE: CONSOLE = transformer and class-A colour. CLASSIC = the ALEV 1 sound. Sessions from ALEV 1 open in CLASSIC." },
         { "lvl_mid", { 486.0f, 600.0f }, "SOLO hears one band, BYPASS lets it through clean. BLEND mixes the band with its clean self, LEVEL sets its level after." },
-        { "dyn",  { 930.0f, 540.0f }, "DYNAMICS: below 0 the hits get less drive, above 0 more. MIX: dry against saturated. AUTO GAIN keeps each band's loudness." },
+        { "dyn",  { 930.0f, 384.0f }, "DYNAMICS: below 0 the hits get less drive, above 0 more. MIX: dry against saturated. AUTO GAIN keeps each band's and GLUE's loudness." },
+        { "glue", { 930.0f, 650.0f }, "GLUE: one more saturator over the sum of the three bands, so they press together. 0 = off." },
         { "link:1", { 30.0f, 586.0f }, "LINK: FREE turns one DRIVE knob, LINK lets the neighbours follow, GANG turns all three." },
     };
     g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRect (0.0f, 0.0f, (float) kW, kStripH);
