@@ -360,6 +360,7 @@ struct Config
     std::function<void (juce::AudioProcessor&)> afterCreate;   // anything a host would do after construction
     std::function<void (Sig&, double sr, int n)> customMaterial;   // a fourth material (e.g. a voiced tone for a harmonizer), joins the rotation; Direction.material = kCustom
     juce::String customName = "custom";
+    std::map<juce::String, double> rampLimitDb;      // check 3: a knob whose fast travel speeds the sound up (a delay's TIME raises the pitch, so its slope): its own limit instead of 6 dB, reason in `notes`
 };
 
 struct Options
@@ -1045,6 +1046,7 @@ private:
                     const double refStep = std::max (hpStep (smin, 0, n), hpStep (smax, 0, n));
                     // a second reference, only for judging a knob whose effect is not monotone (a saturating gain stage can be busier in the middle than at both ends):
                     // the largest step of the static renders at 5 positions (0, 1/4, 1/2, 3/4, 1)
+                    const double rampLim = cfg.rampLimitDb.count (q.id) ? cfg.rampLimitDb.at (q.id) : 6.0;
                     double envStep = refStep; { for (float v : { 0.25f, 0.5f, 0.75f }) { stat (v, o); envStep = std::max (envStep, hpStep (o, 0, n)); } }
                     run (1, rampFn (F, pi, rs), ref);
                     for (int block : { 512, 64, 1 })
@@ -1056,7 +1058,7 @@ private:
                         const double ratio = toDb (std::max (step, 1e-9)) - toDb (std::max (refStep, 1e-4));
                         const double ratioEnv = toDb (std::max (step, 1e-9)) - toDb (std::max (envStep, 1e-4));
                         const bool fin = dst.finite();
-                        const bool ok = fin && (ratio <= 6.0 || ratioEnv <= 6.0 || step < 1e-4);   // literal rule (min / max) or, for a non-monotone knob, the 5-position envelope
+                        const bool ok = fin && (ratio <= rampLim || ratioEnv <= rampLim || step < 1e-4);   // literal rule (min / max) or, for a non-monotone knob, the 5-position envelope
                         const bool disc = q.discrete;
                         ++pts; if (disc) ++discreteInfo;
                         worstDiff = std::max (worstDiff, diff);

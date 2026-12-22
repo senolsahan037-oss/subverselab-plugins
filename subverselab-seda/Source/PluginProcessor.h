@@ -10,9 +10,8 @@
 #include "Programs.h"
 #define SEDA_HAS_PROGRAMS 1   // applyProgram(): a program is written into the real parameters (the test rig keys on this)
 #include "SvlUndo.h"
-#if SVL_LICENSING
-#include "LicenseConfig.h"
-#endif
+#include "SvlConnect.h"
+#include "SvlSignIn.h"
 
 /** What the panel shows of the LISTEN layer: copied from the engine at the end of every block (audio thread writes, the editor's timer reads). */
 struct SedaReadouts
@@ -27,6 +26,9 @@ struct SedaReadouts
     float  onsetRate = 0.0f;
     float  loopGain = 0.3f;        // effective loop gain (FEEDBACK, guard, throw, RUNAWAY); > 1 = the loop runs away (the RUNAWAY LED)
     int    chaosSteps = 0;         // CHAOS pitch steps since the last reset
+    bool   overload = false;       // 2.0: the signal reaches the level where the line clips
+    int    stages = 8192;          // chips in the line now
+    float  timeMs = 0.0f;          // delay of the line now (glide included)
     bool   published = false;      // P4: false until the audio thread has run one block (the effective values below are then the engine's, not a guess)
 };
 
@@ -67,6 +69,10 @@ public:
 
     // ---- read by the editor (message thread), written by the audio thread
     SedaReadouts getReadouts() const noexcept;
+    /** What went into the delay line that long ago (peak, 1 = the OVERLOAD lamp): the DELAY LINE window. */
+    float lineLevel (int fromMs, int toMs) const noexcept { return engine.lineLevel (fromMs, toMs); }
+    /** The delay TIME gives in the CIRCUIT, MODE and AGE in force (SYNC off), ms. */
+    float effectiveTimeMs() const noexcept;
     float getHostBpm() const noexcept { return hostBpm.load (std::memory_order_relaxed); }   // 0: the host gave no tempo (the engine then uses 120)
 
     /** Selects program 0..4 (MANUAL, VOCAL, DRUMS, BASS, KEYS): writes SOURCE and, for 1..4, the program's table (Programs.h) into the real parameters as ONE undo
@@ -81,19 +87,20 @@ public:
     float takeOutPeak() noexcept { return outPeak.exchange (0.0f, std::memory_order_relaxed); }
     /** P4b: peak of the wet signal after the duck and the throw (linear, before MIX) since the last call: the ECHO needle of the panel. */
     float takeWetPeak() noexcept { return wetPeak.exchange (0.0f, std::memory_order_relaxed); }
-    std::atomic<int> editorScalePct { 75 };   // P4b: the panel's size, 60 / 75 / 100 %, kept in the state (default 75 % = 1200 x 480)
+    std::atomic<int> editorScalePct { 75 };   // P4b: the panel's size, 60 / 75 / 100 %, kept in the state (default 75 % = 1200 x 630)
 
     static constexpr double kTailCapSeconds = 60.0, kTailDb = 66.0;
 
     juce::AudioProcessorValueTreeState apvts;
     svl::ParamUndo undo { *this };   // Cmd+Z / Cmd+Shift+Z: editor edits only, never host automation (SvlUndo.h)
-#if SVL_LICENSING
-    svl::License license { sedaLicenseConfig() };   // no licence: audio passes through untouched (OFF in P3, the seam only)
-#endif
+    juce::SharedResourcePointer<svl::connect::Connect> connect;   // crash reports and the update notice (SvlConnect.h): its own low-priority thread, never in the owner's way
+    juce::SharedResourcePointer<svl::signin::SignIn> signIn;       // the licence: the owner's account on subverselab.com, one per process (SvlSignIn.h)
+    bool isOpen() noexcept { if (! opened.load (std::memory_order_relaxed) && signIn->isOpen()) opened = true; return opened.load (std::memory_order_relaxed); }   // once open, open until this instance is unloaded
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
 private:
+    std::atomic<bool> opened { false };
     seda::Params readParams (double bpm, int beatsPerBar) const noexcept;
     void render (juce::AudioBuffer<float>&, bool bypassTarget);
     void publish() noexcept;
@@ -116,13 +123,14 @@ private:
     std::atomic<float> aDuckDb { 0.0f }, aThrowAmt { 0.0f }, aGuardDb { 0.0f }, aThr { -45.0f }, aOnset { 0.0f };
     std::atomic<int> aNote { 11 }, aChaosSteps { 0 };
     std::atomic<float> aLoopGain { 0.3f };
+    std::atomic<int> aStages { 8192 }; std::atomic<float> aTimeMs { 0.0f }; std::atomic<bool> aOver { false };
     std::atomic<bool> aThrowOn { false }, aGuardOn { false };
 
     juce::AudioProcessorParameter* bypassParam = nullptr;
     std::atomic<float> *pVoice = nullptr, *pTime = nullptr, *pSync = nullptr, *pNote = nullptr, *pNoteAuto = nullptr, *pFeedback = nullptr, *pMix = nullptr,
                        *pTone = nullptr, *pRate = nullptr, *pDepth = nullptr, *pShape = nullptr, *pAge = nullptr, *pComp = nullptr, *pStereo = nullptr,
                        *pWidth = nullptr, *pWetHp = nullptr, *pListen = nullptr, *pDuck = nullptr, *pThrow = nullptr, *pSource = nullptr, *pBypass = nullptr,
-                       *pRunaway = nullptr, *pChaos = nullptr;
+                       *pRunaway = nullptr, *pChaos = nullptr, *pMode = nullptr, *pLevel = nullptr, *pCircuit = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SedaAudioProcessor)
 };

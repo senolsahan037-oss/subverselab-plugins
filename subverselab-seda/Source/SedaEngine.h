@@ -25,11 +25,13 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <vector>
 #include "../../subverselab-plugin-common/SourceSense/SourceSense.h"
+#include "Bbd2Engine.h"
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -39,6 +41,9 @@ namespace seda
 enum Age      : int { kNew = 0, kOld = 1 };                   // 8192 / 4096 stages (P1c: Memory Man class / worn, darker)
 enum Stereo   : int { kMono = 0, kWide = 1, kPingPong = 2 };
 enum LfoShape : int { kSine = 0, kTriangle = 1 };
+
+// The delay line in use: 1.0 (Chan below, untouched: sessions saved with 1.0 keep their sound) or the 2.0 circuit (seda2::Chan). Everything around the line is shared.
+enum Circuit  : int { kCircuit1 = 0, kCircuit2 = 1 };
 
 constexpr int    kStages[2]      = { 8192, 4096 };
 constexpr double kGainAttackSec  = 0.0005;   // P3c: the expander's limit follows the compressor gain smoothed (0.5 ms up, 2 ms down): a hard step in it showed as a click when TIME is automated (ControlProof check 3)
@@ -107,6 +112,10 @@ struct Params
     // ---- PERFORM (17 Oct 2026, owner): the pedal "losing control". Both 0 = the plain engine, bit-exact.
     float  runaway  = 0.0f;      // RUNAWAY 0 .. 1: loop gain pushed towards perform::kRunMaxGain over FEEDBACK, the loop darkens and hisses more as it goes
     float  chaos    = 0.0f;      // CHAOS 0 .. 1: 0 .. 0.5 smoothed random clock wobble (coupled to loop energy); 0.5 .. 1 also random pitch steps on beats
+    // ---- 2.0
+    int    circuit  = kCircuit1; // the engine's own default stays 1.0 (every older measurement); the plug-in's default is 2.0
+    int    mode     = seda2::kEcho;   // 2.0 only: ECHO, CHORUS, VIBRATO, FLANGE
+    float  level    = 5.0f;      // 2.0 only: LEVEL 0 .. 10, 5 = 0 dB, the drive into the line
     bool   hostBeats = false;    // hostPpq is valid and the host is playing: CHAOS steps on the host's beats (else every delay time, counted from the start)
 };
 enum Source : int { kSrcOff = 0, kSrcVocal, kSrcDrums, kSrcBass, kSrcKeys, kNumSources };
@@ -203,11 +212,13 @@ public:
         wetSmooth = 1.0 - std::exp (-1.0 / (0.004 * sr)); hpSmooth = 1.0 - std::exp (-1.0 / (0.010 * sr)); hpGlast = std::tan (M_PI * 250.0 / sr);
         envAtt = envRel = 1.0 - std::exp (-1.0 / (0.008 * sr));   // one time constant both ways: the encoder and the decoder then read the same statistics and the pair stays level-transparent
         acCoef = std::exp (-2.0 * M_PI * kAcCouplingHz / sr);
-        servoCoef = 1.0 - std::exp (-1.0 / (0.150 * sr)); servoRate = 0.7 / sr;
+        servoCoef = 1.0 - std::exp (-1.0 / (0.150 * sr)); servoRate = 0.7 / sr; limK = 1.0 - std::exp (-2.0 * 3.14159265358979 * 5.0 / sr);
         const double kz = std::tan (M_PI * 1500.0 / sr), kp = std::tan (M_PI * 6000.0 / sr);   // pre-emphasis shelf: +12 dB above ~6 kHz
         eb0 = 1.0 + 1.0 / kz; eb1 = 1.0 - 1.0 / kz; ea0 = 1.0 + 1.0 / kp; ea1 = 1.0 - 1.0 / kp;
         toneG = std::tan (M_PI * 1000.0 / sr); toneA = 1.0 / (1.0 + toneG);
         darkKey = -1.0; setDark (0.0);
+        for (auto& v : vo) for (auto& c : v.c2) c.alloc();
+        lfo2K = 1.0 - std::exp (-2.0 * M_PI * 9.0 / sr); overK = std::exp (-1.0 / (0.060 * sr));
         ss.prepare (sr);
         evBuf.assign ((size_t) kEvCap, Event());
         reset();
@@ -223,12 +234,14 @@ public:
 
     void reset()
     {
-        ageFade = 1.0; ageG = 1.0; ageFadeDir = 0; wetGs = 1.0; hpAmt = 0.0;
-        age = p.age; stages = kStages[age] / 2;
+        ageFade = 1.0; ageG = 1.0; ageFadeDir = 0; wetGs = wetGs2 = 1.0; hpAmt = 0.0;
+        age = p.age; circuit = p.circuit; mode = p.mode; stages = kStages[age] / 2; over = 0.0; limS[0].s = limS[1].s = 0.0;
+        if (circuit == kCircuit2) { configure2 (0); configure2 (1); }
         seedAll();   // noise and drift generators start from the fixed seeds again: a render after reset() is bit-identical to a fresh instance's
         for (auto& v : vo) { for (auto& c : v.ch) c.clear (stages); v.lnT = 0.0; v.inG = 1.0; v.outG = 1.0; v.retiring = false; }
         mainV = 0; xfadeT = -1.0; retireT = -1.0;
         snap = true; frame = 0; lfoPhase = 0.0;
+        for (auto& v : tap) v.store (0.0f, std::memory_order_relaxed);
         resetListen();
         resetPerform();
     }
@@ -248,6 +261,18 @@ public:
     int    chaosStepCount()    const { return chSteps; }                   // CHAOS pitch steps since reset()
     int    chaosSemitones()    const { return chSemi; }                    // the step target in force (0 = the user's clock)
     double chaosClockRatio()   const { return chMul > 0.0 ? 1.0 / chMul : 1.0; }   // clock factor CHAOS applies now (wobble and step), 1 = none
+    /** 2.0: the OVERLOAD lamp: the signal reaches the level where the buckets of the line clip (3.8 V peak to peak). At LEVEL 5 an ordinary track gets there on its loudest hits only. */
+    bool   overloaded()        const { return circuit == kCircuit2 && over > seda2::kLineClip; }
+    /** Peak that went into the line between `fromMs` and `toMs` ago, 1.0 = the OVERLOAD lamp (circuit 1.0, which has no lamp: -8 dBFS). Any thread. */
+    float  lineLevel (int fromMs, int toMs) const
+    {
+        const uint32_t w = tapW.load (std::memory_order_acquire); float m = 0.0f;
+        for (int k = std::max (0, fromMs); k <= std::min ((int) kTap - 2, std::max (fromMs, toMs)); ++k) m = std::max (m, tap[(w - 1u - (uint32_t) k) % kTap].load (std::memory_order_relaxed));
+        return m;
+    }
+    int    stageCount()        const { return circuit == kCircuit2 ? vo[mainV].c2[0].M * 2 : vo[mainV].ch[0].mStages * 2; }
+    /** Delay of the main line now, glide included, without modulation. */
+    double timeNowSec()        const { return std::exp (vo[mainV].lnT); }
     double onsetRate()         const { return ss.onsetRateShort(); }
     /** P4b: peak of the wet signal after the duck and the throw (linear, before MIX) since the last call; the caller is the audio thread. */
     float  takeWetPeak()             { const float v = (float) wetPk; wetPk = 0.0; return v; }
@@ -283,32 +308,54 @@ public:
     // inL/inR may alias outL/outR. Mono hosts: pass the same buffer for both.
     void process (const float* inL, const float* inR, float* outL, float* outR, int n)
     {
+        while (n > 1 && ! p.bypass && circuit == kCircuit2 && p.circuit == kCircuit2 && ageFade > 0.0 && (p.age != age || p.mode != mode))
+        {   // 2.0: the switch of MODE or AGE falls on the sample where the fade reaches zero, whatever the host's block size (1.0 keeps its block-start switch)
+            const int k = std::max (1, (int) std::floor (ageFade * 0.008 * sr - 1.0e-6)); if (k >= n) break;
+            processBlock (inL, inR, outL, outR, k); inL += k; inR += k; outL += k; outR += k; n -= k;
+            p.hostPpq += (double) k * p.bpm / (60.0 * sr);
+        }
+        processBlock (inL, inR, outL, outR, n);
+    }
+
+private:
+    void processBlock (const float* inL, const float* inR, float* outL, float* outR, int n)
+    {
         if (p.bypass) { for (int i = 0; i < n; ++i) { const float l = inL[i], r = inR[i]; outL[i] = l; outR[i] = r; } return; }
         // AGE changes the line (its length, its filters): the old line is cleared. A cut would click, so the wet is faded out over 8 ms first, the line is switched at a block start
         // once it is silent, and faded back in (the dry path is never touched).
-        if (p.age != age)
+        // The same fade serves a change of the circuit or of MODE.
+        if (p.age != age || p.circuit != circuit || (p.mode != mode && circuit == kCircuit2))
         {
             if (ageFadeDir >= 0) ageFadeDir = -1;
-            if (ageFade <= 0.0) { age = p.age; stages = kStages[age] / 2; for (auto& v : vo) for (auto& c : v.ch) c.clear (stages); vo[mainV ^ 1].retiring = false; ageFadeDir = 1; }
+            if (ageFade <= 0.0) 
+            {
+                const bool newTime = p.circuit != circuit || p.mode != mode;   // another mode has its own range of times: start on it, no glide
+                age = p.age; circuit = p.circuit; mode = p.mode; stages = kStages[age] / 2; for (auto& v : vo) for (auto& c : v.ch) c.clear (stages); vo[mainV ^ 1].retiring = false; ageFadeDir = 1;
+                if (circuit == kCircuit2) { configure2 (0); configure2 (1); }
+                if (newTime) snapTime = true;
+            }
         }
         else if (ageFadeDir < 0) ageFadeDir = 1;
+        const bool two = circuit == kCircuit2, shortMode = two && mode != seda2::kEcho;   // 2.0; CHORUS / VIBRATO / FLANGE have no note value: TIME sweeps their own range
         const bool L = p.listen;
         const Effective e = effective();
         const double ceil = std::pow (10.0, kWetCeilingDb / 20.0) * 0.9999;
         const double noiseAmp = age == kNew ? 1.5e-4 : 5.0e-4;
         const bool   wide = e.stereo != kMono;
         const double compE = -0.5 * (double) p.comp, compD = 0.5 * (double) p.comp / (1.0 - 0.5 * (double) p.comp);
-        const bool   ping = e.stereo == kPingPong;
-        const bool   autoNote = L && e.sync && p.noteAuto;
+        const bool   ping = e.stereo == kPingPong && ! shortMode;
+        const bool   autoNote = L && e.sync && p.noteAuto && ! shortMode;
         if (! autoNote) noteEff = e.note;
         const double tMin = minTimeSec();
         const double bwk = kBwFactor[age];
         const double timeTarget = std::max (tMin, std::min (kMaxTimeSec,
                                     e.sync ? 60.0 / std::max (20.0, p.bpm) * noteBeats (noteEff) : (double) p.timeMs * 0.001));
+        const double timeOfMode = shortMode ? seda2::timeFor (mode, age, (double) p.timeMs) : timeTarget;
         const double depth = std::max (0.0f, std::min (1.0f, p.depth));
-        const double tgtFb = std::max (0.0f, std::min (1.1f, p.feedback)), tgtMix = std::max (0.0f, std::min (1.0f, std::min (p.mix, e.mixMax)));
+        const double tgtLevel = seda2::levelGain ((double) p.level), hiss2 = seda2::hissVolts (age), span2 = seda2::modSpan (mode), comp2 = shortMode ? 0.0 : (double) std::max (0.0f, std::min (1.0f, p.comp));
+        const double tgtFb = std::max (0.0f, std::min (1.1f, p.feedback)), tgtMix = std::max (0.0f, std::min (1.0f, std::min (p.mix, e.mixMax))) * (two && mode == seda2::kVibrato ? 0.0 : 1.0) + (two && mode == seda2::kVibrato ? 1.0 : 0.0);   // VIBRATO is the wet sound alone
         const double tgtTone = std::max (-1.0f, std::min (1.0f, p.tone)), tgtWidth = std::max (0.0f, std::min (20.0f, p.widthMs)) * 0.001;
-        const bool   hpOn = L && e.wetHpHz > 0.0f;
+        const bool   hpOn = (L || two) && e.wetHpHz > 0.0f;   // 2.0: WET HP is a control of the echo, it does not need LISTEN
         if (hpOn) hpGlast = std::tan (M_PI * std::min ((double) e.wetHpHz, 0.45 * sr) / sr);
         const double hpG = hpGlast, hpA = 1.0 / (1.0 + hpG);   // the filter keeps running (warm) when WET HP is off, so switching it on never meets a stale state
         const double duckAmt = L ? (double) std::max (0.0f, std::min (1.0f, e.duck)) : 0.0;
@@ -319,12 +366,13 @@ public:
         if (tgtChaos <= perform::kChaosStepFrom && chTo != 0.0) startChaosGlide (0, perform::kChaosReturnSec);   // under 50 %: back to the user's clock
         if (snap)
         {
-            hpAmt = hpOn ? 1.0 : 0.0; wetGs = 1.0;
-            vo[mainV].lnT = std::log (timeTarget); fbS = tgtFb; mixS = tgtMix; toneS = tgtTone; widthS = tgtWidth; runS = tgtRun; chS = tgtChaos;
+            hpAmt = hpOn ? 1.0 : 0.0; wetGs = wetGs2 = 1.0;
+            vo[mainV].lnT = std::log (timeOfMode); snapTime = false; levS = tgtLevel; fbS = tgtFb; mixS = tgtMix; toneS = tgtTone; widthS = tgtWidth; runS = tgtRun; chS = tgtChaos;
             for (int c = 0; c < 2; ++c) vo[mainV].ch[c].initDrift();
             snap = false;
         }
-        double lnTarget = std::log (timeTarget);
+        if (snapTime) { vo[mainV].lnT = std::log (timeOfMode); snapTime = false; }
+        double lnTarget = std::log (timeOfMode);
 
         for (int i = 0; i < n; ++i)
         {
@@ -349,12 +397,14 @@ public:
                 if (gDb != 0.0) wetG = std::exp (gDb * 0.11512925464970229);
             }
             // the output gain of the wet (duck, throw, AGE fade) moves in 4 ms, never in one sample: DUCK, THROW or LISTEN switched under a note do not click
+            if (two && mode == seda2::kVibrato) wetG = 1.0;   // the wet is the whole sound there: LISTEN does not turn it down
             wetGs += (wetG - wetGs) * wetSmooth; if (std::fabs (wetG - wetGs) < 1e-12) wetGs = wetG;
             if (ageFadeDir < 0) { ageFade -= 1.0 / (0.008 * sr); if (ageFade < 0.0) ageFade = 0.0; }
             else if (ageFadeDir > 0) { ageFade += 1.0 / (0.008 * sr); if (ageFade >= 1.0) { ageFade = 1.0; ageFadeDir = 0; } }
             hpAmt += ((hpOn ? 1.0 : 0.0) - hpAmt) * hpSmooth; if (std::fabs ((hpOn ? 1.0 : 0.0) - hpAmt) < 1e-9) hpAmt = hpOn ? 1.0 : 0.0;
             ageG = ageFade >= 1.0 ? 1.0 : 0.5 * (1.0 - std::cos (M_PI * ageFade));   // raised cosine: a linear fade has a corner at its end, and the corner clicks
-            wetG = wetGs * ageG;
+            wetGs2 = two ? wetGs2 + (wetGs - wetGs2) * wetSmooth : wetGs; if (std::fabs (wetGs - wetGs2) < 1e-12) wetGs2 = wetGs;   // 2.0: a second pole, so a duck that is let go has no corner either
+            wetG = two ? wetGs2 : wetGs * ageG;   // 2.0 fades inside its own output limiter
             if (L)
             {
                 if (e.sync)
@@ -389,7 +439,7 @@ public:
             if (runS != tgtRun) { runS += (tgtRun - runS) * smoothCoef; if (std::fabs (tgtRun - runS) < 1e-7) runS = tgtRun; }   // exactly 0 again once the knob is back at 0
             if (chS != tgtChaos) { chS += (tgtChaos - chS) * smoothCoef; if (std::fabs (tgtChaos - chS) < 1e-7) chS = tgtChaos; }
             const bool chaosOn = chS > 0.0 || chLn != 0.0 || chTo != 0.0;
-            if (chaosOn) advanceChaos (tgtChaos, timeTarget, (double) i);
+            if (chaosOn) advanceChaos (tgtChaos, shortMode ? 0.25 : timeTarget, (double) i);
             else chMul = 1.0;
             lfoPhase += (double) p.rateHz / sr; lfoPhase -= std::floor (lfoPhase);
             if (p.lfoShape != kSine) lfoSynced = false;
@@ -452,10 +502,38 @@ public:
                     wetOut[c] = w;
                 }
             };
+            // the 2.0 circuit: the same line of control (glide, LFO, CHAOS, RUNAWAY, WET HP), the circuit's own signal path in volts
+            if (two) levS += (tgtLevel - levS) * smoothCoef;
+            const double kv = seda2::kVolt * levS;
+            auto runVoice2 = [&] (Voice& v, double baseT, double inG, double wetOut[2])
+            {
+                double x[2] = { dryIn[0] * inG * ageG * kv, dryIn[1] * inG * ageG * kv }, f[2] = { v.c2[0].fbOut * fbE, v.c2[1].fbOut * fbE };
+                for (int c = 0; c < 2; ++c) { auto& h = v.c2[c]; h.gNow = (double) (float) kv; if (h.gOut <= 0.0) h.gOut = h.gNow; if (h.gOut != h.gNow) f[c] *= h.gNow / h.gOut; }   // LEVEL moved: the repeats keep the loudness they were made with
+                if (ping) { x[0] = 0.5 * (x[0] + x[1]); x[1] = 0.0; std::swap (f[0], f[1]); }
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto& h = v.c2[c];
+                    double ph = lfoPhase + ((wide && c == 1) ? 0.25 : 0.0); ph -= std::floor (ph);
+                    const double l = p.lfoShape == kTriangle ? 4.0 * std::fabs (ph - 0.5) - 1.0 : std::sin (2.0 * M_PI * ph);
+                    h.lfo += (l - h.lfo) * lfo2K;
+                    const double b = chaosOn ? baseT * chMul : baseT;
+                    double T = mode == seda2::kFlange ? b * std::exp (h.lfo * depth * 1.25) : b * (1.0 + h.lfo * depth * span2);
+                    if (e.stereo == kWide && c == 1) T += widthS * (shortMode ? 0.1 : 1.0);
+                    double w = h.run (x[c], f[c], T, baseT, sr, comp2, runS > 0.0 ? hiss2 * (1.0 + perform::kRunNoise * runS) : hiss2, ! shortMode, age, toneLoG, toneHiG);
+                    const double lw = v.hpW[c].tick (w, hpG, hpA), lf = v.hpF[c].tick (h.fbOut, hpG, hpA);
+                    if (hpAmt != 0.0) { w -= hpAmt * lw; h.fbOut -= hpAmt * lf; }   // the feedback is taken before the output de-emphasis, so the wet high-pass sits in both paths
+                    if (runS > 0.0) { if (! v.dkOn[c]) { v.dk[c].s = h.fbOut; v.dkOn[c] = true; } h.fbOut += runS * (v.dk[c].tick (h.fbOut, darkG, darkA) - h.fbOut); }
+                    else v.dkOn[c] = false;
+                    const double en = h.fbOut * (1.0 / seda2::kVolt); v.ch[c].fbEnv += (en * en - v.ch[c].fbEnv) * servoCoef;   // CHAOS reads the loop's energy
+                    over = std::max (over, h.peakIn);
+                    wetOut[c] = w * ageG / (h.gOut == h.gNow ? kv : h.gOut);
+                }
+            };
             // feedback path of one line: tone tilt (+-6 dB), tanh, level servo (only above 100 %), gain
-            if (toneS != toneKey)
+            const double toneNow = two ? -toneS : toneS;   // 1.0 turns the wrong way (positive = darker); its sessions keep that, 2.0 does what the panel says
+            if (toneNow != toneKey)
             {   // passive tilt: the lo/hi ratio is g^2 as before (+-12 dB end to end), but it is realised by cutting the other side, so no band is ever above unity
-                toneKey = toneS; const double g = std::pow (10.0, toneS * 6.0 / 20.0);
+                toneKey = toneNow; const double g = std::pow (10.0, toneNow * 6.0 / 20.0);
                 toneLoG = g > 1.0 ? 1.0 : g * g; toneHiG = g > 1.0 ? 1.0 / (g * g) : 1.0;
             }
             auto feedback = [&] (Voice& v, const double wet[2], double fbE)
@@ -486,18 +564,24 @@ public:
             };
 
             double wet[2], wetOld[2] = { 0.0, 0.0 };
+            if (two) { over *= overK; runVoice2 (mv, std::exp (mv.lnT), mv.inG, wet); } else
             runVoice (mv, std::exp (mv.lnT), mv.inG, wet);
             Voice& ov = vo[mainV ^ 1];
             const bool oldOn = ov.retiring;
-            if (oldOn) runVoice (ov, std::exp (ov.lnT), ov.inG, wetOld);
+            if (oldOn) { if (two) runVoice2 (ov, std::exp (ov.lnT), ov.inG, wetOld); else runVoice (ov, std::exp (ov.lnT), ov.inG, wetOld); }
             ++frame;
+            {   // the panel's DELAY LINE window: what goes into the line, one peak per millisecond (a read-only tap)
+                const double a = two ? std::max (mv.c2[0].peakIn, mv.c2[1].peakIn) * (1.0 / seda2::kLineClip) : 2.5 * std::max (std::fabs (dryIn[0] + mv.ch[0].fbOut), std::fabs (dryIn[1] + mv.ch[1].fbOut));
+                if (a > tapPk) tapPk = a;
+                if ((tapT += 1000.0 / sr) >= 1.0) { tapT -= 1.0; const uint32_t w = tapW.load (std::memory_order_relaxed); tap[w % kTap].store ((float) tapPk, std::memory_order_relaxed); tapW.store (w + 1, std::memory_order_release); tapPk = 0.0; }
+            }
 
-            feedback (mv, wet, fbE);
-            if (oldOn) feedback (ov, wetOld, fbE);
+            if (! two) { feedback (mv, wet, fbE); if (oldOn) feedback (ov, wetOld, fbE); }
             if (oldOn) { wet[0] += ov.outG * wetOld[0]; wet[1] += ov.outG * wetOld[1]; }
             if (L) guardInput (dryIn[0], dryIn[1], wet[0], wet[1]);
 
-            const double ws[2] = { softClip (wet[0], ceil), softClip (wet[1], ceil) };
+            const double ws[2] = { shortMode ? limS[0].tick (wet[0], limK) : two ? seda2::lim (wet[0]) : softClip (wet[0], ceil),
+                                   shortMode ? limS[1].tick (wet[1], limK) : two ? seda2::lim (wet[1]) : softClip (wet[1], ceil) };
             const double m = mixS;
             {   // P4b: the panel's ECHO needle reads the wet level after the duck and the throw (a read-only tap: it changes no sample)
                 const double a0 = std::fabs (ws[0] * wetG), a1 = std::fabs (ws[1] * wetG);
@@ -514,9 +598,11 @@ public:
         }
     }
 
+public:
     /** The shortest delay the line can make (its clock is capped at kMaxClockHz): NEW 41.0 ms, OLD 20.6 ms. A TIME or note value under it plays at this value; the panel shows it. */
-    static double shortestTimeSec (int ageIdx, double sampleRate)
+    static double shortestTimeSec (int ageIdx, double sampleRate, int circuitIdx = kCircuit1)
     {
+        if (circuitIdx == kCircuit2) return seda2::minEchoSec (ageIdx);   // NEW 53 ms, OLD 29 ms
         return std::max (kMinTimeSec, ((double) (kStages[ageIdx] / 2) + clockOffset (kBwFactor[ageIdx])) / kMaxClockHz + 2.0 / sampleRate);
     }
 
@@ -535,7 +621,7 @@ public:
 
 private:
     // shortest time one line can give: its clock is capped at kMaxClockHz
-    double minTimeSec() const { return std::max (kMinTimeSec, ((double) stages + clockOffset (kBwFactor[age])) / kMaxClockHz + 2.0 / sr); }
+    double minTimeSec() const { return circuit == kCircuit2 ? seda2::minEchoSec (age) : std::max (kMinTimeSec, ((double) stages + clockOffset (kBwFactor[age])) / kMaxClockHz + 2.0 / sr); }
     static float flush (float v) { return std::fabs (v) < 1e-30f ? 0.0f : v; }
     static double softClip (double x, double c)
     {
@@ -718,15 +804,21 @@ public:
     // ---- state
     Params p;
 private:
-    struct Voice { Chan ch[2]; double lnT = 0.0, inG = 1.0, outG = 1.0; bool retiring = false; };
+    struct Voice { Chan ch[2]; seda2::Chan c2[2]; Lp1 hpW[2], hpF[2], dk[2]; bool dkOn[2] = { false, false }; double lnT = 0.0, inG = 1.0, outG = 1.0; bool retiring = false; };
+    void configure2 (int v)   // the circuit of one line for the MODE and AGE in force, empty
+    {
+        for (int c = 0; c < 2; ++c) { vo[v].c2[c].configure (mode, age, sr, c, v); vo[v].hpW[c] = vo[v].hpF[c] = vo[v].dk[c] = Lp1(); vo[v].dkOn[c] = false; }
+    }
     Voice vo[2]; int mainV = 0;
+    int circuit = kCircuit1, mode = 0; double levS = 1.0, lfo2K = 1.0, over = 0.0, overK = 1.0, limK = 0.0; seda2::LimNoDc limS[2]; bool snapTime = false;
     double sr = 48000.0, acCoef = 0.999, glideStep = 0, smoothCoef = 0, envAtt = 0, envRel = 0, servoCoef = 0, servoRate = 0;
     double eb0 = 1, eb1 = 0, ea0 = 1, ea1 = 0, toneG = 0, toneA = 0;
     double toneKey = -9.0, toneLoG = 1.0, toneHiG = 1.0;
     double lfoS = 0, lfoC = 1, lfoSd = 0, lfoCd = 1, lfoRate = -1.0; bool lfoSynced = false;   // sine LFO as a rotating pair, re-synchronised to lfoPhase every 4096 samples
     double fbS = 0, mixS = 0, toneS = 0, widthS = 0, lfoPhase = 0;
     int age = kNew, stages = 4096; uint64_t frame = 0; bool snap = true;
-    double wetGs = 1.0, wetSmooth = 0.0, hpSmooth = 0.0, hpAmt = 0.0, hpGlast = 0.0, ageFade = 1.0, ageG = 1.0; int ageFadeDir = 0;
+    double wetGs = 1.0, wetGs2 = 1.0, wetSmooth = 0.0, hpSmooth = 0.0, hpAmt = 0.0, hpGlast = 0.0, ageFade = 1.0, ageG = 1.0; int ageFadeDir = 0;
+    static constexpr uint32_t kTap = 2048; std::atomic<float> tap[kTap] {}; std::atomic<uint32_t> tapW { 0 }; double tapPk = 0.0, tapT = 0.0;
     double wetPk = 0.0;   // P4b: see takeWetPeak()
 
     // ------------------------------------------------------------------------------------------------ PERFORM: RUNAWAY and CHAOS
@@ -897,7 +989,7 @@ private:
             {
                 gapDone = true;
                 if (phraseMat >= listen::kPhraseMinSec && throwDbE > 0.0)
-                { tStage = 1; tClock = 0.0; tCancel = false; tLen = std::exp (vo[mainV].lnT); logEvent (kEvThrowOn, throwDbE, phraseMat); }
+                { tStage = 1; tClock = 0.0; tCancel = false; tLen = std::max (circuit == kCircuit2 && mode != seda2::kEcho ? 0.25 : 0.0, std::exp (vo[mainV].lnT)); logEvent (kEvThrowOn, throwDbE, phraseMat); }
                 phraseMat = 0.0;
             }
         }
@@ -939,6 +1031,7 @@ private:
         Voice& old = vo[mainV]; mainV ^= 1; Voice& nv = vo[mainV];
         for (auto& c : nv.ch) c.clear (stages);
         for (auto& c : nv.ch) c.initDrift();
+        if (circuit == kCircuit2) configure2 (mainV);
         nv.lnT = std::log (T); nv.inG = 0.0; nv.outG = 1.0; nv.retiring = false;
         old.retiring = true; old.inG = 1.0; old.outG = 1.0;
         xfadeT = 0.0; retireT = -1.0;

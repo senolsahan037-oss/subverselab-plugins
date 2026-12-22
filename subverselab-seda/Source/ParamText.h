@@ -21,7 +21,7 @@ inline juce::String fixed (float v, int decimals)   // never "-0.0"
     return s;
 }
 
-enum class Kind { None, Ms, Percent, SignedPercent, Hz, Db, WetHp, Note };
+enum class Kind { None, Plain, Ms, Percent, SignedPercent, Hz, Db, WetHp, Note };
 
 inline Kind kindOf (const juce::String& id)
 {
@@ -32,6 +32,7 @@ inline Kind kindOf (const juce::String& id)
     if (id == "throw") return Kind::Db;
     if (id == "wetHp") return Kind::WetHp;
     if (id == "note") return Kind::Note;
+    if (id == "level") return Kind::Plain;
     return Kind::None;
 }
 
@@ -46,6 +47,7 @@ inline juce::String format (const juce::String& id, float v)
         case Kind::Db:            return fixed (v, 1) + " dB";
         case Kind::WetHp:         return v < 0.5f ? juce::String ("OFF") : juce::String (juce::roundToInt (v)) + " Hz";
         case Kind::Note:          return juce::String (seda::noteName (juce::roundToInt (v)));
+        case Kind::Plain:         return fixed (v, 1);
         case Kind::None:          break;
     }
     return fixed (v, 2);
@@ -98,6 +100,7 @@ inline bool parse (const juce::String& id, const juce::String& text, float& out)
         case Kind::Hz:            if (! (u.isEmpty() || u == "hz")) return false; break;
         case Kind::Db:            if (! (u.isEmpty() || u == "db")) return false; break;
         case Kind::WetHp:         if (! (u.isEmpty() || u == "hz")) return false; break;
+        case Kind::Plain:         if (u.isNotEmpty()) return false; break;
         case Kind::Note:
         case Kind::None:          return false;
     }

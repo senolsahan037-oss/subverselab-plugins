@@ -128,14 +128,19 @@ inline void drawLamp (juce::Graphics& g, float cx, float cy, float r, bool on, j
 
 inline void redLed (juce::Graphics& g, float cx, float cy, float r, bool on) { drawLamp (g, cx, cy, r, on, Theme::ledRed, rgb (80, 18, 12)); }
 
-inline void drawLogo (juce::Graphics& g, const juce::Image& mark, const juce::Image& wordmark, float right, float y, float wordH, float markH)
+/** The SubverseLab icon only (owner 14 Nov 2026: no wordmark), right-aligned at `right` where the lockup used to end, at the
+    mark's own height and its 1 px lift as before. logoArea() is where it lands (the click target). */
+inline juce::Rectangle<float> logoArea (const juce::Image& mark, float right, float y, float markH)
 {
-    if (wordmark.isNull() || mark.isNull()) return;
-    const float ww = wordH * (float) wordmark.getWidth() / (float) wordmark.getHeight();
+    if (mark.isNull()) return {};
     const float mw = markH * (float) mark.getWidth() / (float) mark.getHeight();
+    return { right - mw, y - markH * 0.5f - 1.0f, mw, markH };
+}
+inline void drawLogo (juce::Graphics& g, const juce::Image& mark, float right, float y, float markH)
+{
+    if (mark.isNull()) return;
     g.setOpacity (1.0f);
-    g.drawImage (wordmark, { right - ww, y - wordH * 0.5f, ww, wordH }, juce::RectanglePlacement::stretchToFit);
-    g.drawImage (mark, { right - ww - 8.0f - mw, y - markH * 0.5f - 1.0f, mw, markH }, juce::RectanglePlacement::stretchToFit);
+    g.drawImage (mark, logoArea (mark, right, y, markH), juce::RectanglePlacement::stretchToFit);
 }
 
 /** TUTKAL's PlateKey::paintButton: a cream latching key that turns gold when engaged. `bounds` = the whole component, `margin` = room for bezel and lamp glow. */

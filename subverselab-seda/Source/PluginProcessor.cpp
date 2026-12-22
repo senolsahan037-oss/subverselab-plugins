@@ -76,6 +76,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout SedaAudioProcessor::createLa
     // PERFORM (17 Oct 2026): appended at the END so the order of every earlier parameter stays as saved sessions and hosts know it. A state without them loads them at 0 (= off).
     p.push_back (std::make_unique<F> (ParameterID { "runaway", 1 }, "RUNAWAY", NormalisableRange<float> (0.0f, 100.0f, 0.1f), d.runaway * 100.0f, attr ("runaway", d.runaway * 100.0f)));
     p.push_back (std::make_unique<F> (ParameterID { "chaos", 1 }, "CHAOS", NormalisableRange<float> (0.0f, 100.0f, 0.1f), d.chaos * 100.0f, attr ("chaos", d.chaos * 100.0f)));
+    // 2.0 (Dec 2026), at the end as well. A state saved by 1.0 has none of them: it opens with CIRCUIT 1.0 (setStateInformation), so it sounds as it was saved.
+    p.push_back (std::make_unique<C> (ParameterID { "mode", 2 }, "MODE", juce::StringArray { "ECHO", "CHORUS", "VIBRATO", "FLANGE" }, 0));
+    p.push_back (std::make_unique<F> (ParameterID { "level", 2 }, "LEVEL", NormalisableRange<float> (0.0f, 10.0f, 0.01f), d.level, attr ("level", d.level)));
+    p.push_back (std::make_unique<C> (ParameterID { "circuit", 2 }, "CIRCUIT", juce::StringArray { "1.0", "2.0" }, 1));
     return { p.begin(), p.end() };
 }
 
@@ -89,7 +93,7 @@ SedaAudioProcessor::SedaAudioProcessor()
     pVoice = raw ("voice"); pTime = raw ("time"); pSync = raw ("sync"); pNote = raw ("note"); pNoteAuto = raw ("noteAuto"); pFeedback = raw ("feedback");
     pMix = raw ("mix"); pTone = raw ("tone"); pRate = raw ("rate"); pDepth = raw ("depth"); pShape = raw ("shape"); pAge = raw ("age"); pComp = raw ("comp");
     pStereo = raw ("stereo"); pWidth = raw ("width"); pWetHp = raw ("wetHp"); pListen = raw ("listen"); pDuck = raw ("duck"); pThrow = raw ("throw");
-    pSource = raw ("source"); pBypass = raw ("bypass"); pRunaway = raw ("runaway"); pChaos = raw ("chaos");
+    pSource = raw ("source"); pBypass = raw ("bypass"); pRunaway = raw ("runaway"); pChaos = raw ("chaos"); pMode = raw ("mode"); pLevel = raw ("level"); pCircuit = raw ("circuit");
     bypassParam = apvts.getParameter ("bypass");
     // A parameter's stored plain value is convertFrom0to1(normalised) after every write, but the default it starts with is the number given
     // to the constructor. Write every default once, so a parameter that is put back on its normalised value by an undo is the same float as one
@@ -99,6 +103,7 @@ SedaAudioProcessor::SedaAudioProcessor()
     for (auto& v : outScratch) v.assign (4096, 0.0f);
     monoR.assign (4096, 0.0f);
     engine.prepare (48000.0);
+    isOpen();   // an instance made while the licence is open keeps that
 }
 
 SedaAudioProcessor::~SedaAudioProcessor() {}
@@ -148,6 +153,9 @@ seda::Params SedaAudioProcessor::readParams (double bpm, int beatsPerBar) const 
     p.wetHpHz   = pWetHp->load();
     p.runaway   = pRunaway->load() * 0.01f;
     p.chaos     = pChaos->load() * 0.01f;
+    p.circuit   = pCircuit->load() > 0.5f ? seda::kCircuit2 : seda::kCircuit1;
+    p.mode      = juce::jlimit (0, 3, juce::roundToInt (pMode->load()));
+    p.level     = pLevel->load();
     p.source    = 0;   // 11 Oct: a program is written into the knobs (applyProgram), the engine adds no hidden starting point of its own
     p.touched   = 0;
     p.beatsPerBar = juce::jmax (1, beatsPerBar);
@@ -155,9 +163,17 @@ seda::Params SedaAudioProcessor::readParams (double bpm, int beatsPerBar) const 
     return p;
 }
 
+float SedaAudioProcessor::effectiveTimeMs() const noexcept
+{
+    const int age = juce::jlimit (0, 1, juce::roundToInt (pAge->load()));
+    if (pCircuit->load() > 0.5f) return (float) (1000.0 * seda2::timeFor (juce::jlimit (0, 3, juce::roundToInt (pMode->load())), age, (double) pTime->load()));
+    return juce::jmax (pTime->load(), (float) (seda::Engine::shortestTimeSec (age, sampleRate) * 1000.0));
+}
+
 double SedaAudioProcessor::getTailLengthSeconds() const
 {
-    const bool listen = pListen->load() > 0.5f, sync = pSync->load() > 0.5f;
+    const bool shortMode = pCircuit->load() > 0.5f && juce::roundToInt (pMode->load()) != 0;   // CHORUS / VIBRATO / FLANGE: no note values, a few milliseconds
+    const bool listen = pListen->load() > 0.5f, sync = pSync->load() > 0.5f && ! shortMode;
     // LISTEN's throw adds up to 15 % FEEDBACK at a phrase end (SPEC 2.2): the tail is then at the raised value
     double fb = (double) pFeedback->load() * 0.01 + (listen ? seda::listen::kThrowFbMax * (double) pThrow->load() / 12.0 : 0.0);
     if (const double r = juce::jlimit (0.0, 1.0, (double) pRunaway->load() * 0.01); r > 0.0)   // RUNAWAY raises the loop gain (the engine's own curve)
@@ -167,6 +183,7 @@ double SedaAudioProcessor::getTailLengthSeconds() const
     const double beatSec = 60.0 / juce::jmax (20.0, lastBpm.load());
     double timeSec = sync ? beatSec * seda::noteBeats (juce::roundToInt (pNote->load())) : (double) pTime->load() * 0.001;
     if (sync && listen && pNoteAuto->load() > 0.5f) timeSec = juce::jmax (timeSec, beatSec * seda::noteBeats (seda::listen::kNoteSparse));   // NOTE AUTO picks up to 1/2
+    if (shortMode) timeSec = 0.030;   // the longest of the three ranges, modulation included
     timeSec = juce::jlimit (seda::kMinTimeSec, seda::kMaxTimeSec, timeSec);   // the engine clamps the same way; the +0.1 s below covers WIDTH (20 ms) and the line's own delay
     const double repeats = fb < 1.0e-3 ? 0.0 : std::ceil (kTailDb / juce::jmax (0.01, -20.0 * std::log10 (fb)));
     return juce::jmin (kTailCapSeconds, (repeats + 1.0) * timeSec + 0.1);
@@ -184,6 +201,9 @@ void SedaAudioProcessor::publish() noexcept
     aOnset.store ((float) engine.onsetRate(), std::memory_order_relaxed);
     aLoopGain.store ((float) engine.loopGain(), std::memory_order_relaxed);
     aChaosSteps.store (engine.chaosStepCount(), std::memory_order_relaxed);
+    aStages.store (engine.stageCount(), std::memory_order_relaxed);
+    aTimeMs.store ((float) (1000.0 * engine.timeNowSec()), std::memory_order_relaxed);
+    aOver.store (engine.overloaded(), std::memory_order_relaxed);
     aPublished.store (true, std::memory_order_relaxed);
 }
 
@@ -193,6 +213,7 @@ SedaReadouts SedaAudioProcessor::getReadouts() const noexcept
     r.duckDb = aDuckDb.load(); r.throwOn = aThrowOn.load(); r.throwAmount = aThrowAmt.load(); r.chosenNote = aNote.load(); r.guardOn = aGuardOn.load();
     r.guardDb = aGuardDb.load(); r.thresholdDb = aThr.load(); r.onsetRate = aOnset.load();
     r.loopGain = aLoopGain.load(); r.chaosSteps = aChaosSteps.load();
+    r.stages = aStages.load(); r.timeMs = aTimeMs.load(); r.overload = aOver.load();
     r.published = aPublished.load();
     return r;
 }
@@ -216,9 +237,7 @@ void SedaAudioProcessor::render (juce::AudioBuffer<float>& buffer, bool bypassTa
     float pkIn = 0.0f;   // P4: the panel's IN meter (a read of the input, no allocation, no change to the audio)
     for (int c = 0; c < nch; ++c) pkIn = juce::jmax (pkIn, buffer.getMagnitude (c, 0, n));
     raisePeak (inPeak, pkIn);
-#if SVL_LICENSING
-    if (! license.isLicensed()) return;   // no licence, no processing: the audio passes through untouched
-#endif
+    if (! isOpen()) { bypassG = 1.0f; engineNeedsReset = true; raisePeak (outPeak, pkIn); return; }   // grace over, not signed in: the input passes untouched. A sign-in fades the echo in as BYPASS off does
 
     double bpm = 120.0; float seenBpm = 0.0f; int beatsPerBar = 4; bool hostBars = false, hostBeats = false; double hostPpq = 0.0, hostBarStart = 0.0;
     if (auto* ph = getPlayHead())
@@ -347,7 +366,7 @@ void SedaAudioProcessor::migrateLegacyState (uint32_t touched)
 void SedaAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
-    state.setProperty ("stateV", 2, nullptr);
+    state.setProperty ("stateV", 3, nullptr);   // 2: programs live in the knobs (11 Oct 2026); 3: MODE, LEVEL, CIRCUIT (2.0)
     state.removeProperty ("touched", nullptr);
     state.setProperty ("editorScalePct", editorScalePct.load(), nullptr);
     if (auto xml = state.createXml())
@@ -360,6 +379,13 @@ void SedaAudioProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto tree = juce::ValueTree::fromXml (*xml);
+            if ((int) tree.getProperty ("stateV", 1) < 3)   // saved by 1.0: the 1.0 circuit, so the session sounds as it did
+                for (const auto& [id, value] : { std::pair<const char*, float> { "circuit", 0.0f }, { "mode", 0.0f }, { "level", 5.0f } })
+                {
+                    auto child = tree.getChildWithProperty ("id", id);
+                    if (! child.isValid()) { child = juce::ValueTree ("PARAM"); child.setProperty ("id", id, nullptr); tree.appendChild (child, nullptr); }
+                    child.setProperty ("value", value, nullptr);
+                }
             apvts.replaceState (tree);
             { const int sc = (int) tree.getProperty ("editorScalePct", editorScalePct.load()); editorScalePct = (sc == 60 || sc == 100) ? sc : 75; }
             if (! tree.hasProperty ("stateV")) migrateLegacyState ((uint32_t) (int) tree.getProperty ("touched", 0));
@@ -369,3 +395,5 @@ void SedaAudioProcessor::setStateInformation (const void* data, int size)
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SedaAudioProcessor(); }
+
+svl::connect::Product svl::connect::product() { return { "seda", "SEDA", JucePlugin_VersionString, "SEDA" }; }

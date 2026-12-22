@@ -59,6 +59,9 @@ int main (int argc, char** argv)
         else if (a == "--width") p.widthMs = (float) std::atof (next().c_str());
         else if (a == "--shape") p.lfoShape = next() == "tri" ? seda::kTriangle : seda::kSine;
         else if (a == "--bypass") p.bypass = true;
+        else if (a == "--circuit") p.circuit = next() == "2" ? seda::kCircuit2 : seda::kCircuit1;   // 2.0: the new line; the default stays 1.0
+        else if (a == "--mode") { const auto v = next(); p.mode = v == "chorus" ? 1 : v == "vibrato" ? 2 : v == "flange" ? 3 : 0; }
+        else if (a == "--level") p.level = (float) std::atof (next().c_str());
         else if (a == "--tail") tail = std::atof (next().c_str());
         else if (a == "--fb-at") { const double t = std::atof (next().c_str()); fbBp.emplace_back (t, std::atof (next().c_str())); }
         else if (a == "--time-at") { const double t = std::atof (next().c_str()); timeBp.emplace_back (t, std::atof (next().c_str())); p.sync = false; p.touched |= seda::kTouchNote; }

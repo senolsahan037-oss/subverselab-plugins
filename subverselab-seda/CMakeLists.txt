@@ -16,13 +16,12 @@ project(Seda VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# OFF in P3 (the licensing seam is Source/LicenseConfig.h with TODO ids, like DYNEQ / YANKI): build with -DSVL_LICENSING=ON to compile the
-# Lemon Squeezy / SVL licence gate from ../subverselab-plugin-common/Licensing in. Not exercised in P3.
-option(SVL_LICENSING "Build the Lemon Squeezy / SVL licence-activation gate into the plugin" OFF)
+# The licence: sign in once with the subverselab.com account (Source/SvlSignIn.h). OFF only for a store that has its own licence (always open).
+option(SVL_SIGNIN "Ask for a sign-in with the subverselab.com account after the 30 days of grace" ON)
 
 # OFF: the build never writes into ~/Library/Audio/Plug-Ins.
 # Plug-in version (numeric, AU rule). Default unchanged; the tester build passes -DSVL_PLUGIN_VERSION=0.9.0 ("test1" lives only in the file names).
-set(SVL_PLUGIN_VERSION "1.0.0" CACHE STRING "Numeric plug-in version")   # 1.0.0: the release (owner 19 Oct "sedayı da yayınlayalım")
+set(SVL_PLUGIN_VERSION "2.0.0" CACHE STRING "Numeric plug-in version")   # 2.0.0: new circuit and panel (Dec 2026); 1.0.0: the release (owner 19 Oct "sedayı da yayınlayalım")
 
 option(SVL_COPY_PLUGINS "Copy the built plug-ins into ~/Library/Audio/Plug-Ins after each build" OFF)
 
@@ -75,7 +74,7 @@ juce_generate_juce_header(Seda)
 
 # The SubverseLab mark and wordmark (cream on transparent) and the typefaces (TeX Gyre Heros, DejaVu Sans Mono), compiled in.
 juce_add_binary_data(SedaAssets SOURCES
-    Assets/mark_cream.png Assets/wordmark_cream.png
+    Assets/mark_cream.png Assets/panel_plate.jpg Assets/panel_parts.jpg Assets/Fonts/Oswald-Bold.ttf Assets/Fonts/Oswald-Regular.ttf
     Assets/Fonts/texgyreheros-bold.otf Assets/Fonts/texgyreheros-regular.otf
     Assets/Fonts/texgyreheros-italic.otf Assets/Fonts/DejaVuSansMono-Bold.ttf)
 set_target_properties(SedaAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -86,13 +85,17 @@ set(SEDA_SOURCES
 )
 target_sources(Seda PRIVATE ${SEDA_SOURCES})
 
-set(SEDA_DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 SVL_LICENSING=$<BOOL:${SVL_LICENSING}>)
+# JUCE_USE_COREIMAGE_LOADER=0: the pictures are decoded by JUCE's own JPEG / PNG code, as on Windows. With macOS's decoder CoreGraphics kept two decoded copies (30 MB each)
+# of the panel pictures in its own cache every time an editor was opened: 56 MB still in use after one closed editor, 942 MB after 20 (`leaks` finds nothing; the cache stops at 32 copies).
+# With JUCE's decoder 5.9 MB after one and after 20. Measured 22 Dec 2026.
+set(SEDA_DEFS JUCE_USE_COREIMAGE_LOADER=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 SVL_SIGNIN=$<BOOL:${SVL_SIGNIN}>)
 target_compile_definitions(Seda PUBLIC ${SEDA_DEFS})
 
 target_link_libraries(Seda
     PRIVATE
         SedaAssets
         juce::juce_audio_utils
+        juce::juce_cryptography
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -100,13 +103,15 @@ target_link_libraries(Seda
 )
 
 # Plug-in code built into the console tools below, with the macros the plugin wrapper would otherwise define.
+# SvlConnect: the tools never touch the network or the real Connect folder; the version string the plugin wrapper would define
 set(SEDA_TOOL_DEFS ${SEDA_DEFS}
+    SVL_CONNECT_OFFLINE=1 JucePlugin_VersionString="${SVL_PLUGIN_VERSION}"
     JucePlugin_Name="SEDA"
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
     JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
 set(SEDA_TOOL_LIBS SedaAssets
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats
-    juce::juce_gui_basics juce::juce_graphics juce::juce_core
+    juce::juce_gui_basics juce::juce_graphics juce::juce_core juce::juce_cryptography
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # plugin_check: the real processor against the raw engine, state, bypass, block sizes, sample rates, tail, undo, control proof (tests/plugin_check.cpp).
@@ -142,6 +147,32 @@ target_link_libraries(wrapper_check PRIVATE juce::juce_audio_utils juce::juce_au
 add_executable(sedaraw tools/sedaraw.cpp)
 target_compile_options(sedaraw PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-O3 -Wall -Wextra>)
 
+# bbd2raw: the bare 2.0 core (Source/Bbd2Engine.h) on WAV files; tools/integration2.py compares it with the build-v2 binary the owner approved by ear.
+add_executable(bbd2raw tools/bbd2raw.cpp)
+target_compile_options(bbd2raw PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-O3 -Wall -Wextra>)
+
+# session10_released / session10_now: a session saved with SEDA 1.0.0 must sound the same here, bit for bit (tests/session10.cpp; tests/released_1.0.0 = the released processor and engine).
+juce_add_console_app(session10_released PRODUCT_NAME "session10_released")
+juce_generate_juce_header(session10_released)
+target_sources(session10_released PRIVATE tests/session10.cpp tests/released_1.0.0/PluginProcessor.cpp)
+target_include_directories(session10_released PRIVATE tests/released_1.0.0 Source)   # Source only so that the engine's path to plugin-common resolves
+target_compile_definitions(session10_released PRIVATE SEDA_RELEASED=1 SVL_LICENSING=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_VersionString="1.0.0" JucePlugin_Name="SEDA"
+    JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
+target_link_libraries(session10_released PRIVATE ${SEDA_TOOL_LIBS})
+juce_add_console_app(session10_now PRODUCT_NAME "session10_now")
+juce_generate_juce_header(session10_now)
+target_sources(session10_now PRIVATE tests/session10.cpp ${SEDA_SOURCES})
+target_include_directories(session10_now PRIVATE Source)
+target_compile_definitions(session10_now PRIVATE ${SEDA_TOOL_DEFS} JUCE_PLUGINHOST_AU=1)
+target_link_libraries(session10_now PRIVATE ${SEDA_TOOL_LIBS})
+
 # SourceSense v0 (plugin-common) command-line runner, used by tools/sourcesense_eval.py
 add_executable(sensecli tools/sensecli.cpp)
 target_compile_options(sensecli PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-O3 -Wall -Wextra>)
+
+# signin_check: the licence (tests/signin_check.cpp) against the site's own api/trialGrant.js on this computer (tests/signin_mock.mjs), with a throwaway key.
+juce_add_console_app(signin_check PRODUCT_NAME "signin_check")
+juce_generate_juce_header(signin_check)
+target_sources(signin_check PRIVATE tests/signin_check.cpp ${SEDA_SOURCES})
+target_compile_definitions(signin_check PRIVATE ${SEDA_TOOL_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1)
+target_link_libraries(signin_check PRIVATE ${SEDA_TOOL_LIBS})

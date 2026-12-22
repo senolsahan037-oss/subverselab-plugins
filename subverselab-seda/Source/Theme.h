@@ -51,12 +51,16 @@ namespace Theme
 
     struct Faces
     {
+        juce::Typeface::Ptr oswald  = juce::Typeface::createSystemTypefaceFor (BinaryData::OswaldBold_ttf, BinaryData::OswaldBold_ttfSize);   // the 2.0 panel
+        juce::Typeface::Ptr oswaldR = juce::Typeface::createSystemTypefaceFor (BinaryData::OswaldRegular_ttf, BinaryData::OswaldRegular_ttfSize);   // its bottom line
         juce::Typeface::Ptr bold    = juce::Typeface::createSystemTypefaceFor (BinaryData::texgyreherosbold_otf, BinaryData::texgyreherosbold_otfSize);
         juce::Typeface::Ptr regular = juce::Typeface::createSystemTypefaceFor (BinaryData::texgyreherosregular_otf, BinaryData::texgyreherosregular_otfSize);
         juce::Typeface::Ptr mono    = juce::Typeface::createSystemTypefaceFor (BinaryData::DejaVuSansMonoBold_ttf, BinaryData::DejaVuSansMonoBold_ttfSize);
     };
 
     inline juce::Font face (const juce::Typeface::Ptr& tf, float em) { return juce::Font (juce::FontOptions (tf).withPointHeight (em)); }
+    inline juce::Font oswaldEm (float em) { juce::SharedResourcePointer<Faces> f; return face (f->oswald, em); }
+    inline juce::Font oswaldRegularEm (float em) { juce::SharedResourcePointer<Faces> f; return face (f->oswaldR, em); }
     // Sizes are em (point heights), as the KORO face was drawn.
     inline juce::Font legendEm (float em) { juce::SharedResourcePointer<Faces> f; return face (f->bold, em); }
     inline juce::Font fineEm (float em)   { juce::SharedResourcePointer<Faces> f; return face (f->regular, em); }

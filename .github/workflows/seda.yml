@@ -1,0 +1,64 @@
+name: SEDA
+
+# SEDA alone, so a SEDA release does not rebuild every other plug-in.
+# Run by hand: gh workflow run seda.yml
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: windows (Seda)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: subverselab-seda
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE FetchContent
+        uses: actions/cache@v4
+        with:
+          path: subverselab-seda/build/_deps
+          key: ${{ runner.os }}-juce-9.0.1-subverselab-seda
+
+      - name: Configure (Release, x64)
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 + standalone app + checks
+        run: cmake --build build --config Release --target Seda_VST3 Seda_Standalone plugin_check ui_snapshot --parallel
+
+      - name: Zip VST3 bundle and app
+        run: |
+          cd build/Seda_artefacts/Release/VST3
+          7z a -r "$GITHUB_WORKSPACE/SEDA-windows.zip" "SEDA.vst3"
+          cd ../Standalone
+          7z a "$GITHUB_WORKSPACE/SEDA-windows.zip" "SEDA.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SEDA-windows
+          path: SEDA-windows.zip
+
+      # The panel as Windows draws it, so the lettering can be checked without a Windows machine.
+      - name: Panel snapshots
+        continue-on-error: true
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/SEDA-windows-panel"
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe "$GITHUB_WORKSPACE/SEDA-windows-panel" pictures
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: SEDA-windows-panel
+          path: SEDA-windows-panel/
+
+      # After the uploads: the zip is there to look at even when a check fails, but the run is then red.
+      - name: plugin_check, circuit 2.0
+        if: always()
+        run: ./build/plugin_check_artefacts/Release/plugin_check.exe --circuit 2.0
+
+      - name: plugin_check, circuit 1.0
+        if: always()
+        run: ./build/plugin_check_artefacts/Release/plugin_check.exe --circuit 1.0

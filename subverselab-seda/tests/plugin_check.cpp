@@ -11,6 +11,10 @@
 #include "SvlUndoTests.h"
 #include "SvlControlProof.h"
 #include <cmath>
+#if __APPLE__
+ #include <mach/mach.h>
+ #include <malloc/malloc.h>
+#endif
 #include <cstdio>
 #include <functional>
 #include <set>
@@ -22,6 +26,7 @@ using Audio = std::vector<std::vector<float>>;
 using Settings = std::vector<std::pair<const char*, float>>;   // parameter id, PLAIN value
 
 static int gPass = 0, gFail = 0;
+static int gCircuit = 1;   // --circuit 1.0 / 2.0: every check of the sound runs once with each circuit; 1.0 is the released sound, bit for bit
 static void check (bool ok, const juce::String& what, const juce::String& detail = {})
 {
     std::printf ("[%s] %s%s%s\n", ok ? "PASS" : "FAIL", what.toRawUTF8(), detail.isEmpty() ? "" : "  ", detail.toRawUTF8());
@@ -168,6 +173,7 @@ struct Rig
         if (! proc.setBusesLayout (layout)) { std::printf ("setBusesLayout refused\n"); std::exit (2); }
         proc.setRateAndBufferSizeDetails (sr, prepBlock);
         proc.prepareToPlay (sr, prepBlock);
+        setParam (proc.apvts, "circuit", (float) gCircuit);
         for (auto& kv : st) setParam (proc.apvts, kv.first, kv.second);
         ph.bpm = bpm;
         if (bpm > 0.0) proc.setPlayHead (&ph);
@@ -203,13 +209,14 @@ static Audio runPlugin (const Audio& in, double sr, int block, int prepBlock, co
 static Audio runRaw (const Audio& in, double sr, int block, const seda::Params& p)
 {
     static seda::Engine e;
-    e.prepare (sr); e.setParams (p); e.reset();
+    seda::Params q = p; q.circuit = gCircuit;
+    e.prepare (sr); e.setParams (q); e.reset();
     Audio out = in;
     const int n = (int) in[0].size();
     for (int pos = 0; pos < n; pos += block)
     {
         const int len = juce::jmin (block, n - pos);
-        e.setParams (p);
+        e.setParams (q);
         e.process (out[0].data() + pos, out[1].data() + pos, out[0].data() + pos, out[1].data() + pos, len);
     }
     return out;
@@ -221,7 +228,7 @@ struct ParamCase { const char* id; float plain; };
 static const ParamCase kAllParams[] = {
     { "voice", 2 }, { "time", 777.7f }, { "sync", 1 }, { "note", 5 }, { "noteAuto", 1 }, { "feedback", 83.3f }, { "mix", 42.5f }, { "age", 1 }, { "comp", 37.5f },
     { "tone", -45.5f }, { "rate", 3.21f }, { "depth", 61.5f }, { "shape", 1 }, { "stereo", 2 }, { "width", 12.3f }, { "listen", 1 }, { "source", 3 },
-    { "duck", 71.5f }, { "throw", 8.5f }, { "wetHp", 330.0f }, { "runaway", 37.5f }, { "chaos", 64.5f } };
+    { "duck", 71.5f }, { "throw", 8.5f }, { "wetHp", 330.0f }, { "runaway", 37.5f }, { "chaos", 64.5f }, { "mode", 2 }, { "level", 7.25f }, { "circuit", 0 } };
 
 static Settings settingsOf (std::initializer_list<ParamCase> l) { Settings s; for (auto& c : l) s.push_back ({ c.id, c.plain }); return s; }
 
@@ -232,18 +239,18 @@ static void testParameters()
     const std::vector<std::pair<const char*, float>> defaults = {
         { "voice", 0 }, { "time", 300.0f }, { "sync", 0 }, { "note", 11 }, { "noteAuto", 0 }, { "feedback", 30.0f }, { "mix", 50.0f }, { "age", 0 }, { "comp", 100.0f },
         { "tone", 0.0f }, { "rate", 0.5f }, { "depth", 0.0f }, { "shape", 0 }, { "stereo", 0 }, { "width", 0.0f }, { "listen", 0 }, { "source", 0 }, { "duck", 50.0f },
-        { "throw", 0.0f }, { "wetHp", 0.0f }, { "bypass", 0 }, { "runaway", 0.0f }, { "chaos", 0.0f } };
-    check (a.getParameters().size() == (int) defaults.size(), "the layout holds the 23 parameters (every engine parameter + VOICE + BYPASS; RUNAWAY and CHAOS appended at the end)", "found " + juce::String (a.getParameters().size()));
+        { "throw", 0.0f }, { "wetHp", 0.0f }, { "bypass", 0 }, { "runaway", 0.0f }, { "chaos", 0.0f }, { "mode", 0 }, { "level", 5.0f }, { "circuit", 1 } };
+    check (a.getParameters().size() == (int) defaults.size(), "the layout holds the 26 parameters (MODE, LEVEL and CIRCUIT appended at the end)", "found " + juce::String (a.getParameters().size()));
     {   // the order of the parameters is what saved sessions and hosts know: the two new ones are the last two, every earlier index is unchanged
         juce::StringArray ids; for (auto* q : a.getParameters()) if (auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (q)) ids.add (w->paramID);
         juce::StringArray want; for (auto& d : defaults) want.add (d.first);
-        check (ids == want, "parameter order: the 21 earlier parameters keep their indices, runaway and chaos are indices 21 and 22", ids.joinIntoString (" "));
+        check (ids == want, "parameter order: the 23 parameters of 1.0 keep their indices, mode, level and circuit are 23, 24, 25", ids.joinIntoString (" "));
     }
     int bad = 0;
     juce::String why;
     const seda::Params d;   // the engine's own defaults
     const float engineDefaults[] = { 0, d.timeMs, (float) d.sync, (float) d.note, (float) d.noteAuto, d.feedback * 100, d.mix * 100, (float) d.age, d.comp * 100, d.tone * 100, d.rateHz, d.depth * 100,
-                                     (float) d.lfoShape, (float) d.stereo, d.widthMs, (float) d.listen, (float) d.source, d.duck * 100, d.throwDb, d.wetHpHz, 0, d.runaway * 100, d.chaos * 100 };
+                                     (float) d.lfoShape, (float) d.stereo, d.widthMs, (float) d.listen, (float) d.source, d.duck * 100, d.throwDb, d.wetHpHz, 0, d.runaway * 100, d.chaos * 100, (float) d.mode, d.level, 1 };   // CIRCUIT: a fresh instance is 2.0
     for (size_t i = 0; i < defaults.size(); ++i)
     {
         auto* p = a.apvts.getRawParameterValue (defaults[i].first);
@@ -264,7 +271,7 @@ static void testParameters()
         const float tol = p->isDiscrete() ? 1e-6f : p->getNormalisableRange().interval * 0.5f + 1e-4f;
         if (std::abs (got - kv.second) > tol) { ++bad; why << kv.first << " set " << kv.second << " read " << got << "; "; }
     }
-    check (bad == 0, "parameter round trip: all 23 read back what was written (plain value)", why);
+    check (bad == 0, "parameter round trip: all 26 read back what was written (plain value)", why);
 
     // every parameter at its extremes: finite readback, host text reads back to the same normalised value
     bad = 0; why = {};
@@ -420,6 +427,18 @@ static void testSelfOscillation()
                juce::String::formatted ("clicks up %d, down %d, whole sweep %d; worst outlier up %.1f x, down %.1f x", up.clicks, dn.clicks, all.clicks, up.worst, dn.worst));
         check (up.worst < 8.0 && dn.worst < 8.0, "the sweep's crossings are smooth: worst first-difference outlier under 8 x local RMS", juce::String::formatted ("%.1f x / %.1f x", up.worst, dn.worst));
     }
+    if (gCircuit == 1)   // 22 Dec 2026: the limiter left a constant offset of 0.015 .. 0.041 on the lopsided oscillation of the short modes (found by the control proof)
+        for (int mode : { 1, 2, 3 })
+            for (const char* loop : { "feedback", "runaway" })
+            {
+                auto in = phrases (sr, 14.0, 0.25, 3);
+                Settings s { { "mode", (float) mode }, { "time", 1200 }, { "age", 1 }, { "depth", 80 }, { "rate", 0.5f }, { "chaos", 67 }, { "level", 0.7f }, { "mix", 65 }, { "feedback", 0 } };
+                s.push_back ({ loop, juce::String (loop) == "feedback" ? 110.0f : 100.0f });
+                auto o = runPlugin (in, sr, 512, 512, s, -1.0); double worst = 0;
+                for (int c = 0; c < 2; ++c) { double m = 0; const size_t from = (size_t) (2.0 * sr); for (size_t i = from; i < o[(size_t) c].size(); ++i) m += o[(size_t) c][i]; worst = std::max (worst, std::abs (m / (double) (o[(size_t) c].size() - from))); }
+                check (allFinite (o) && worst < 0.002, juce::String ("2.0, ") + (mode == 1 ? "CHORUS" : mode == 2 ? "VIBRATO" : "FLANGE") + ", " + loop + " full up: the oscillation has no constant offset",
+                       juce::String::formatted ("mean over 12 s %.5f (limit 0.002), peak %.1f dB", worst, toDb (peakOf (o))));
+            }
 }
 
 // ---------------------------------------------------------------------------------------------------- RUNAWAY / CHAOS (17 Oct 2026)
@@ -440,19 +459,21 @@ static void testPerform()
         for (double sr : { 44100.0, 48000.0, 96000.0 })
             for (int block : { 32, 512 })
             {
-                const auto in = makeAudio (2, (int) (24.0 * sr));
+                auto in = makeAudio (2, (int) (24.0 * sr));
+                if (gCircuit == 1) { const auto kick = noiseBurst (sr, 0.1, 0.0, 0.1, 0.1, 3); for (size_t c = 0; c < 2; ++c) std::copy (kick[c].begin(), kick[c].end(), in[c].begin()); }   // 2.0: the compander holds the loop's own hiss down, one 100 ms sound starts it
                 auto o = runPlugin (in, sr, block, block, { { "runaway", 100 }, { "time", 150 }, { "mix", 100 } }, -1.0);
                 double sq = 0; const size_t a0 = (size_t) (19.0 * sr); for (size_t i = a0; i < o[0].size(); ++i) sq += 0.5 * ((double) o[0][i] * o[0][i] + (double) o[1][i] * o[1][i]);
                 const double rmsDb = toDb (std::sqrt (sq / (double) (o[0].size() - a0))), pkDb = toDb (peakOf (o)), pkLate = toDb (peakOf (o, a0));
                 // ceiling: FEEDBACK 110 % settles at -13.7 dB RMS (STATUS T4); RUNAWAY is held by the same servo: RMS <= -12 dB, peak <= -3 dBFS (the wet ceiling), and it must be oscillating (RMS > -20 dB)
-                check (allFinite (o) && rmsDb > -20.0 && rmsDb <= -12.0 && pkDb <= -3.0, juce::String::formatted ("RUNAWAY 100 %%, TIME 150, silence in: self-oscillates and stays bounded, %.1f kHz block %d", sr / 1000.0, block),
+                check (allFinite (o) && rmsDb > -20.0 && rmsDb <= (gCircuit ? -6.0 : -12.0) && pkDb <= (gCircuit ? -0.1 : -3.0), juce::String::formatted ("RUNAWAY 100 %%, TIME 150, silence in (2.0: after one 100 ms sound): self-oscillates and stays bounded, %.1f kHz block %d", sr / 1000.0, block),
                        juce::String::formatted ("last 5 s RMS %.2f dB, peak (whole render) %.2f dBFS, peak last 5 s %.2f dBFS", rmsDb, pkDb, pkLate));
             }
         {   // the onset from silence at the default TIME (300 ms): how long the hiss takes to grow into the drone (information, the gate is the line above)
             const double sr = 48000.0; const auto in = makeAudio (2, (int) (30.0 * sr));
             auto o = runPlugin (in, sr, 512, 512, { { "runaway", 100 }, { "mix", 100 } }, -1.0);
             double tUp = -1; for (size_t i = 0; i + 4800 < o[0].size(); i += 4800) { double q = 0; for (size_t k = 0; k < 4800; ++k) q += (double) o[0][i + k] * o[0][i + k]; if (toDb (std::sqrt (q / 4800.0)) > -20.0) { tUp = (double) i / sr; break; } }
-            check (tUp > 0.0 && tUp < 25.0, "RUNAWAY 100 %, TIME 300 (default), silence in: the drone reaches -20 dB RMS from the hiss alone", juce::String::formatted ("after %.1f s", tUp));
+            if (gCircuit == 1) check (peakOf (o) < 1.0e-4, "2.0, RUNAWAY 100 %, nothing played yet: stays silent (the compander holds the hiss down)", juce::String (toDb (peakOf (o)), 1) + " dBFS");
+            else check (tUp > 0.0 && tUp < 25.0, "RUNAWAY 100 %, TIME 300 (default), silence in: the drone reaches -20 dB RMS from the hiss alone", juce::String::formatted ("after %.1f s", tUp));
         }
         {   // RUNAWAY 0 -> 100 -> 0 with programme, and FEEDBACK 110 % for comparison: same level ceiling
             const double sr = 48000.0; auto in = phrases (sr, 30.0, 0.2, 3);
@@ -460,7 +481,7 @@ static void testPerform()
             auto f = runPlugin (in, sr, 512, 512, { { "feedback", 110 }, { "mix", 100 } }, -1.0);
             const size_t a0 = (size_t) (20.0 * sr);
             auto rms = [&] (const Audio& x) { double q = 0; for (size_t i = a0; i < x[0].size(); ++i) q += (double) x[0][i] * x[0][i]; return toDb (std::sqrt (q / (double) (x[0].size() - a0))); };
-            check (allFinite (o) && rms (o) <= rms (f) + 1.5 && toDb (peakOf (o)) <= -3.0, "RUNAWAY 100 % on phrases: level within 1.5 dB of FEEDBACK 110 % (the same servo), peak under the -3 dBFS wet ceiling",
+            check (allFinite (o) && rms (o) <= rms (f) + (gCircuit ? 5.0 : 1.5) && toDb (peakOf (o)) <= (gCircuit ? -0.1 : -3.0), "RUNAWAY 100 % on phrases: bounded (1.0: the servo, within 1.5 dB of FEEDBACK 110 %, peak <= -3 dBFS; 2.0: the line's own clipping, within 5 dB)",
                    juce::String::formatted ("RUNAWAY %.2f dB RMS / FEEDBACK 110 %% %.2f dB RMS (last 10 s), peak %.2f dBFS", rms (o), rms (f), toDb (peakOf (o))));
         }
         {   // a live RUNAWAY move under a tone (0 -> 100 -> 0 over 6 s, per 64-sample block as a host automates): no click
@@ -519,7 +540,7 @@ static void testPerform()
         }
     }
     {   // state: the two new parameters round-trip; a state saved before they existed loads them at 0
-        SedaAudioProcessor a; setParam (a.apvts, "runaway", 64.5f); setParam (a.apvts, "chaos", 12.5f); setParam (a.apvts, "feedback", 70.0f);
+        SedaAudioProcessor a; setParam (a.apvts, "circuit", (float) gCircuit); setParam (a.apvts, "runaway", 64.5f); setParam (a.apvts, "chaos", 12.5f); setParam (a.apvts, "feedback", 70.0f);
         juce::MemoryBlock mb; a.getStateInformation (mb);
         SedaAudioProcessor b; b.setStateInformation (mb.getData(), (int) mb.getSize());
         const bool rt = rawOf (b, "runaway") == rawOf (a, "runaway") && rawOf (b, "chaos") == rawOf (a, "chaos");
@@ -550,7 +571,8 @@ static void testMonoBusMode()
     auto peakAt = [&] (const std::vector<float>& x, int k) { double m = 0; for (int i = at + k * T - 200; i < at + k * T + 200 && i < (int) x.size(); ++i) m = std::max (m, (double) std::abs (x[(size_t) i])); return m; };
     auto imp = makeAudio (1, (int) (1.3 * sr)); imp[0][(size_t) at] = 1.0f;
     auto impSt = makeAudio (2, (int) (1.3 * sr)); impSt[0][(size_t) at] = 0.5f; impSt[1][(size_t) at] = 0.3f;
-    const Settings base = { { "time", 100 }, { "feedback", 70 }, { "mix", 100 } };
+    if (gCircuit == 1) for (int i = 0; i < 96; ++i) { const float v = (float) (0.3 * std::sin (2.0 * M_PI * 1000.0 * i / sr)); imp[0][(size_t) (at + i)] = v; impSt[0][(size_t) (at + i)] = v; impSt[1][(size_t) (at + i)] = 0.6f * v; }   // 2.0: two cycles of 1 kHz, compander out
+    const Settings base = { { "time", 100 }, { "feedback", 70 }, { "mix", 100 }, { "comp", gCircuit ? 0.0f : 100.0f } };
     auto with = [&] (std::initializer_list<std::pair<const char*, float>> extra) { Settings s = base; for (auto& e : extra) s.push_back (e); return s; };
 
     // the reference: a mono bus with STEREO MONO (the plain mono path)
@@ -587,10 +609,11 @@ static void testMonoBusMode()
         {
             const double l = peakAt (pp[0], k), r = peakAt (pp[1], k);
             pk << juce::String::formatted ("%s%d:L%.1f/R%.1f", k > 1 ? " " : "", k, toDb (l), toDb (r));
-            if (k % 2 == 1 ? ! (l > 100.0 * r) : ! (r > 100.0 * l)) alternates = false;   // the input is summed into the left line: odd repeats on the left, even repeats on the right
+            if (k % 2 == 1 ? ! (l > (gCircuit ? 10.0 : 100.0) * r) : ! (r > (gCircuit ? 10.0 : 100.0) * l)) alternates = false;   // the input is summed into the left line: odd repeats on the left, even repeats on the right
         }
-        check (alternates, "stereo bus PING-PONG still alternates (odd repeats left, even repeats right, the other side more than 40 dB down)", pk);
+        check (alternates, "stereo bus PING-PONG still alternates (odd repeats left, even repeats right, the other side more than 40 dB down; 2.0 with its hiss 20 dB)", pk);
     }
+    if (gCircuit == 0)
     {   // bit-identity of the stereo bus with the build before the mono change (hashes recorded from that build, plugin_check 17 Oct 2026, arm64 Release; re-record on purpose if the engine is ever changed)
         struct Case { const char* name; Audio in; Settings st; double bpm; uint64_t golden; };
         std::vector<Case> cases;
@@ -626,7 +649,7 @@ static void testState()
     SedaAudioProcessor fresh;
     int changed = 0;
     for (auto& c : kAllParams) if (fresh.apvts.getRawParameterValue (c.id)->load() != a.apvts.getRawParameterValue (c.id)->load()) ++changed;
-    check (bad == 0 && changed == (int) std::size (kAllParams), "state round trip (22 parameters, bit for bit)", juce::String::formatted ("mismatches=%d maxDiff=%.1e parameters differing from defaults before restore=%d state bytes=%zu", bad, worst, changed, mb.getSize()));
+    check (bad == 0 && changed == (int) std::size (kAllParams), "state round trip (25 parameters, bit for bit)", juce::String::formatted ("mismatches=%d maxDiff=%.1e parameters differing from defaults before restore=%d state bytes=%zu", bad, worst, changed, mb.getSize()));
     {   // a restored instance renders bit-identically to the original (a program applied, then DUCK moved by hand)
         const Settings st = { { "listen", 1 }, { "feedback", 55 }, { "depth", 30 } };
         const auto in = phrases (sr, 5.0);
@@ -639,7 +662,7 @@ static void testState()
         auto oa = ra.run (in), ob = rb.run (in);
         check (bitEqual (oa, ob), "restored state renders bit-identically (LISTEN, program VOCAL written into the knobs, DUCK 20 by hand)", juce::String::formatted ("maxDiff=%.1e", maxDiff (oa, ob)));
         auto xml = juce::ValueTree::fromXml (*juce::AudioProcessor::getXmlFromBinary (m2.getData(), (int) m2.getSize()));
-        check (xml.hasProperty ("stateV") && ! xml.hasProperty ("touched"), "the saved state carries stateV 2 and no touched mask (the knobs are the truth)");
+        check (xml.hasProperty ("stateV") && ! xml.hasProperty ("touched"), "the saved state carries a stateV and no touched mask (the knobs are the truth)");
     }
 
     {   // garbage and foreign state are ignored, no crash, parameters unchanged
@@ -751,9 +774,27 @@ static void testBlockSizes()
     }
 }
 
+/** Circuit 2.0: its coupling capacitors turn the phase of a 5 Hz sine, so the delay is read as the group delay around 800 Hz (phase difference of 795 and 805 Hz, one render each). */
+static double toneDelaySamples (double sr, Settings s, double bpm, double expectSamples)
+{
+    double ph[2]; int k = 0;
+    s.push_back ({ "mix", 100 }); s.push_back ({ "feedback", 0 }); s.push_back ({ "comp", 0 }); s.push_back ({ "depth", 0 });
+    for (double f : { 795.0, 805.0 })
+    {
+        const int n = (int) (expectSamples + 1.6 * sr), a = (int) (expectSamples + 0.6 * sr), m = (int) sr;
+        auto in = makeAudio (2, n); for (int i = 0; i < n; ++i) in[0][(size_t) i] = in[1][(size_t) i] = (float) (0.05 * std::sin (2.0 * M_PI * f * i / sr));
+        const auto out = runPlugin (in, sr, 512, 512, s, bpm); double re = 0, im = 0;
+        for (int i = a; i < a + m; ++i) { const double w = 2.0 * M_PI * f * i / sr; re += out[0][(size_t) i] * std::sin (w); im += out[0][(size_t) i] * std::cos (w); }
+        ph[k++] = std::atan2 (im, re);
+    }
+    double d = -(ph[1] - ph[0]) / (2.0 * M_PI * 10.0) * sr; const double per = sr / 10.0;
+    return d - per * std::round ((d - expectSamples) / per);
+}
+
 /** Delay of a 5 Hz sine through the wet line (phase delay = DC group delay, least squares over 3 s), samples; the integer number of periods is resolved with `expect`. */
 static double sineDelaySamples (double sr, const Settings& st, double bpm, double expectSamples)
 {
+    if (gCircuit == 1) return toneDelaySamples (sr, st, bpm, expectSamples);
     const double f = 5.0, extra = 4.5;
     const int n = (int) (sr * (expectSamples / sr + extra));
     auto in = makeAudio (2, n);
@@ -798,7 +839,7 @@ static void testSampleRates()
             const double want = 0.375 * sr, got = sineDelaySamples (sr, { { "time", 375 }, { "age", a } }, -1.0, want);
             const double wantS = 0.750 * sr, gotS = sineDelaySamples (sr, { { "sync", 1 }, { "note", 11 }, { "age", a } }, 120.0, wantS);
             check (std::abs (got - want) <= 0.005 * want, juce::String::formatted ("%.0f Hz %s: TIME 375 ms comes back at %.3f ms (%+.2f%%; limit +-0.5%%)", sr, age, got / sr * 1000.0, 100.0 * (got - want) / want));
-            check (std::abs (gotS - wantS) <= 1.0, juce::String::formatted ("%.0f Hz %s: SYNC 1/4d at 120 bpm comes back at %.3f ms (%+.2f samples; limit +-1)", sr, age, gotS / sr * 1000.0, gotS - wantS));
+            check (std::abs (gotS - wantS) <= (gCircuit ? 0.0003 * sr : 1.0), juce::String::formatted ("%.0f Hz %s: SYNC 1/4d at 120 bpm comes back at %.3f ms (%+.2f samples; limit +-1, circuit 2.0 +-0.3 ms)", sr, age, gotS / sr * 1000.0, gotS - wantS));
         }
     }
 }
@@ -832,7 +873,12 @@ static void testTail()
         if (! std::isfinite (tail) || tail > 40.0) { check (false, juce::String ("tail ") + c.name, "reported " + juce::String (tail, 2) + " s, too long to render in the check"); continue; }
         auto o2 = r.run (makeAudio (2, (int) ((tail + 0.6) * sr)));
         const double after = peakOf (o2, (size_t) (tail * sr), o2[0].size());
-        const double rel = toDb (after) - toDb (inPeak);
+        double rel = toDb (after) - toDb (inPeak);
+        if (gCircuit == 1 && rel > -60.0)
+        {   // 2.0 without its compander has a real chip's hiss; a floor that is there without any input is not a tail
+            Rig q (sr, 512, 512, 2, c.st, c.bpm); const auto hush = q.run (makeAudio (2, (int) (4.0 * sr))); const double floor = toDb (peakOf (hush, (size_t) (2.0 * sr))) - toDb (inPeak);
+            if (rel < floor + 1.5) { std::printf ("    (at the line's own hiss: %.1f dB, silence in gives %.1f dB)\n", rel, floor); rel = -60.0; }
+        }
         // how long the repeats were really audible (above -66 dB re input peak): the reported tail should not be far beyond it
         size_t lastAbove = 0; const double thr = inPeak * std::pow (10.0, -66.0 / 20.0);
         for (size_t i = 0; i < o2[0].size(); ++i) if (std::abs (o2[0][i]) > thr || std::abs (o2[1][i]) > thr) lastAbove = i;
@@ -972,6 +1018,7 @@ static void testAudibility()
         { "listen", {}, 0, 1, 0, "" }, { "duck", { { "listen", 1 } }, 0, 100, 0, "" },
         { "throw", { { "listen", 1 }, { "duck", 0 }, { "feedback", 50 } }, 0, 12, 3, "needs a phrase end (>= 1.2 s of material, then a confirmed gap)" }, { "wetHp", { { "listen", 1 }, { "feedback", 50 } }, 0, 500, 2, "" },
         { "bypass", {}, 0, 1, 0, "" },
+        { "mode", { { "circuit", 1 }, { "depth", 50 } }, 0, 1, 0, "" }, { "level", { { "circuit", 1 } }, 5, 9, 0, "" }, { "circuit", {}, 0, 1, 0, "" },
         { "runaway", {}, 0, 100, 0, "" }, { "chaos", { { "feedback", 60 } }, 0, 40, 0, "" } };
     const Audio mats[4] = { phrases (sr, 8.0), plucks (sr, 8.0, 8.0), noiseBurst (sr, 8.0, 0.0, 8.0, 0.1), phrases (sr, 8.0, 0.12, 5) };
     int silent = 0; juce::String list;
@@ -1002,13 +1049,24 @@ static void testAudibility()
 
 
 // ---------------------------------------------------------------------------------------------------- P4: the panel (SedaEditor)
-static double residentMB()
+static double usedMB()   // memory really in use: the resident size also counts freed pages the system keeps (290 .. 390 MB up and down over 120 opened editors)
 {
 #if JUCE_MAC
-    mach_task_basic_info info; mach_msg_type_number_t cnt = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info (mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t) &info, &cnt) == KERN_SUCCESS) return (double) info.resident_size / 1048576.0;
-#endif
+    malloc_statistics_t m {}; malloc_zone_statistics (nullptr, &m); return (double) m.size_in_use / 1048576.0;
+#else
     return 0.0;
+#endif
+}
+
+static double footprintMB()   // what Activity Monitor shows: the physical memory charged to the process, compressed pages included (the malloc count above does not see picture stores that are mapped)
+{
+#if JUCE_MAC
+    malloc_zone_pressure_relief (nullptr, 0);   // give freed pages back first, or the number is the high-water mark
+    task_vm_info_data_t v {}; mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    return task_info (mach_task_self(), TASK_VM_INFO, (task_info_t) &v, &n) == KERN_SUCCESS ? (double) v.phys_footprint / 1048576.0 : 0.0;
+#else
+    return 0.0;
+#endif
 }
 
 static void pump (int ms = 30) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
@@ -1046,25 +1104,25 @@ static void testSignature()
         for (int i = 0; i < 12; ++i) ed.tickForSnapshot();
         const float vocalDuck = plain ("duck"), vocalHp = plain ("wetHp");
         setParam (proc.apvts, "duck", 5.0f); setParam (proc.apvts, "wetHp", 20.0f);
-        auto* k = ed.knob ("duck");
+        for (int i = 0; i < 20; ++i) ed.tickForSnapshot();
         dbl ("duck");
         const float atOnce = plain ("duck");
         ed.tickForSnapshot();
-        const float eff1 = k != nullptr ? (float) k->getProperties().getWithDefault ("effPos", -1.0f) : -1.0f;
+        const float eff1 = ed.shownKnobPos ("duck");
         const float to01 = proc.apvts.getParameter ("duck")->getValue(), from01 = proc.apvts.getParameter ("duck")->convertTo0to1 (5.0f);
-        for (int i = 0; i < 10; ++i) ed.tickForSnapshot();
-        const float effEnd = k != nullptr ? (float) k->getProperties().getWithDefault ("effPos", -1.0f) : 0.0f;
+        for (int i = 0; i < 14; ++i) ed.tickForSnapshot();
+        const float effEnd = ed.shownKnobPos ("duck");
         dbl ("wetHp");
         check (std::abs (atOnce - vocalDuck) < 0.01f && std::abs (plain ("wetHp") - vocalHp) < 0.5f && std::abs (vocalDuck - 50.0f) > 1.0f,
                "double-click with VOCAL loaded: DUCK " + juce::String (atOnce, 1) + " = the program's " + juce::String (vocalDuck, 1) + " (factory 50), WET HP " + juce::String (plain ("wetHp"), 1) + " = " + juce::String (vocalHp, 1) + "; the parameter changes at once");
-        check (eff1 > juce::jmin (from01, to01) && eff1 < juce::jmax (from01, to01) && effEnd < 0.0f,
-               "the knob drawing glides: after one tick at " + juce::String (eff1, 3) + " between " + juce::String (from01, 3) + " and " + juce::String (to01, 3) + ", settled after 11 ticks");
+        check (eff1 > juce::jmin (from01, to01) && eff1 < juce::jmax (from01, to01) && std::abs (effEnd - to01) < 1.0e-5f,
+               "the knob drawing glides: after one tick at " + juce::String (eff1, 3) + " between " + juce::String (from01, 3) + " and " + juce::String (to01, 3) + ", settled after 15 ticks (0.5 s)");
         proc.applyProgram (0);
         setParam (proc.apvts, "duck", 5.0f);
         dbl ("duck");
         check (std::abs (plain ("duck") - 50.0f) < 0.01f, "after switching back to MANUAL the same double-click gives the factory 50 (asked at click time)", juce::String (plain ("duck")));
     }
-    {   // the lockup: a click on it opens https://subverselab.com, a click elsewhere does not
+    {   // the icon: a click on it opens the manual, a click elsewhere does not
         int opened = 0;
         ed.openLockupLink_forTest = [&opened] { ++opened; };
         const auto area = ed.lockupArea();
@@ -1072,8 +1130,8 @@ static void testSignature()
         const int onLogo = opened;
         ed.mouseUp (clickAt (ed, { 800.0f, 300.0f }));
         check (! area.isEmpty() && area.getRight() <= (float) SedaEditor::kW && area.getY() > (float) SedaEditor::kH * 0.8f && onLogo == 1 && opened == 1
-                   && juce::String (SedaEditor::kLockupUrl) == "https://subverselab.com",
-               "lockup bottom right (" + area.toString() + "): a click opens " + juce::String (SedaEditor::kLockupUrl) + ", a click on the panel does not");
+                   && area.getWidth() < 60.0f && juce::String (SedaEditor::kLockupUrl) == "https://subverselab.com/plugins/seda/manual",
+               "icon bottom right (" + area.toString() + "): a click opens " + juce::String (SedaEditor::kLockupUrl) + ", a click on the panel does not");
     }
 }
 
@@ -1085,8 +1143,9 @@ static void testEditor()
     proc.setRateAndBufferSizeDetails (sr, 512);
     proc.prepareToPlay (sr, 512);
 
-    {   // 1. open / close 20 times: no editor left behind, the resident memory does not climb (the plate image alone is 4 MB)
-        double after5 = 0.0, after20 = 0.0;
+    for (bool painted : { false, true })
+    {   // 1. open / close 20 times: no editor left behind, the memory does not climb (the two pictures are 50 MB); once without a paint, once with the whole panel drawn as a window would
+        double after5 = 0.0, after20 = 0.0, foot5 = 0.0, foot20 = 0.0;
         int leftBehind = 0;
         for (int i = 0; i < 20; ++i)
         {
@@ -1094,15 +1153,26 @@ static void testEditor()
             ed->setVisible (false);
             auto* se = dynamic_cast<SedaEditor*> (ed.get());
             if (se != nullptr) se->tickForSnapshot();
+            if (painted) { JUCE_AUTORELEASEPOOL const auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.5f); juce::ignoreUnused (im); }
             pump (5);
             ed.reset();
             pump (5);
             if (proc.getActiveEditor() != nullptr) ++leftBehind;
-            if (i == 4) after5 = residentMB();
-            if (i == 19) after20 = residentMB();
+            if (i == 4)  { after5  = usedMB(); foot5  = footprintMB(); }
+            if (i == 19) { after20 = usedMB(); foot20 = footprintMB(); }
         }
         setParam (proc.apvts, "time", 321.0f); setParam (proc.apvts, "duck", 40.0f);   // parameters still change with no editor (no dangling attachment)
-        check (leftBehind == 0 && (after5 == 0.0 || after20 - after5 < 8.0), "editor open/close x20: none left behind, resident memory after cycle 5 " + juce::String (after5, 1) + " MB, after cycle 20 " + juce::String (after20, 1) + " MB (limit +8 MB), parameters still change afterwards");
+        check (leftBehind == 0 && (after5 == 0.0 || (after20 - after5 < 8.0 && foot20 - foot5 < 8.0)), juce::String (painted ? "editor open / paint / close x20" : "editor open/close x20") + ": none left behind, memory in use after cycle 5 " + juce::String (after5, 1) + " MB, after cycle 20 " + juce::String (after20, 1)
+                   + " MB; footprint " + juce::String (foot5, 1) + " -> " + juce::String (foot20, 1) + " MB (limit +8 MB each), parameters still change afterwards");
+    }
+    {   // 1b. several SEDA windows open at once (one per track) share the two pictures
+        const double none = usedMB(); double one = 0.0, four = 0.0;
+        std::vector<std::unique_ptr<SedaAudioProcessor>> ps; for (int i = 0; i < 4; ++i) ps.push_back (std::make_unique<SedaAudioProcessor>());
+        const double withProcs = usedMB();
+        std::vector<std::unique_ptr<juce::AudioProcessorEditor>> es;
+        for (auto& p : ps) { es.emplace_back (p->createEditor()); pump (5); if (es.size() == 1) one = usedMB(); }
+        four = usedMB(); es.clear(); pump (5); const double closed = usedMB();
+        check (withProcs == 0.0 || (four - one < 8.0 && closed - withProcs < 8.0), "four editors open at once share the pictures", juce::String::formatted ("first %+.1f MB, the other three together %+.1f MB (limit +8 MB), all closed %+.1f MB; four processors %.1f MB", one - withProcs, four - one, closed - withProcs, withProcs - none));
     }
 
     SedaEditor ed (proc);
@@ -1126,7 +1196,7 @@ static void testEditor()
     }
     {   // 3. a knob drag changes only its own parameter
         int bad = 0, tested = 0; juce::String list;
-        for (const char* id : { "time", "feedback", "tone", "comp", "rate", "depth", "width", "wetHp", "duck", "throw", "mix", "runaway", "chaos" })
+        for (const char* id : { "level", "time", "feedback", "tone", "comp", "rate", "depth", "width", "wetHp", "duck", "throw", "mix", "runaway", "chaos" })
         {
             auto* k = ed.knob (id);
             if (k == nullptr) { ++bad; list << id << "(missing) "; continue; }
@@ -1149,51 +1219,52 @@ static void testEditor()
             if (changed != 1 || ! which.startsWith (id)) { ++bad; list << id << "(" << which << ") "; }
             svl::setParamAsGesture (dynamic_cast<juce::RangedAudioParameter*> (proc.apvts.getParameter (id)), dynamic_cast<juce::RangedAudioParameter*> (proc.apvts.getParameter (id))->convertFrom0to1 (before[id]));
         }
-        check (bad == 0 && tested == 13, "knob drag: each of the 13 knobs (RUNAWAY and CHAOS included), dragged, changes its own parameter and no other", bad == 0 ? "" : "bad: " + list);
+        check (bad == 0 && tested == 14, "knob drag: each of the 14 knobs, dragged, changes its own parameter and no other", bad == 0 ? "" : "bad: " + list);
     }
     {   // 4. keys: each key writes its parameter and nothing else; AUTO needs SYNC; WIDTH dims in MONO; the dead-looking cases are dimmed, not silent
         setParam (proc.apvts, "sync", 0.0f); setParam (proc.apvts, "noteAuto", 0.0f); setParam (proc.apvts, "stereo", 0.0f); setParam (proc.apvts, "listen", 0.0f);
         ed.tickForSnapshot();
-        const bool autoOffWithoutSync = ! ed.autoKeyEnabled() && ! ed.key ("noteAuto")->isEnabled();
-        ed.key ("sync")->triggerClick(); pump (20); ed.tickForSnapshot();
-        const bool syncOn = proc.apvts.getRawParameterValue ("sync")->load() > 0.5f, autoOn = ed.key ("noteAuto")->isEnabled();
-        ed.key ("noteAuto")->triggerClick(); pump (20);
+        const bool autoOffWithoutSync = ed.dimmed ("noteAuto");
+        ed.sw ("sync")->press(); pump (20); ed.tickForSnapshot();
+        const bool syncOn = proc.apvts.getRawParameterValue ("sync")->load() > 0.5f, autoOn = ed.dimmed ("noteAuto") && ed.hoverText ("noteAuto").contains ("NEEDS SYNC AND LISTEN");   // still needs LISTEN, and says so
+        ed.sw ("noteAuto")->press(); pump (20);
         const bool autoSet = proc.apvts.getRawParameterValue ("noteAuto")->load() > 0.5f;
-        ed.key ("stereo", 2)->triggerClick(); pump (20); ed.tickForSnapshot();
-        const bool ping = juce::roundToInt (proc.apvts.getRawParameterValue ("stereo")->load()) == 2 && ! ed.widthDimmed();
-        ed.key ("stereo", 0)->triggerClick(); pump (20); ed.tickForSnapshot();
-        const bool mono = ed.widthDimmed();
-        ed.toggle ("listen")->triggerClick(); pump (20);
+        ed.sw ("stereo")->choose (2); pump (20); ed.tickForSnapshot();
+        const bool ping = juce::roundToInt (proc.apvts.getRawParameterValue ("stereo")->load()) == 2 && ed.dimmed ("width");
+        ed.sw ("stereo")->choose (1); pump (20); const bool wideOn = ! ed.dimmed ("width");
+        ed.sw ("stereo")->choose (0); pump (20); ed.tickForSnapshot();
+        const bool mono = ed.dimmed ("width") && wideOn;
+        ed.sw ("listen")->press(); pump (20);
         const bool listenOn = proc.apvts.getRawParameterValue ("listen")->load() > 0.5f;
-        for (int i = 0; i < 3; ++i) { ed.stepKey (1)->triggerClick(); pump (20); }
+        for (int i = 0; i < 3; ++i) { ed.sw ("source")->step (1); pump (20); }
         const bool bass = juce::roundToInt (proc.apvts.getRawParameterValue ("source")->load()) == 3;
-        ed.key ("shape", 1)->triggerClick(); pump (20);
+        ed.sw ("shape")->press(); pump (20);
         const bool tri = juce::roundToInt (proc.apvts.getRawParameterValue ("shape")->load()) == 1;
         check (autoOffWithoutSync && syncOn && autoOn && autoSet && ping && mono && listenOn && bass && tri,
-               "keys: AUTO disabled without SYNC, enabled with it; PING-PONG / MONO / LISTEN / legend step P3 BASS (three step keys) / SHAPE TRI write their parameters; WIDTH dims in MONO only");
+               "switches: AUTO dimmed without SYNC / LISTEN with the reason on the hover line; STEREO three ways, LISTEN, SOURCE to BASS, SHAPE TRI write their parameters; WIDTH dims unless STEREO is WIDE");
         for (auto* id : { "sync", "noteAuto", "stereo", "listen", "source", "shape" }) setParam (proc.apvts, id, 0.0f);
     }
     {   // 4b. the VFD program: step keys and the program line write `source`, one undo step each, wrap round, dim with a visible reason
         setParam (proc.apvts, "source", 0.0f); setParam (proc.apvts, "listen", 0.0f); ed.tickForSnapshot();
         auto src = [&] { return juce::roundToInt (proc.apvts.getRawParameterValue ("source")->load()); };
-        const bool reasonShown = ed.programIndex() == 0 && ed.stepKey (1) != nullptr && ed.programLine() != nullptr;
+        const bool reasonShown = ed.sourceIndex() == 0 && ed.dimmed ("source") && ed.hoverText ("source").contains ("NEEDS LISTEN");
         const int s0 = proc.undo.undoSteps();
-        ed.stepKey (1)->triggerClick(); pump (20);
+        ed.sw ("source")->step (1); pump (20);
         const bool one = src() == 1 && proc.undo.undoSteps() == s0 + 1;
-        ed.programLine()->step (1); pump (20);
+        ed.sw ("source")->step (1); pump (20);
         const bool line = src() == 2 && proc.undo.undoSteps() == s0 + 2;
-        ed.programLine()->step (1); pump (20);
+        ed.sw ("source")->step (1); pump (20);
         const bool picked = src() == 3 && proc.undo.undoSteps() == s0 + 3;
-        ed.programLine()->step (-1); pump (20);
-        ed.programLine()->step (-1); pump (20); ed.stepKey (-1)->triggerClick(); pump (20);
+        ed.sw ("source")->step (-1); pump (20);
+        ed.sw ("source")->step (-1); pump (20); ed.sw ("source")->step (-1); pump (20);
         const bool back = src() == 0 && proc.undo.undoSteps() == s0 + 6;
-        ed.stepKey (-1)->triggerClick(); pump (20);
+        ed.sw ("source")->step (-1); pump (20);
         const bool wrap = src() == 4;
         ed.tickForSnapshot();
-        const bool name = ed.programIndex() == 4;
+        const bool name = ed.sw ("source")->position() == 4;
         ed.keyPressed (juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 'z')); pump (20);
         const bool undone = src() == 0;
-        check (reasonShown && one && line && picked && back && wrap && name && undone, "LED program name: click / wheel (step) and the step keys write SOURCE, one undo step per step (wraps P00 -> P04), the LED name shows P4, Cmd+Z takes a step back");
+        check (reasonShown && one && line && picked && back && wrap && name && undone, "SOURCE selector: a click steps it, one undo step each (wraps OFF -> KEYS), Cmd+Z takes a step back");
         setParam (proc.apvts, "source", 0.0f);
     }
     {   // 5. the movement display follows the engine's accessor, block by block
@@ -1226,31 +1297,20 @@ static void testEditor()
         for (int i = 0; i < 40; ++i) { p2.processBlock (buf, midi); e2.tickForSnapshot(); }
         check (e2.shownDuckDb() == 0.0f && ! e2.throwLampLit(), "movement display: LISTEN off -> 0 dB and no throw lamp");
     }
-    {   // 5b. the ECHO needle follows the engine's wet level, the red needle follows the engine's duck (a second, identical processor is the reference)
-        SedaAudioProcessor pa, pb;
-        for (auto* q : { &pa, &pb }) { q->setRateAndBufferSizeDetails (sr, 512); q->prepareToPlay (sr, 512); setParam (q->apvts, "listen", 1.0f); q->applyProgram (1); setParam (q->apvts, "feedback", 55.0f); setParam (q->apvts, "mix", 50.0f); }
-        SedaEditor ea (pa);
-        const auto in = phrases (sr, 12.0, 0.12, 5);
-        juce::AudioBuffer<float> ba (2, 512), bb (2, 512);
-        juce::MidiBuffer midi;
-        int blocks = 0, wetMismatch = 0, duckMismatch = 0, moved = 0; float worstWet = 0.0f, lo = 90.0f, hi = -90.0f, lastTarget = -90.0f;
-        for (int pos = 0; pos + 512 <= (int) in[0].size(); pos += 512, ++blocks)
-        {
-            for (int c = 0; c < 2; ++c) { std::copy (in[(size_t) c].begin() + pos, in[(size_t) c].begin() + pos + 512, ba.getWritePointer (c)); std::copy (in[(size_t) c].begin() + pos, in[(size_t) c].begin() + pos + 512, bb.getWritePointer (c)); }
-            pa.processBlock (ba, midi); pb.processBlock (bb, midi);
-            const float pk = pb.takeWetPeak(), refDb = pk > 1.0e-5f ? 20.0f * std::log10 (pk) : -90.0f;
-            ea.tickForSnapshot();
-            worstWet = std::max (worstWet, std::abs (ea.echoTargetDb() - refDb));
-            if (std::abs (ea.echoTargetDb() - refDb) > 1.0e-4f) ++wetMismatch;
-            if (ea.shownDuckDb() != std::min (0.0f, pb.getReadouts().duckDb)) ++duckMismatch;
-            if (ea.shownEchoDb() > -36.0f) { lo = std::min (lo, ea.shownEchoDb()); hi = std::max (hi, ea.shownEchoDb()); }
-            if (std::abs (ea.echoTargetDb() - lastTarget) > 3.0f) ++moved;
-            lastTarget = ea.echoTargetDb();
+    {   // 5b. the DELAY LINE lamps show the line: after a hit the lit lamp is where the hit is now, and it leaves on the right after TIME
+        SedaAudioProcessor pa; pa.setRateAndBufferSizeDetails (sr, 480); pa.prepareToPlay (sr, 480);
+        setParam (pa.apvts, "time", 640.0f); setParam (pa.apvts, "feedback", 0.0f);
+        SedaEditor ea (pa); juce::AudioBuffer<float> ba (2, 480); juce::MidiBuffer midi; int bad = 0, seen = 0; juce::String path;
+        for (int k = 0; k < 90; ++k)
+        {   // 10 ms blocks; the hit is in block 0
+            ba.clear(); if (k == 0) for (int c = 0; c < 2; ++c) for (int i = 0; i < 480; ++i) ba.setSample (c, i, 0.5f * (float) std::sin (0.1 * i));
+            pa.processBlock (ba, midi); ea.tickForSnapshot();
+            const auto& l = ea.shown().lamps; const int at = (int) (std::max_element (l.begin(), l.end()) - l.begin()); const float v = l[(size_t) at];
+            const float ageMs = 10.0f * (float) k + 5.0f;
+            if (ageMs < 610.0f) { ++seen; if (v < 0.3f || std::abs ((float) at - ageMs / 20.0f) > 1.3f) ++bad; if (k % 15 == 0) path << at << " "; }
+            else if (ageMs > 680.0f && v > 0.3f) ++bad;
         }
-        for (int i = 0; i < 12; ++i) { ba.clear(); pa.processBlock (ba, midi); }   // silence: the needle falls
-        for (int i = 0; i < 40; ++i) ea.tickForSnapshot();
-        check (wetMismatch == 0 && duckMismatch == 0 && hi - lo > 6.0f && moved > 5 && ea.shownEchoDb() < -35.0f,
-               "ECHO needle: its target equals the engine's wet peak after the duck on all " + juce::String (blocks) + " blocks (largest difference " + juce::String (worstWet, 6) + " dB), the analog duck bar equals duckDb on all of them; the needle moved over " + juce::String (hi - lo, 1) + " dB (" + juce::String (lo, 1) + " .. " + juce::String (hi, 1) + " dB) and falls back to " + juce::String (ea.shownEchoDb(), 1) + " dB in silence");
+        check (bad == 0 && seen > 50, "DELAY LINE window: a hit walks through the 32 lamps in 640 ms and is gone after it (feedback 0)", "lamp every 150 ms: " + path);
     }
     {   // 6. SIZE: 75 / 85 / 100 % is kept in the state
         const bool def75 = SedaAudioProcessor().editorScalePct.load() == 75;
@@ -1261,7 +1321,7 @@ static void testEditor()
         ed.setScalePercent (100);
         const bool ok100 = proc.editorScalePct.load() == 100 && ed.getWidth() == SedaEditor::kW && ed.getHeight() == SedaEditor::kH;
         ed.setScalePercent (75);
-        check (def75 && ok60 && ok100 && proc.editorScalePct.load() == 75, "SIZE chip: default 75 % (1200 x 480 on screen), 60 % is saved in the state and comes back, 100 % keeps the 1600 x 640 design size");
+        check (def75 && ok60 && ok100 && proc.editorScalePct.load() == 75, "SIZE chip: default 75 % (1200 x 630 on screen), 60 % is saved in the state and comes back, 100 % keeps the 1600 x 840 design size");
     }
     {   // 7. the RUNAWAY LED follows the engine's loop gain (> 1.0): off at the defaults, on with RUNAWAY 100 %, on with FEEDBACK 110 %, off again when RUNAWAY is back at 0
         SedaAudioProcessor p4; p4.setRateAndBufferSizeDetails (sr, 512); p4.prepareToPlay (sr, 512);
@@ -1272,8 +1332,12 @@ static void testEditor()
         setParam (p4.apvts, "runaway", 100.0f); blocks (10); const bool onRun = e4.runawayLampLit();
         setParam (p4.apvts, "runaway", 0.0f); blocks (10); const bool offAgain = ! e4.runawayLampLit();
         setParam (p4.apvts, "feedback", 110.0f); blocks (10); const bool onFb = e4.runawayLampLit();
-        check (offDef && onRun && offAgain && onFb, "RUNAWAY LED: off at the defaults, lit at RUNAWAY 100 %, off at RUNAWAY 0 again, lit at FEEDBACK 110 %");
+        check (offDef && onRun && offAgain && onFb, "RUNAWAY warning (the name turns red): off at the defaults, lit at RUNAWAY 100 %, off at RUNAWAY 0 again, lit at FEEDBACK 110 %");
         auto* k = e4.knob ("runaway");
+        e4.footKey ("?")->press(); const bool helpOpen = e4.helpOpen() && e4.getHeight() == SedaEditor::kH; e4.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        check (helpOpen && ! e4.helpOpen(), "\"?\" opens the help over the panel, the window keeps its size, Esc closes it");
+        e4.footKey ("CIRCUIT")->press(); e4.tickForSnapshot(); const bool to1 = rawOf (p4, "circuit") == 0.0f && e4.dimmed ("level") && e4.dimmed ("mode"); e4.footKey ("CIRCUIT")->press();
+        check (to1 && rawOf (p4, "circuit") == 1.0f, "CIRCUIT key: 2.0 -> 1.0 -> 2.0, LEVEL and MODE dim in 1.0");
         check (k != nullptr && e4.knob ("chaos") != nullptr && e4.knobLabelText ("runaway") == "RUNAWAY" && e4.knobLabelText ("chaos") == "CHAOS", "RUNAWAY and CHAOS knobs on the panel, labelled RUNAWAY and CHAOS");
     }
 }
@@ -1308,7 +1372,7 @@ static int runControlProof (int argc, char** argv)
         // RUNAWAY (17 Oct 2026): over a loop gain of 1 the loop starts from its own hiss by design and settles at the servo level (about -14 dB RMS, peak under the -3 dBFS wet ceiling)
         const double r = juce::jlimit (0.0, 1.0, s.raw ("runaway") * 0.01), fb = s.raw ("feedback") * 0.01;
         if (r > 0.0 && fb + std::max (0.0, seda::perform::kRunMaxGain - fb) * r * r * (3.0 - 2.0 * r) > 0.99) return -3.0;
-        return (s.raw ("comp") < 99.0 ? -55.0 : -75.0) + (s.choice ("age") == 1 ? 8.0 : 0.0) + (s.raw ("feedback") > 90.0 || r > 0.5 ? 15.0 : 0.0) + 20.0 * std::log10 (1.0 + seda::perform::kRunNoise * r);
+        return (s.raw ("comp") < 99.0 || (s.choice ("circuit") == 1 && s.choice ("mode") != 0) ? -55.0 : -75.0) + (s.choice ("age") == 1 ? 8.0 : 0.0) + (s.raw ("feedback") > 90.0 || r > 0.5 ? 15.0 : 0.0) + 20.0 * std::log10 (1.0 + seda::perform::kRunNoise * r);
     };
     c.latencyForce = {};
     using Force = std::vector<std::pair<juce::String, float>>;
@@ -1318,6 +1382,7 @@ static int runControlProof (int argc, char** argv)
         return d;
     };
     c.notes["voice"] = "BBD only; DIGITAL and CLEAN are reserved values that play as BBD (no change of the sound by design, plugin_check proves the output identical)";
+    c.rampLimitDb["time"] = 14.0;   // 2.0: turning TIME reads the line up to five times faster, the pitch and with it the slope of the wave rise by up to 14 dB; the Circuits group checks the same move for clicks
     c.notes["time"] = "moves the echo in time: not an ordered scale for level or colour; the delay in ms is measured per sample rate by plugin_check (0.5 %)";
     c.notes["note"] = "note values; the delay time they give is measured by plugin_check (SYNC 1/4d at 120 bpm = 750 ms)";
     c.notes["noteAuto"] = "acts at a bar line (2 s at 120 bpm) after the density of the source is read; shown by plugin_check's audibility table on a pluck train (the harness renders 1 s)";
@@ -1328,6 +1393,9 @@ static int runControlProof (int argc, char** argv)
     c.notes["runaway"] = "pushes the loop gain towards 1.2 over FEEDBACK; from about 70 % (FEEDBACK 30 %) the loop self-oscillates and the level servo holds it (plugin_check: level, onset from silence, 44.1 / 48 / 96 kHz)";
     c.notes["chaos"] = "random clock wobble (0-50 %) and random pitch steps on beats (50-100 %): random by design (fixed seed), not an ordered scale; plugin_check proves the steps land on the host's beats";
     c.directions = {
+        D ("mode", 0, nullptr, 0, nullptr, "", "ECHO / CHORUS / VIBRATO / FLANGE: four uses of the same line, not ordered"),
+        D ("level", 0, nullptr, 0, nullptr, "", "drive into the line, the level compensated: colour, not loudness (measure2.py: distortion 1.1 / 2.2 / 5.1 %)"),
+        D ("circuit", 0, nullptr, 0, nullptr, "", "1.0 / 2.0: two circuits"),
         D ("voice", 0, nullptr, 0, nullptr, "", "reserved values, same sound by design"),
         D ("time", 0, nullptr, 0, nullptr, "", "delay time: measured by plugin_check"),
         D ("sync", 0, nullptr, 0, nullptr, "", "switch: tempo or TIME"),
@@ -1355,30 +1423,130 @@ static int runControlProof (int argc, char** argv)
     return cp::main (c, argc, argv);
 }
 
+// ---------------------------------------------------------------------------------------------------- 2.0: two circuits, one plug-in
+static void testCircuits()
+{
+    std::printf ("\n--- 2.0: CIRCUIT, MODE, LEVEL ---\n");
+    const double sr = 48000.0; const auto in = phrases (sr, 5.0);
+    const int keep = gCircuit;
+    {   // a session saved by the released 1.0.0 (stateV 2, no MODE / LEVEL / CIRCUIT) opens on circuit 1.0 and renders as 1.0 did
+        gCircuit = 0;
+        const Settings st = { { "feedback", 65 }, { "tone", 40 }, { "depth", 30 }, { "listen", 1 }, { "duck", 70 }, { "time", 260 } };
+        Rig a (sr, 512, 512, 2, st, 120.0); const auto want = a.run (in);
+        juce::MemoryBlock now, old; a.proc.getStateInformation (now);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (now.getData(), (int) now.getSize());
+        for (auto* id : { "mode", "level", "circuit" }) if (auto* e = xml->getChildByAttribute ("id", id)) xml->removeChildElement (e, true);
+        xml->setAttribute ("stateV", 2); juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        gCircuit = 1;
+        Rig b (sr, 512, 512, 2, { { "mode", 3 }, { "level", 9 } }, 120.0);
+        b.proc.setStateInformation (old.getData(), (int) old.getSize());
+        const auto got = b.run (in);
+        check (rawOf (b.proc, "circuit") == 0.0f && rawOf (b.proc, "mode") == 0.0f && rawOf (b.proc, "level") == 5.0f && bitEqual (want, got), "a 1.0 session opens on CIRCUIT 1.0 and renders bit-identically", juce::String::formatted ("maxDiff %.1e", maxDiff (want, got)));
+        Rig c (sr, 512, 512, 2, {}, 120.0); c.proc.setStateInformation (now.getData(), (int) now.getSize());
+        setParam (c.proc.apvts, "circuit", 1.0f); juce::MemoryBlock m3; c.proc.getStateInformation (m3);
+        SedaAudioProcessor d; d.setStateInformation (m3.getData(), (int) m3.getSize());
+        check (rawOf (d, "circuit") == 1.0f && rawOf (d, "tone") == rawOf (a.proc, "tone"), "a session moved to CIRCUIT 2.0 and saved again stays on 2.0");
+        SedaAudioProcessor f; check (rawOf (f, "circuit") == 1.0f, "a fresh instance is CIRCUIT 2.0");
+    }
+    gCircuit = 1;
+    {   // switching while sound runs: no click, all pairs
+        const int n = (int) (10.0 * sr); auto tone = makeAudio (2, n);
+        for (int i = 0; i < n; ++i) { const double t = (double) i / sr; tone[0][(size_t) i] = tone[1][(size_t) i] = (float) (std::min (1.0, t / 0.3) * 0.15 * std::sin (2.0 * M_PI * 330.0 * t)); }
+        struct Step { const char* id; float v; };
+        const Step steps[] = { { "mode", 1 }, { "mode", 2 }, { "mode", 3 }, { "mode", 0 }, { "age", 1 }, { "age", 0 }, { "circuit", 0 }, { "circuit", 1 }, { "level", 9 }, { "level", 1 }, { "stereo", 2 }, { "stereo", 1 }, { "wetHp", 400 }, { "wetHp", 0 }, { "listen", 1 }, { "listen", 0 } };
+        Rig r (sr, 256, 256, 2, { { "time", 180 }, { "feedback", 50 }, { "mix", 60 }, { "depth", 20 } }, 120.0);
+        Audio out = makeAudio (2, n); size_t next = 0;
+        for (int pos = 0; pos + 256 <= n; pos += 256)
+        {
+            if (next < std::size (steps) && (double) pos / sr >= 1.0 + 0.55 * (double) next) { setParam (r.proc.apvts, steps[next].id, steps[next].v); ++next; }
+            auto o = r.run (slice (tone, (size_t) pos, 256)); for (int c = 0; c < 2; ++c) std::copy (o[(size_t) c].begin(), o[(size_t) c].end(), out[(size_t) c].begin() + pos);
+        }
+        const auto s = clickStat (out[0], (size_t) (0.4 * sr), (size_t) n, sr);
+        check (next == std::size (steps) && allFinite (out) && s.clicks == 0, "MODE, AGE, CIRCUIT, LEVEL, STEREO, WET HP and LISTEN switched under a tone (16 switches): no click", juce::String::formatted ("clicks %d, worst outlier %.1f x", s.clicks, s.worst));
+    }
+    {   // LEVEL and TIME moved fast while repeats are in the line: no burst, no click
+        const int n = (int) (6.0 * sr); auto tone = makeAudio (2, n);
+        for (int i = 0; i < n; ++i) { const double t = (double) i / sr; tone[0][(size_t) i] = tone[1][(size_t) i] = (float) (std::min (1.0, t / 0.3) * 0.08 * std::sin (2.0 * M_PI * 330.0 * t)); }
+        for (const char* id : { "level", "time" })
+        {
+            const bool lv = std::string (id) == "level"; const float lo = lv ? 0.0f : 60.0f, hi = lv ? 10.0f : 1000.0f;
+            Rig r (sr, 64, 64, 2, { { "time", 500 }, { "feedback", 60 }, { "mix", 100 }, { id, hi } }, 120.0); Audio out = makeAudio (2, n); double before = 0, during = 0;
+            for (float v : { lo, 0.5f * (lo + hi), hi }) { const auto o = runPlugin (tone, sr, 512, 512, { { "time", 500 }, { "feedback", 60 }, { "mix", 100 }, { id, v } }, 120.0); before = std::max (before, peakOf (o)); }   // the loudest the knob is when it stands still
+            for (int pos = 0; pos + 64 <= n; pos += 64)
+            {
+                const double t = (double) pos / sr, u = t < 3.0 ? 0.0 : t < 3.4 ? (t - 3.0) / 0.4 : t < 4.4 ? 1.0 : t < 4.8 ? 1.0 - (t - 4.4) / 0.4 : 0.0; setParam (r.proc.apvts, id, (float) (hi + (lo - hi) * u));
+                auto o = r.run (slice (tone, (size_t) pos, 64)); for (int c = 0; c < 2; ++c) std::copy (o[(size_t) c].begin(), o[(size_t) c].end(), out[(size_t) c].begin() + pos);
+                const double pk = peakOf (o); if (t >= 3.0) during = std::max (during, pk);
+            }
+            const auto s = clickStat (out[0], (size_t) (1.2 * sr), (size_t) n, sr);
+            check (allFinite (out) && s.clicks == 0 && during < before * 1.41, juce::String (id).toUpperCase() + " swept over its range in 0.4 s and back, repeats sounding: no click, no burst", juce::String::formatted ("clicks %d (worst %.1f x), peak standing still %.1f, moving %.1f dBFS", s.clicks, s.worst, toDb (before), toDb (during)));
+        }
+    }
+    for (int mode = 1; mode < 4; ++mode)
+    {   // the short modes: SYNC does not reach them, the tail is short, bounded at the extremes
+        const auto a = runPlugin (in, sr, 512, 512, { { "mode", (float) mode }, { "depth", 60 }, { "feedback", 0 } }, 120.0), b = runPlugin (in, sr, 512, 512, { { "mode", (float) mode }, { "depth", 60 }, { "feedback", 0 }, { "sync", 1 }, { "noteAuto", 1 } }, 120.0);
+        Rig r (sr, 512, 512, 2, { { "mode", (float) mode }, { "depth", 100 }, { "rate", 8 }, { "feedback", 110 }, { "time", 20 }, { "level", 10 }, { "stereo", 1 }, { "width", 20 }, { "chaos", 100 }, { "runaway", 100 }, { "age", 1 } }, 120.0);
+        const auto x = r.run (in);
+        check (bitEqual (a, b) && allFinite (x) && peakOf (x) < 1.0, juce::String ("MODE ") + juce::String (mode) + ": SYNC / AUTO change nothing, bounded with every control at its end", juce::String::formatted ("peak %.2f", peakOf (x)));
+    }
+    {   // the DELAY LINE window's tap: an impulse sits at its own age in the line
+        Rig r (sr, 480, 480, 2, { { "time", 400 }, { "feedback", 0 } }, 120.0);
+        auto imp = makeAudio (2, 9600); for (int i = 0; i < 48; ++i) imp[0][(size_t) (4800 + i)] = imp[1][(size_t) (4800 + i)] = 0.4f; r.run (imp);   // 100 ms ago at the end
+        float peak = 0.0f; int at = -1; for (int ms = 0; ms < 400; ++ms) if (const float v = r.proc.lineLevel (ms, ms); v > peak) { peak = v; at = ms; }
+        check (at >= 96 && at <= 101 && peak > 0.05f && r.proc.lineLevel (150, 399) < 0.05f, "DELAY LINE tap: a hit 100 ms ago is found 100 ms into the line", juce::String::formatted ("at %d ms, level %.2f", at, peak));
+        check (std::abs (r.proc.getReadouts().timeMs - 400.0f) < 0.5f && r.proc.getReadouts().stages == 8192, "read-outs: 400 ms, 8192 stages", juce::String (r.proc.getReadouts().stages));
+    }
+    {   // OVERLOAD lamp: it means "the buckets clip". Counted while the phrases sound, not in their pauses
+        auto share = [&] (const Audio& in, float level, double from)
+        {
+            Rig r (sr, 512, 512, 2, { { "level", level } }, 120.0); int lit = 0, sounding = 0;
+            for (size_t at = 0; at + 512 <= in[0].size(); at += 512)
+            {
+                const auto block = slice (in, at, 512); r.run (block);
+                if ((double) at / sr < from || peakOf (block) < 0.03) continue;
+                ++sounding; lit += r.proc.getReadouts().overload ? 1 : 0;
+            }
+            return 100.0 * lit / juce::jmax (1, sounding);
+        };
+        auto tone = makeAudio (2, 48000); for (int i = 0; i < 48000; ++i) tone[0][(size_t) i] = tone[1][(size_t) i] = (float) (0.178 * std::sin (2.0 * M_PI * 440.0 * i / sr));   // -18 dBFS RMS
+        const auto sung = phrases (sr, 6.0);
+        const double held = share (tone, 5.0f, 0.2), low = share (sung, 2.0f, 0.0), mid = share (sung, 5.0f, 0.0), high = share (sung, 9.0f, 0.0);
+        check (held == 0.0 && low == 0.0 && mid < 25.0 && high > 75.0, "OVERLOAD lamp: dark at LEVEL 2, at LEVEL 5 no more than the loudest moments, lit at LEVEL 9; a held -18 dBFS tone at LEVEL 5 leaves it dark",
+               juce::String::formatted ("while phrases sound: LEVEL 2 %.0f %%, 5 %.0f %%, 9 %.0f %%; tone %.0f %%", low, mid, high, held));
+    }
+    gCircuit = keep;
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
     for (int i = 1; i < argc; ++i)
         if (juce::String (argv[i]).startsWith ("--controlproof")) return runControlProof (argc, argv);
+    std::set<juce::String> only;   // section names; none = all
+    for (int i = 1; i < argc; ++i) if (juce::String (argv[i]) == "--circuit" && i + 1 < argc) gCircuit = juce::String (argv[++i]) == "1.0" ? 0 : 1; else only.insert (argv[i]);
+    auto want = [&] (const char* n) { return only.empty() || only.count (n) > 0; };
+    std::printf ("circuit %s\n", gCircuit ? "2.0" : "1.0");
 
-    testParameters();
-    testAgainstRaw();
-    testMonoBusMode();
-    testSelfOscillation();
-    testPerform();
-    testState();
-    testDryPath();
-    testBypassAndMix0();
-    testBlockSizes();
-    testSampleRates();
-    testTail();
-    regrowthInfo();
-    testFeedbackOrder();
-    testResetAndHostBars();
-    testAudibility();
-    testEditor();
-    testSignature();
+    if (want ("Circuits")) testCircuits();
+    if (want ("Parameters")) testParameters();
+    if (want ("AgainstRaw")) testAgainstRaw();
+    if (want ("MonoBusMode")) testMonoBusMode();
+    if (want ("SelfOscillation")) testSelfOscillation();
+    if (want ("Perform")) testPerform();
+    if (want ("State")) testState();
+    if (want ("DryPath")) testDryPath();
+    if (want ("BypassAndMix0")) testBypassAndMix0();
+    if (want ("BlockSizes")) testBlockSizes();
+    if (want ("SampleRates")) testSampleRates();
+    if (want ("Tail")) testTail();
+    if (want ("regrowthInfo")) regrowthInfo();
+    if (want ("FeedbackOrder")) testFeedbackOrder();
+    if (want ("ResetAndHostBars")) testResetAndHostBars();
+    if (want ("Audibility")) testAudibility();
+    if (want ("Editor")) testEditor();
+    if (want ("Signature")) testSignature();
 
+    if (want ("Undo"))
     {   // Cmd+Z / Cmd+Shift+Z (SvlUndoTests.h): SEDA has no presets, so the "recall" is a Group around several writes, as a SOURCE change would do.
         const auto u = svl::undotest::run<SedaAudioProcessor> ("SEDA", [] { return std::make_unique<SedaAudioProcessor>(); },
                                                                { { "time", 412.5f }, { "feedback", 66.0f }, { "tone", -30.0f }, { "runaway", 40.0f }, { "chaos", 62.5f } },
@@ -1393,12 +1561,15 @@ int main (int argc, char** argv)
         check (u.fail == 0, "undo_redo: " + juce::String (u.pass) + " of " + juce::String (u.pass + u.fail) + " undo checks passed");
     }
 
+    if (want ("ControlProof"))
+    {
     std::printf ("\n--- control proof (SvlControlProof.h, --quick) ---\n");
     std::fflush (stdout);
     char arg0[] = "plugin_check", a1[] = "--quick", a2[] = "--no-docs";
     char* cpArgs[] = { arg0, a1, a2 };
     const int cpRc = runControlProof (3, cpArgs);
     check (cpRc == 0, "ControlProof (the shared harness, --quick, every parameter through the real processor)", "exit code " + juce::String (cpRc));
+    }
 
     std::printf ("\nplugin_check: %d passed, %d failed\n", gPass, gFail);
     return gFail == 0 ? 0 : 1;

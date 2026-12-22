@@ -263,11 +263,29 @@ static void applyProgramTo (Rig& r, int program) { applyProgramTo (r.proc, progr
 
 static const char* kProgName[5] = { "MANUAL", "VOCAL", "DRUMS", "BASS", "KEYS" };
 
+/** Circuit 2.0: its coupling capacitors turn the phase of a 5 Hz sine, so the delay is read as the group delay around 800 Hz (phase difference of 795 and 805 Hz, one render each). */
+static double toneDelaySamples (double sr, Settings s, double bpm, double expectSamples)
+{
+    double ph[2]; int k = 0;
+    s.push_back ({ "mix", 100 }); s.push_back ({ "feedback", 0 }); s.push_back ({ "comp", 0 }); s.push_back ({ "depth", 0 });
+    for (double f : { 795.0, 805.0 })
+    {
+        const int n = (int) (expectSamples + 1.6 * sr), a = (int) (expectSamples + 0.6 * sr), m = (int) sr;
+        auto in = makeAudio (2, n); for (int i = 0; i < n; ++i) in[0][(size_t) i] = in[1][(size_t) i] = (float) (0.05 * std::sin (2.0 * M_PI * f * i / sr));
+        const auto out = renderWith (in, s, bpm); double re = 0, im = 0;
+        for (int i = a; i < a + m; ++i) { const double w = 2.0 * M_PI * f * i / sr; re += out[0][(size_t) i] * std::sin (w); im += out[0][(size_t) i] * std::cos (w); }
+        ph[k++] = std::atan2 (im, re);
+    }
+    double d = -(ph[1] - ph[0]) / (2.0 * M_PI * 10.0) * sr; const double per = sr / 10.0;
+    return d - per * std::round ((d - expectSamples) / per);
+}
+
 // ---------------------------------------------------------------------------------------------------- the delay, measured
 /** Delay of a 5 Hz sine through the wet line (phase delay, least squares over 3 s), in samples; the integer number of periods is resolved with `expect`. */
 static double sineDelaySamples (double sr, Settings st, double bpm, double expectSamples, SedaAudioProcessor** keep = nullptr)
 {
     (void) keep;
+    return toneDelaySamples (sr, st, bpm, expectSamples);   // the rig runs circuit 2.0
     const double f = 5.0, extra = 4.5;
     const int n = (int) (sr * (expectSamples / sr + extra));
     auto in = sine (sr, (double) n / sr, f, 0.3);
@@ -444,7 +462,7 @@ static void testNote()
                             }
                             pr.settle (pluck, 4);
                             const auto r = pr.proc.getReadouts();
-                            const bool effSync = pr.ed->autoKeyEnabled();
+                            const bool effSync = ! pr.ed->dimmed ("note");
                             const std::string win = noteTextIn (pr), red = pr.ed->shownNoteText().toStdString();
                             const bool autoOn = au && listen && sync;
                             int inForce = r.chosenNote;
@@ -468,8 +486,8 @@ static void testNote()
                 {
                     const double want = seda::noteBeats (note) * 60.0 / bpm * sr;
                     const double wantMs = want / sr * 1000.0;
-                    const double minMs = age == 0 ? 41.1 : 21.0;
-                    if (wantMs < minMs || wantMs > 1200.0) continue;   // outside the line's range (the engine clamps: NEW from 41 ms, 1.2 s at most)
+                    const double minMs = 1000.0 * seda::Engine::shortestTimeSec (age, sr, seda::kCircuit2) + 0.1;
+                    if (wantMs < minMs || wantMs > 1200.0) continue;   // outside the line's range (the engine clamps: NEW from 53 ms, 1.2 s at most)
                     const double got = sineDelaySamples (sr, { { "sync", 1 }, { "note", (float) note }, { "age", (float) age } }, bpm, want);
                     const double err = (got - want) / want * 100.0;
                     worst = std::max (worst, std::abs (err)); ++cases;
@@ -482,12 +500,12 @@ static void testNote()
         {
             double got[3]; double want[3];
             for (int k = 0; k < 3; ++k) { want[k] = seda::noteBeats (k) * 60.0 / bpm * sr; got[k] = sineDelaySamples (sr, { { "sync", 1 }, { "note", (float) k } }, bpm, want[k]); }
-            const double minS = 0.0410 * sr; bool ok = true;
-            for (int k = 0; k < 3; ++k) ok = ok && (std::abs (got[k] - want[k]) <= 0.005 * want[k] || (want[k] < minS && std::abs (got[k] - minS) <= 0.005 * minS));   // under 41 ms the NEW line clamps
+            const double minS = seda::Engine::shortestTimeSec (0, sr, seda::kCircuit2) * sr; bool ok = true;
+            for (int k = 0; k < 3; ++k) ok = ok && (std::abs (got[k] - want[k]) <= 0.005 * want[k] || (want[k] < minS && std::abs (got[k] - minS) <= 0.005 * minS));   // under 53 ms the NEW line clamps
             check (ok, fmt ("1/32, 1/32t, 1/32d at %.0f bpm: %.2f / %.2f / %.2f ms measured (wanted %.2f / %.2f / %.2f)", bpm, got[0] / sr * 1e3, got[1] / sr * 1e3, got[2] / sr * 1e3, want[0] / sr * 1e3, want[1] / sr * 1e3, want[2] / sr * 1e3));
         }
     }
-    {   // 6. the TIME knob: shown ms against the measured delay, NEW and OLD (the shortest delay NEW can make is 41 ms)
+    {   // 6. the TIME knob: shown ms against the measured delay, NEW and OLD (the shortest delay NEW can make is 53 ms)
         PanelRig pr;
         int bad = 0; std::string first, all;
         for (int age = 0; age < 2; ++age)
@@ -495,7 +513,7 @@ static void testNote()
             {
                 setParam (pr.proc.apvts, "age", (float) age); setParam (pr.proc.apvts, "time", ms); setParam (pr.proc.apvts, "sync", 0.0f);
                 pr.settle (gMat.pluck, 2);
-                const std::string seg = pr.ed->shownSegText().toStdString();
+                const std::string seg = pr.ed->timeWindowText().toStdString();
                 const double shown = std::atof (seg.c_str());
                 const double got = sineDelaySamples (sr, { { "time", ms }, { "age", (float) age } }, 120.0, ms * 0.001 * sr) / sr * 1000.0;
                 const bool ok = std::abs (got - shown) <= 0.005 * shown + 0.05;
@@ -689,13 +707,13 @@ static void testPrograms()
         PanelRig pr;
         setParam (pr.proc.apvts, "listen", 1.0f);
         const int steps0 = pr.proc.undo.undoSteps();
-        pr.ed->stepKey (1)->triggerClick(); pump (20);
+        pr.ed->sw ("source")->step (1); pump (20);
         pr.settle (gMat.vocal, 3);
         const bool values = std::abs (rawOf (pr.proc, "duck") - 60.0f) < 0.01f && std::abs (rawOf (pr.proc, "wetHp") - 250.0f) < 0.01f && std::abs (rawOf (pr.proc, "throw") - 6.0f) < 0.01f
                          && juce::roundToInt (rawOf (pr.proc, "note")) == 11 && rawOf (pr.proc, "sync") > 0.5f;
         const std::string wDuck = pr.box ("duck")->text().toStdString(), wHp = pr.box ("wetHp")->text().toStdString(), wThr = pr.box ("throw")->text().toStdString();
         check (values && pr.proc.undo.undoSteps() == steps0 + 1 && wDuck == "60.0 %" && wHp == "250 Hz" && wThr == "6.0 dB",
-               "panel: the step key to P1 VOCAL writes the real parameters (one undo step) and the windows show 60.0 % / 250 Hz / 6.0 dB", "windows: " + wDuck + " / " + wHp + " / " + wThr);
+               "panel: SOURCE to VOCAL writes the real parameters (one undo step) and the names show 60.0 % / 250 Hz / 6.0 dB", "windows: " + wDuck + " / " + wHp + " / " + wThr);
         // knobs animate: right after the click the knob's drawn position is not yet the target, a few ticks later it is
         auto* k = pr.ed->knob ("duck");
         pr.ed->keyPressed (juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 'z')); pump (20);
@@ -704,7 +722,7 @@ static void testPrograms()
         check (undone, "panel: Cmd+Z after the program step puts DUCK, WET HP, THROW, NOTE, SYNC and SOURCE back in one step");
         (void) k;
         // the user turns a knob after the program: the program does not come back
-        pr.ed->stepKey (1)->triggerClick(); pump (20);
+        pr.ed->sw ("source")->step (1); pump (20);
         setParam (pr.proc.apvts, "duck", 0.0f);
         pr.settle (gMat.vocal, 3);
         check (pr.box ("duck")->text().toStdString() == "0.0 %" && std::abs (rawOf (pr.proc, "duck")) < 0.001f , "panel: after P1 the user sets DUCK to 0: the window says 0.0 % (the DUCK section proves the engine then ducks 0)");
@@ -1095,6 +1113,16 @@ static void testUi()
         std::printf ("[INFO] full paint at %d %% (retina backing, native image): median %.2f ms, worst %.2f ms\n", pct, full.first, full.second);
         check (full.first < (pct == 75 ? 60.0 : 100.0), fmt ("full panel paint at %d %%: %.2f ms (only on open / resize; limit 60 ms at 75 %%, 100 ms at 100 %%)", pct, full.first));
     }
+    // 2b. a display with one dot to a point (the owner's): the first paint in a size also fits the pictures to its pixels, once
+    for (int pct : { 60, 75, 100 })
+    {
+        pr.ed->setScalePercent (pct); const float k = (float) pct / 100.0f;
+        juce::Image native (juce::Image::ARGB, (int) std::ceil ((float) W * k), (int) std::ceil ((float) H * k), true, juce::NativeImageType());
+        auto paint = [&] { juce::Graphics g (native); g.addTransform (juce::AffineTransform::scale (k)); pr.ed->paintEntireComponent (g, false); };
+        const double began = nowMs(); paint(); const double first = nowMs() - began;
+        const auto next = timeIt (12, paint);
+        check (first < 250.0 && next.first < (pct <= 75 ? 60.0 : 100.0), fmt ("one dot to a point, SIZE %d %%: first paint %.1f ms (limit 250), then %.2f ms (median, limit as above), worst %.2f ms", pct, first, next.first, next.second));
+    }
     pr.ed->setScalePercent (75);
     // 3. what the 30 Hz timer asks to repaint each tick: count the repaint() requests and their area. Every Component::repaint goes up to the peer; here we wrap the
     //    children: a counting parent is not possible, so measure the same set of repaints by painting exactly those regions.
@@ -1105,13 +1133,13 @@ static void testUi()
         auto meter = timeIt (60, [&]
         {
             juce::Graphics g (native); g.addTransform (juce::AffineTransform::scale (0.75f * 2.0f));
-            g.reduceClipRegion (juce::Rectangle<int> (30, 50, 414, 208).translated (476, 24));
+            g.reduceClipRegion (juce::Rectangle<int> (640, 78, 886, 78));
             pr.ed->paintEntireComponent (g, false);
         });
         auto needle = timeIt (100, [&]
         {
             juce::Graphics g (native); g.addTransform (juce::AffineTransform::scale (0.75f * 2.0f));
-            g.reduceClipRegion (juce::Rectangle<int> (40, 160).translated (680, 120));   // about what one tick of the ECHO needle dirties (old + new position)
+            g.reduceClipRegion (juce::Rectangle<int> (280, 58).translated (900, 88));   // about what one tick of the ECHO needle dirties (old + new position)
             pr.ed->paintEntireComponent (g, false);
         });
         auto plateOnly = timeIt (20, [&]
@@ -1119,18 +1147,18 @@ static void testUi()
             juce::Graphics g (native); g.addTransform (juce::AffineTransform::scale (0.75f * 2.0f));
             g.drawImage (pr.ed->plateImageForTest(), { 0.0f, 0.0f, (float) W, (float) H }, juce::RectanglePlacement::stretchToFit);
         });
-        std::printf ("[INFO] needle region repaint (40 x 160): median %.3f ms; the plate image alone at 75 %% (retina): %.2f ms\n", needle.first, plateOnly.first);
+        std::printf ("[INFO] ten lamps repaint (280 x 58): median %.3f ms; the plate image alone at 75 %% (retina): %.2f ms\n", needle.first, plateOnly.first);
         auto bx = timeIt (200, [&]
         {
             juce::Graphics g (native); g.addTransform (juce::AffineTransform::scale (0.75f * 2.0f));
             g.reduceClipRegion (box->getBounds());
             pr.ed->paintEntireComponent (g, false);
         });
-        std::printf ("[INFO] one meter-region repaint (414 x 208): median %.3f ms; one value-window repaint (%d x %d): median %.3f ms\n", meter.first, box->getWidth(), box->getHeight(), bx.first);
+        std::printf ("[INFO] the whole DELAY LINE window (886 x 78): median %.3f ms; one value-window repaint (%d x %d): median %.3f ms\n", meter.first, box->getWidth(), box->getHeight(), bx.first);
         // the timer repaints 11 value windows each tick (unconditionally in the P4b code) plus the meter region when the needle moves
-        const double perTick = needle.first * 2.0 + 1.0 * bx.first;   // two needles move; a value window repaints only when its text changes (one at a time while a knob turns)
-        std::printf ("[INFO] per tick while audio plays: two needle regions + one value window = %.2f ms; at 30 Hz that is %.1f %% of a core\n", perTick, perTick * 30.0 / 10.0);
-        check (perTick < 3.0, fmt ("repaint cost per timer tick while audio plays (two needle regions + one value window): %.2f ms (limit 3 ms = 9 %% of a core at 30 Hz)", perTick));
+        const double perTick = needle.first * 2.0 + 1.0 * bx.first;   // about twenty lamps change; a name repaints only when its text changes (one at a time while a knob turns)
+        std::printf ("[INFO] per tick while audio plays: twenty lamps + one name = %.2f ms; at 30 Hz that is %.1f %% of a core\n", perTick, perTick * 30.0 / 10.0);
+        check (perTick < 3.0, fmt ("repaint cost per timer tick while audio plays (twenty lamps + one name): %.2f ms (limit 3 ms = 9 %% of a core at 30 Hz)", perTick));
     }
     // 4. how many repaints a quiet panel asks for per tick: nothing changed -> no repaint
     {
