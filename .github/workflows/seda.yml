@@ -4,6 +4,10 @@ name: SEDA
 # Run by hand: gh workflow run seda.yml
 on:
   workflow_dispatch:
+    inputs:
+      signin:
+        description: "ON = the site build (sign-in with the SubverseLab account); OFF = the MuseHub build (always open, MuseHub's own wrapper protects it)"
+        default: "ON"
 
 jobs:
   windows:
@@ -23,7 +27,7 @@ jobs:
           key: ${{ runner.os }}-juce-9.0.1-subverselab-seda
 
       - name: Configure (Release, x64)
-        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DSVL_SIGNIN=${{ github.event.inputs.signin || 'ON' }}
 
       - name: Build VST3 + standalone app + checks
         run: cmake --build build --config Release --target Seda_VST3 Seda_Standalone plugin_check ui_snapshot --parallel
@@ -37,7 +41,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SEDA-windows
+          name: SEDA-windows-signin-${{ github.event.inputs.signin || 'ON' }}
           path: SEDA-windows.zip
 
       # The panel as Windows draws it, so the lettering can be checked without a Windows machine.
