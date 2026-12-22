@@ -4,6 +4,7 @@
 #include <atomic>
 #include "TabanEngine.h"
 #include "SvlUndo.h"
+#include "SvlConnect.h"
 
 class TabanAudioProcessor : public juce::AudioProcessor
 {
@@ -50,6 +51,7 @@ private:
     svl::TabanEngine::Parameters readParams() const noexcept;
 
     svl::TabanEngine engine;
+    juce::SharedResourcePointer<svl::connect::Connect> connect;   // crash reports and the update notice (CONNECT.md)
     void migrateFromFloor (const juce::ValueTree& saved);
 
     std::atomic<float> gainDb   { 0.0f };

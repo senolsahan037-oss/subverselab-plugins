@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-/*  TABAN 2 engine: a two-way leveller (a level rider). Plain C++, no JUCE.
+/*  TABAN 2 engine: a two-way limiter. Plain C++, no JUCE.
 
     It rides the gain so the short-term level sits at TARGET: a passage under TARGET is lifted (at most LIFT dB),
     a passage over it is pulled down (at most CUT dB). It moves like a hand on a fader, not like a compressor:
@@ -17,6 +17,14 @@
     breaths, room tone and the end of a tail are not dragged up, and the gain does not wander in a pause. The gate
     reads a fast detector (kFastMs), and while the fast level is kDropDb under the short-term one (a sound ending) the
     ride does not lift: the short-term detector's own fall is not mistaken for a quiet passage.
+
+    Voice gate (relative, 15 Dec 2026): the absolute gate alone let the gaps between syllables and the tails of words
+    (often 15-25 dB under the vowels but above the gate) count as quiet passages, so the ride climbed to LIFT in every
+    gap and the IN bar sat on its floor. A phrase level follows the short-term level up at once and falls at
+    kRefFallDbPerS; while the short-term level is kRelGateDb or more under it, the ride holds as in a pause. A gap
+    lasts a fraction of a second and stays held; a passage that really is quieter pulls the phrase level down within
+    about a second and is ridden as before. In the same way the ride does not lift while the fast level is kDropDb over
+    the short-term one (a sound starting): the short-term detector's rise is not mistaken for a quiet passage either.
 
     Peak guard: a lift never pushes a sudden loud sound over the ceiling (TARGET + kCrestDb, at most 0 dBFS).
     A sample-peak detector (instant attack, 20 ms hold, 60 ms release, the 1.x detector) caps the lift on the
@@ -42,6 +50,8 @@ public:
     static constexpr float kParamMs      = 20.0f;    // OUTPUT smoothing
     static constexpr float kBypassMs     = 10.0f;    // IN crossfade
     static constexpr float kDownFaster   = 2.0f;     // pulling down is this much faster than lifting
+    static constexpr float kRelGateDb    = 10.0f;    // voice gate: hold while this far under the phrase level (the -10 LU of loudness gating)
+    static constexpr float kRefFallDbPerS = 6.0f;    // the phrase level's fall
 
     struct Parameters {
         float targetDb = -18.0f;  // -40 .. 0 dBFS (short-term level)
@@ -62,6 +72,7 @@ public:
         m_rmsCoef     = std::exp (-1.0f / (kRmsMs * 0.001f * fs));
         m_fastCoef    = std::exp (-1.0f / (kFastMs * 0.001f * fs));
         m_bypassStep  = 1.0f / std::max (1.0f, kBypassMs * 0.001f * fs);
+        m_refFallPerSample = kRefFallDbPerS / fs;
         designHighPass (kDetHpHz, fs);
         m_lastSpeed = -1.0f;
         reset();
@@ -77,6 +88,7 @@ public:
         m_peak = 0.0f;
         m_hold = 0;
         m_rideDb = 0.0f;
+        m_refDb = -200.0f;
         m_primed = false;
         m_gainDb = 0.0f;
         m_inDb = m_outDb = -200.0f;
@@ -169,14 +181,16 @@ public:
             float gain = 1.0f;
             if (riding)
             {
-                m_paused = m_msFast < gateMs || m_ms < gateMs;
+                const float levelDb = m_ms > 0.0 ? (float) (10.0 * std::log10 (m_ms)) : -300.0f;
+                m_refDb = levelDb >= m_refDb ? levelDb : m_refDb - m_refFallPerSample;
+                m_paused = m_msFast < gateMs || m_ms < gateMs || levelDb < m_refDb - kRelGateDb;
                 if (! m_paused)
                 {
-                    const float levelDb = (float) (10.0 * std::log10 (m_ms));
                     const float want = std::clamp (target - levelDb, -cut, lift);
-                    const bool ending = m_msFast < m_ms * dropRatio;
-                    if (want < m_rideDb)       m_rideDb += (want - m_rideDb) * m_downCoef;
-                    else if (! ending)         m_rideDb += (want - m_rideDb) * m_upCoef;
+                    const bool ending   = m_msFast < m_ms * dropRatio;
+                    const bool starting = m_msFast * dropRatio > m_ms;   // a sound starting: the short-term level lags it
+                    if (want < m_rideDb)                m_rideDb += (want - m_rideDb) * m_downCoef;
+                    else if (! ending && ! starting)    m_rideDb += (want - m_rideDb) * m_upCoef;
                 }
                 m_rideDb = std::clamp (m_rideDb, -cut, lift);   // a range turned down takes the ride with it
                 if (m_rideDb < 0.0f || m_rideDb > 0.0f)   // exactly 0 dB = exactly unity (bit-identical pass-through)
@@ -189,6 +203,7 @@ public:
             else
             {
                 m_rideDb = 0.0f;
+                m_refDb = -200.0f;
                 m_paused = false;
             }
 
@@ -259,6 +274,7 @@ private:
     Biquad m_hp[2], m_hpOut[2];
     double m_ms = 0.0, m_msFast = 0.0, m_msOut = 0.0;
     float m_rmsCoef = 0.0f, m_fastCoef = 0.0f, m_ceilDb = 999.0f;
+    float m_refDb = -200.0f, m_refFallPerSample = 0.0f;
     int m_holdSamples = 0, m_hold = 0;
     float m_releaseCoef = 0.0f, m_paramCoef = 0.0f, m_bypassStep = 1.0f;
     float m_upCoef = 0.0f, m_downCoef = 0.0f, m_lastSpeed = -1.0f;

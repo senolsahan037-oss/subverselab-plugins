@@ -6,6 +6,8 @@
 namespace Theme
 {
     const juce::Colour gold          { 0xffC5A059 };
+    const juce::Colour yellow        { 0xffF2C840 };   // TARGET, the LIFT / CUT stops and the pointers (owner 22 Dec 2026)
+    const juce::Colour yellowHot     { 0xffFFE58C };
     const juce::Colour goldLight     { 0xffDFBF7A };
     const juce::Colour goldDark      { 0xff8C6F35 };
     const juce::Colour teal          { 0xff2A9D8F };

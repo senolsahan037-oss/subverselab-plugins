@@ -107,6 +107,8 @@ public:
     juce::String hoverText (const juce::String& name = {}) const;
     /** Pretends the pointer rests on that control (empty: none), so a snapshot can show the hover line. */
     void forceHover (const juce::String& name) { forcedHover = name; repaint(); }
+    /** Draws the SvlConnect line (crash or update) whatever the state is, for the snapshot. */
+    void forceNotice (svl::connect::Connect::Line l, const juce::String& version = {}) { notice.forceForSnapshot (l, version); }
     GlideSlider* sliderFor (const juce::String& id);
 
 private:
@@ -148,6 +150,8 @@ private:
     // UI signature 3 (owner 14 Nov 2026): the SubverseLab icon, bottom right, opens this product's manual.
     svl::MarkLink markLink { "https://subverselab.com/plugins/taban/manual" };
     juce::Rectangle<float> markArea() const;   // where the icon is drawn (editor units)
+    // SvlConnect (owner 16 Dec 2026): the crash report / update line, bottom centre, hidden while there is nothing to say.
+    svl::connect::NoticeLine notice;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TabanAudioProcessorEditor)
 };

@@ -291,6 +291,28 @@ int main()
         check (ok, "mono at 44.1 / 96 / 192 kHz", "worst miss %.3f dB (want < 0.3)", worst);
     }
 
+    // 16. Voice gate: gaps between words (16 dB under the words, above the -42 gate: room tone, bleed) are held,
+    //     not lifted. Words -24 dBFS 300 ms, gaps -40 dBFS 400 ms, 7 s. The ride wants +6 on the words; the old
+    //     engine (absolute gate only) climbed towards +12 in every gap.
+    {
+        Stereo in;
+        for (int k = 0; k < 10; ++k) in = concat ({ in, sine (1000.0, -24.0, 0.3), sine (1000.0, -40.0, 0.4) });
+        P p;
+        std::vector<float> g;
+        run (in, p, 48, [&] (size_t, P&, svl::TabanEngine& e) { g.push_back (e.getGainDb()); });
+        double hi = -99.0;
+        for (size_t b = (size_t) (3.0 * kFs / 48); b < g.size(); ++b) hi = std::max (hi, (double) g[b]);
+        check (hi < 7.0, "syllable gaps not lifted", "highest gain after 3 s %+.2f dB (want < +7; the syllables need +6)", hi);
+    }
+    // 17. A passage that really is quieter (14 dB under the phrase before it) is still lifted to TARGET.
+    {
+        const auto in = concat ({ sine (1000.0, -18.0, 2.0), sine (1000.0, -32.0, 5.0) });
+        P p; p.liftDb = 24.0f;
+        const auto out = run (in, p);
+        const double o = rmsDb (out.l, 6 * one, 7 * one);
+        check (std::abs (o + 18.0) < 0.3, "quieter passage still ridden", "-32 after -18 (LIFT 24): %.2f dBFS at 6-7 s (want -18 +-0.3)", o);
+    }
+
     std::printf (failures == 0 ? "ALL PASS\n" : "%d FAILED\n", failures);
     return failures;
 }

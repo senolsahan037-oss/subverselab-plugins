@@ -7,7 +7,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Taban VERSION 2.0.0 LANGUAGES C CXX)
+project(Taban VERSION 2.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,7 +41,7 @@ juce_add_plugin(Taban
     PLUGIN_NAME "TABAN"
     PRODUCT_NAME "TABAN"
     BUNDLE_ID com.subverselab.taban
-    VERSION "2.0.0"
+    VERSION "2.1.0"
     FORMATS ${SVL_TABAN_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -81,6 +81,7 @@ target_link_libraries(Taban
 
 # Tools: the engine self-test (plain C++) and a headless snapshot of the editor.
 set(TABAN_TOOL_DEFS ${TABAN_DEFS}
+    SVL_CONNECT_OFFLINE=1 JucePlugin_VersionString="2.1.0"
     JucePlugin_Name="TABAN"
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
     JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0

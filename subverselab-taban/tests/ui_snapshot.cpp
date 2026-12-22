@@ -2,7 +2,7 @@
 
         ui_snapshot --out x.png [--target dB] [--lift dB] [--cut dB] [--speed ms] [--output dB] [--in 0|1]
                     [--signal dBFS] [--hz 1000] [--scale 2] [--help 1] [--hover target|lift|cut|speed|output|in|gain|help|mark]
-                    [--legacy-floor dB]
+                    [--legacy-floor dB] [--notice crash|update]
 
     --signal runs two seconds of a tone at that RMS level through the processor first, so the bars and the GAIN
     read-out show what they would in a host. --legacy-floor loads a TABAN 1.x session holding that FLOOR.
@@ -27,7 +27,7 @@ float value (TabanAudioProcessor& p, const char* id) { return p.apvts.getRawPara
 
 int main (int argc, char** argv)
 {
-    juce::String out, hover;
+    juce::String out, hover, notice;
     float scale = 1.0f, signalDb = -200.0f, hz = 1000.0f, legacyFloor = 999.0f;
     bool help = false;
     std::vector<std::pair<juce::String, float>> params;
@@ -42,6 +42,7 @@ int main (int argc, char** argv)
         else if (a == "--help") help = next().getIntValue() != 0;
         else if (a == "--hover") hover = next();
         else if (a == "--legacy-floor") legacyFloor = next().getFloatValue();
+        else if (a == "--notice") notice = next();
         else if (a.startsWith ("--")) params.push_back ({ a.substring (2), next().getFloatValue() });
     }
     if (out.isEmpty())
@@ -194,6 +195,8 @@ int main (int argc, char** argv)
         e->advance (0.0f);
     if (help) e->showHelp (true);
     if (hover.isNotEmpty()) e->forceHover (hover);
+    if (notice == "crash") e->forceNotice (svl::connect::Connect::Line::crash);
+    if (notice == "update") e->forceNotice (svl::connect::Connect::Line::update, "2.1.1");
 
     const auto img = e->createComponentSnapshot (e->getLocalBounds(), true, scale);
     juce::File f (juce::File::getCurrentWorkingDirectory().getChildFile (out));

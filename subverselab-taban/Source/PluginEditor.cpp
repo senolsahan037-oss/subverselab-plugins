@@ -1,9 +1,10 @@
 #include "PluginEditor.h"
+#include <map>
 #include "BinaryData.h"
 
-/*  The TABAN 2 face (panel sketch v1, approved by the owner 7 Dec 2026): 760 x 500, the family's plate, screws and rails.
-    RIDE left: a motor fader that moves by itself to the gain TABAN applies now; LIFT and CUT are two gold end stops on
-    its track (drag them). LEVEL middle: IN and OUT bars, TARGET a gold arrow on the OUT bar (the OUT bar is seen to
+/*  The TABAN 2 face (panel sketch v1, approved by the owner 7 Dec 2026): 760 x 500, the family's plate and corner screws, no rails (owner 22 Dec 2026).
+    RIDE left: a motor fader that moves by itself to the gain TABAN applies now; LIFT and CUT are two yellow end stops on
+    its track (drag them). LEVEL middle: IN and OUT bars, TARGET a yellow arrow on the OUT bar (the OUT bar is seen to
     settle at it). Right: the gain on a VFD read-out with LIFT / CUT / HOLD lamps, SPEED and OUTPUT knobs.
 */
 namespace
@@ -93,19 +94,6 @@ juce::Image brushedPlate (int w, int h, juce::Colour top, juce::Colour bottom, i
     return img;
 }
 
-void screw (juce::Graphics& g, float cx, float cy, float r)
-{
-    softShadow (g, { cx - r, cy - r, 2 * r, 2 * r }, 1.6f, 0.6f, { 1.0f, 2.0f }, 0.0f, true);
-    const juce::Rectangle<float> b (cx - r, cy - r, 2 * r, 2 * r);
-    g.setGradientFill (grad (b, rgb (236, 237, 233), rgb (120, 124, 121), 45.0f));
-    g.fillEllipse (b);
-    g.setColour (rgb (0, 0, 0, 90));
-    g.drawEllipse (b, 0.8f);
-    g.setColour (rgb (40, 42, 41, 230));
-    for (float a : { 45.0f, 135.0f })
-        g.drawLine ({ polar (cx, cy, r * 0.62f, a), polar (cx, cy, r * 0.62f, a + 180.0f) }, 2.0f);
-}
-
 void groove (juce::Graphics& g, float y, float x0, float x1)
 {
     g.setColour (rgb (0, 0, 0, 120));
@@ -126,8 +114,21 @@ void bracket (juce::Graphics& g, float x0, float x1, float y, const juce::String
     silk (g, title, f, cx, y, 'm', 3.0f, Theme::ink);
 }
 
+void screw (juce::Graphics& g, float cx, float cy, float r)
+{
+    softShadow (g, { cx - r, cy - r, 2 * r, 2 * r }, 1.6f, 0.6f, { 1.0f, 2.0f }, 0.0f, true);
+    const juce::Rectangle<float> b (cx - r, cy - r, 2 * r, 2 * r);
+    g.setGradientFill (grad (b, rgb (236, 237, 233), rgb (120, 124, 121), 45.0f));
+    g.fillEllipse (b);
+    g.setColour (rgb (0, 0, 0, 90));
+    g.drawEllipse (b, 0.8f);
+    g.setColour (rgb (40, 42, 41, 230));
+    for (float a : { 45.0f, 135.0f })
+        g.drawLine ({ polar (cx, cy, r * 0.62f, a), polar (cx, cy, r * 0.62f, a + 180.0f) }, 2.0f);
+}
+
 /** The product name in the family's squared, extended stroke letters.
-    Letters drawn: A B K L N T U (TABAN, TUTKAL). Filled as an outline so every renderer draws the same corners. */
+    Letters drawn: A B I K L N R S T U V (TABAN, TUTKAL). Filled as an outline so every renderer draws the same corners. */
 void drawProductName (juce::Graphics& g, const juce::String& name, float x, float y, float h, juce::Colour ink)
 {
     const float w = 1.34f * h, t = 0.19f * h, r = 0.30f * h, gap = 0.30f * h, in = t * 0.5f;
@@ -136,9 +137,37 @@ void drawProductName (juce::Graphics& g, const juce::String& name, float x, floa
     for (auto ch : name)
     {
         juce::Path p;
+        float adv = w;   // advance of this letter (I is only a stem)
         const float L = cx + in, R = cx + w - in, T = y + in, B = y + h - in, M = y + h * 0.5f;
         switch (ch)
         {
+            case 'I':
+                p.startNewSubPath (L, T - in); p.lineTo (L, B + in);
+                adv = t;
+                break;
+            case 'S':
+            {
+                // Squared S: top bar, upper-left corner, middle bar, lower-right corner, bottom bar.
+                const float Ms = M - h * 0.02f;
+                p.startNewSubPath (R + in * 0.2f, T); p.lineTo (L + r, T); p.quadraticTo (L, T, L, T + r);
+                p.lineTo (L, Ms - r * 0.6f); p.quadraticTo (L, Ms, L + r * 0.6f, Ms);
+                p.lineTo (R - r * 0.6f, Ms); p.quadraticTo (R, Ms, R, Ms + r * 0.6f);
+                p.lineTo (R, B - r); p.quadraticTo (R, B, R - r, B); p.lineTo (L - in * 0.2f, B);
+                break;
+            }
+            case 'V':
+                p.startNewSubPath (L, T - in); p.lineTo ((L + R) * 0.5f, B); p.lineTo (R, T - in);
+                break;
+            case 'R':
+            {
+                // B's upper bowl, full width, on a straight stem, with a diagonal leg.
+                const float rb = 0.20f * h, Mb = M + h * 0.02f;
+                p.startNewSubPath (L - in, T); p.lineTo (R - rb, T); p.quadraticTo (R, T, R, T + rb);
+                p.lineTo (R, Mb - rb); p.quadraticTo (R, Mb, R - rb, Mb); p.lineTo (L, Mb);
+                p.startNewSubPath (L, T - in); p.lineTo (L, B + in);
+                p.startNewSubPath (L + (R - L) * 0.42f, Mb); p.lineTo (R + in * 0.2f, B + in);
+                break;
+            }
             case 'T':
                 p.startNewSubPath (L - in, T); p.lineTo (R + in, T);
                 p.startNewSubPath ((L + R) * 0.5f, T); p.lineTo ((L + R) * 0.5f, B + in);
@@ -179,7 +208,7 @@ void drawProductName (juce::Graphics& g, const juce::String& name, float x, floa
             default: break;
         }
         all.addPath (p);
-        cx += w + gap;
+        cx += adv + gap;
     }
     juce::Path outline;
     juce::PathStrokeType (t, juce::PathStrokeType::mitered, juce::PathStrokeType::butt).createStrokedPath (outline, all);
@@ -206,6 +235,68 @@ void drawLamp (juce::Graphics& g, float cx, float cy, float r, bool on, juce::Co
     g.fillEllipse (cx - r * 0.55f, cy - r * 0.7f, r * 0.5f, r * 0.45f);
 }
 
+/** One 7-segment digit, slanted 7 degrees. */
+void sevenSegment (juce::Graphics& g, float x, float y, float h, char ch, juce::Colour red)
+{
+    static const std::map<char, const char*> lit {
+        { '0', "abcdef" }, { '1', "bc" }, { '2', "abdeg" }, { '3', "abcdg" }, { '4', "bcfg" }, { '5', "acdfg" },
+        { '6', "acdefg" }, { '7', "abc" }, { '8', "abcdefg" }, { '9', "abcdfg" }, { '-', "g" }, { ' ', "" } };
+    const float w = 0.56f * h, th = 0.13f * h, gp = th * 0.16f, sl = std::tan (7.0f * kPi / 180.0f);
+    const float L = th * 0.5f, R = w - th * 0.5f, T = th * 0.5f, M = h * 0.5f, B = h - th * 0.5f;
+    auto hs = [&] (float xa, float xb, float yc)
+    {
+        return std::vector<Pt> { { xa, yc }, { xa + th / 2, yc - th / 2 }, { xb - th / 2, yc - th / 2 }, { xb, yc }, { xb - th / 2, yc + th / 2 }, { xa + th / 2, yc + th / 2 } };
+    };
+    auto vs = [&] (float xc, float ya, float yb)
+    {
+        return std::vector<Pt> { { xc, ya }, { xc + th / 2, ya + th / 2 }, { xc + th / 2, yb - th / 2 }, { xc, yb }, { xc - th / 2, yb - th / 2 }, { xc - th / 2, ya + th / 2 } };
+    };
+    const std::pair<char, std::vector<Pt>> segs[] {
+        { 'a', hs (L + gp, R - gp, T) }, { 'b', vs (R, T + gp, M - gp) }, { 'c', vs (R, M + gp, B - gp) }, { 'd', hs (L + gp, R - gp, B) },
+        { 'e', vs (L, M + gp, B - gp) }, { 'f', vs (L, T + gp, M - gp) }, { 'g', hs (L + gp, R - gp, M) } };
+    const auto it = lit.find (ch);
+    const juce::String on (it != lit.end() ? it->second : "");
+    for (const auto& [name, pts] : segs)
+    {
+        juce::Path p;
+        for (size_t i = 0; i < pts.size(); ++i)
+        {
+            const Pt q (x + pts[i].x - (pts[i].y - h * 0.5f) * sl, y + pts[i].y);
+            if (i == 0) p.startNewSubPath (q); else p.lineTo (q);
+        }
+        p.closeSubPath();
+        if (on.containsChar ((juce::juce_wchar) name))
+        {
+            g.setColour (red.withAlpha (0.22f));
+            g.strokePath (p, juce::PathStrokeType (h * 0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (red.withAlpha (0.35f));
+            g.strokePath (p, juce::PathStrokeType (h * 0.045f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (red);
+        }
+        else
+            g.setColour (Theme::ledRedOff);
+        g.fillPath (p);
+    }
+}
+
+/** The read-out's sign cell: a bar for minus, the bar and an upright for plus; dark when the gain is 0. */
+void segmentSign (juce::Graphics& g, float cx, float cy, float h, int sign, juce::Colour red)
+{
+    const float half = h * 0.17f, th = h * 0.12f;
+    auto bar = [&] (juce::Rectangle<float> r, bool lit)
+    {
+        if (lit)
+        {
+            g.setColour (red.withAlpha (0.25f));
+            g.fillRoundedRectangle (r.expanded (h * 0.035f), th * 0.6f);
+        }
+        g.setColour (lit ? red : Theme::ledRedOff);
+        g.fillRoundedRectangle (r, th * 0.25f);
+    };
+    bar ({ cx - th * 0.5f, cy - half, th, half * 2.0f }, sign > 0);
+    bar ({ cx - half, cy - th * 0.5f, half * 2.0f, th }, sign != 0);
+}
+
 /** The recessed value window (as TUTKAL's ValueBox): cream digits on dark glass. */
 void valueBox (juce::Graphics& g, juce::Rectangle<float> b, const juce::String& text, bool lit, float em = 17.0f)
 {
@@ -227,17 +318,20 @@ juce::Image loadPng (const void* d, int n) { return juce::ImageCache::getFromMem
 namespace layout
 {
     // RIDE: the motor fader's track, +24 dB (top) .. -24 dB (bottom).
-    constexpr float rideX = 196.0f, rideTop = 172.0f, rideBot = 384.0f, rideRange = 24.0f;
+    constexpr float rideX = 154.0f, rideTop = 160.0f, rideBot = 388.0f, rideRange = 24.0f;
     constexpr float capW = 52.0f, capH = 30.0f;
     // LEVEL: IN and OUT bars, 0 .. -40 dBFS.
-    constexpr float levelTop = 172.0f, levelBot = 384.0f, levelFloor = -40.0f;
-    constexpr float inBarX = 372.0f, outBarX = 412.0f;
-    const juce::Rectangle<float> targetBox { 344.0f, 424.0f, 96.0f, 20.0f };
+    constexpr float levelTop = 160.0f, levelBot = 388.0f, levelFloor = -40.0f;
+    constexpr float inBarX = 362.0f, outBarX = 402.0f;
+    const juce::Rectangle<float> targetBox { 334.0f, 427.0f, 96.0f, 20.0f };
     // Right: the VFD read-out, lamps, knobs.
-    const juce::Rectangle<float> vfd { 510.0f, 170.0f, 180.0f, 60.0f };
-    constexpr float lampY = 248.0f;
-    constexpr float knobR = 27.0f, knobY = 330.0f, speedX = 552.0f, outputX = 648.0f;
+    const juce::Rectangle<float> vfd { 499.0f, 158.0f, 218.0f, 88.0f };
+    constexpr float lampY = 268.0f;
+    constexpr float knobR = 34.0f, knobY = 378.0f, speedX = 554.0f, outputX = 662.0f;
     constexpr float footY = 474.0f;
+    // The "?" (top right) and the SubverseLab icon (bottom right) mirror each other about the panel's middle line (owner 22 Dec 2026).
+    constexpr float cornerX = 710.0f, cornerInset = 26.0f;
+    constexpr float margin = 36.0f, inX = 608.0f;
 }
 
 float TabanAudioProcessorEditor::rideY (float db)
@@ -266,12 +360,12 @@ void TabanLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int, int w, i
     auto* gs = dynamic_cast<GlideSlider*> (&s);
     if (gs == nullptr) return;
     const bool hot = s.isMouseOverOrDragging();
-    const juce::Colour col = hot ? Theme::lamp : Theme::gold;
+    const juce::Colour col = hot ? Theme::yellowHot : Theme::yellow;
     const float y = sliderPos;
 
     if (gs->kind == GlideSlider::Kind::arrow)
     {
-        // The TARGET arrow: a gold flag pointing left at the OUT bar.
+        // The TARGET arrow: a yellow flag pointing left at the OUT bar.
         const float x0 = (float) x + 4.0f;
         juce::Path p;
         p.startNewSubPath (x0, y);
@@ -289,7 +383,7 @@ void TabanLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int, int w, i
         return;
     }
 
-    // A RIDE end stop: a gold bar either side of the track, with a tab pointing away from the 0 dB line.
+    // A RIDE end stop: a yellow bar either side of the track, with a tab pointing away from the 0 dB line.
     const bool up = gs->kind == GlideSlider::Kind::stopUp;
     const float cx = (float) x + (float) w * 0.5f;
     for (float sx : { -1.0f, 1.0f })
@@ -347,7 +441,7 @@ void TabanLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w,
     const juce::Line<float> index (polar (cx, cy, cr * 0.28f, ang), polar (cx, cy, r * 0.97f, ang));
     g.setColour (rgb (0, 0, 0, 128));
     g.drawLine (index, juce::jmax (2.0f, r * 0.12f));
-    g.setColour (Theme::gold);
+    g.setColour (Theme::yellow);
     g.drawLine (index, juce::jmax (1.2f, r * 0.08f));
 }
 
@@ -419,12 +513,11 @@ void BatToggle::paintButton (juce::Graphics& g, bool, bool)
 void HelpKey::paintButton (juce::Graphics& g, bool over, bool)
 {
     const auto b = getLocalBounds().toFloat().reduced (1.0f);
-    softShadow (g, b, 1.5f, 0.5f, { 1.0f, 2.0f }, 0.0f, true);
-    g.setGradientFill (grad (b, rgb (236, 237, 233), rgb (120, 124, 121), 45.0f));
-    g.fillEllipse (b);
-    g.setColour (rgb (0, 0, 0, 90));
-    g.drawEllipse (b, 0.8f);
-    silk (g, "?", Theme::legendEm (11.0f), b.getCentreX(), b.getCentreY() + 0.5f, 'm', 0.0f, over ? Theme::labelInk2 : Theme::labelInk);
+    // An outlined ring, as ALEV (the silver dome read as a screw).
+    const auto c = Theme::ink.withAlpha (over ? 1.0f : 0.7f);
+    g.setColour (c);
+    g.drawEllipse (b, 1.1f);
+    silk (g, "?", Theme::legendEm (10.5f), b.getCentreX(), b.getCentreY() + 0.5f, 'm', 0.0f, c);
 }
 
 void HelpOverlay::paint (juce::Graphics& g)
@@ -433,13 +526,13 @@ void HelpOverlay::paint (juce::Graphics& g)
     for (const auto& n : notes)
     {
         const auto c = n.box.getConstrainedPoint (n.anchor);
-        g.setColour (Theme::gold);
+        g.setColour (Theme::yellow);
         g.drawLine ({ c, n.anchor }, 1.2f);
         g.fillEllipse (n.anchor.x - 3.0f, n.anchor.y - 3.0f, 6.0f, 6.0f);
         softShadow (g, n.box, 3.0f, 0.6f, { 1.5f, 3.0f }, 5.0f, false);
         g.setColour (rgb (8, 26, 23));
         g.fillRoundedRectangle (n.box, 5.0f);
-        g.setColour (Theme::gold);
+        g.setColour (Theme::yellow);
         g.drawRoundedRectangle (n.box, 5.0f, 1.2f);
         g.setColour (Theme::ink);
         g.setFont (Theme::fineEm (8.6f));
@@ -476,7 +569,7 @@ void TabanAudioProcessorEditor::setUpControl (Control& c, const juce::String& id
     // UI signature 2: double-click returns to the default (TABAN loads no presets, so the factory default).
     s.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
 
-    // Type-in: a click on the value window (for a stop, its gold "LIFT 12.0" label) edits it; the parameter reads the text.
+    // Type-in: a click on the value window (for a stop, its yellow "LIFT 12.0" label) edits it; the parameter reads the text.
     auto& t = c.typeIn;
     t.setEditable (true, false, true);
     t.setJustificationType (juce::Justification::centred);
@@ -484,7 +577,7 @@ void TabanAudioProcessorEditor::setUpControl (Control& c, const juce::String& id
         t.setColour (col, juce::Colours::transparentBlack);
     t.setColour (juce::Label::textWhenEditingColourId, Theme::lamp);
     t.setColour (juce::Label::backgroundWhenEditingColourId, rgb (4, 16, 14));
-    t.setColour (juce::Label::outlineWhenEditingColourId, Theme::gold);
+    t.setColour (juce::Label::outlineWhenEditingColourId, Theme::yellow);
     t.setMouseCursor (juce::MouseCursor::IBeamCursor);
     t.onEditorShow = [this, &t, param]
     {
@@ -540,6 +633,16 @@ TabanAudioProcessorEditor::TabanAudioProcessorEditor (TabanAudioProcessor& p)
     addAndMakeVisible (markLink);
     markLink.toBack();
 
+    // SvlConnect: the panel's embedded face and brand colours; the line shows itself only when there is something to say.
+    svl::connect::NoticeLine::Style ns;
+    ns.font = Theme::legendEm (7.5f);
+    ns.text = Theme::ink;
+    ns.action = Theme::yellow;
+    ns.back = rgb (8, 26, 23);
+    ns.edge = Theme::yellow.withAlpha (0.4f);
+    notice.setStyle (ns);
+    addChildComponent (notice);
+
     setWantsKeyboardFocus (true);
     setSize (kW, kH);
     startTimerHz (30);
@@ -563,13 +666,13 @@ void TabanAudioProcessorEditor::showHelp (bool on)
     if (on)
     {
         helpOverlay.notes = {
-            { { 64.0f, 386.0f, 250.0f, 56.0f }, { rideX, rideY (0.0f) },
-              "RIDE: the fader moves by itself to the gain TABAN applies now. The gold stops are LIFT (up) and CUT (down): drag them; 0 turns that side off." },
-            { { 300.0f, 96.0f, 220.0f, 56.0f }, { outBarX + 24.0f, levelY ((float) target.slider.getValue()) },
-              "TARGET: drag the gold arrow. The level to hold, measured short-term with the bass left out; the OUT bar settles at it." },
-            { { 482.0f, 262.0f, 226.0f, 44.0f }, { vfd.getCentreX(), vfd.getBottom() },
+            { { 36.0f, 392.0f, 250.0f, 56.0f }, { rideX, rideY (0.0f) },
+              "RIDE: the fader moves by itself to the gain TABAN applies now. The yellow stops are LIFT (up) and CUT (down): drag them; 0 turns that side off." },
+            { { 272.0f, 84.0f, 220.0f, 56.0f }, { outBarX + 24.0f, levelY ((float) target.slider.getValue()) },
+              "TARGET: drag the yellow arrow. The level to hold, measured short-term with the bass left out; the OUT bar settles at it." },
+            { { 495.0f, 262.0f, 226.0f, 44.0f }, { vfd.getCentreX(), vfd.getBottom() },
               "GAIN: what the ride does now. HOLD lights in a pause: the gain is kept, nothing is dragged up." },
-            { { 482.0f, 398.0f, 226.0f, 40.0f }, { speedX, knobY + knobR + 34.0f },
+            { { 495.0f, 316.0f, 226.0f, 40.0f }, { speedX, knobY },
               "SPEED: how fast it lifts; it pulls down twice as fast. OUTPUT: trim after the ride." },
         };
         helpOverlay.setBounds (getLocalBounds());
@@ -660,10 +763,10 @@ void TabanAudioProcessorEditor::timerCallback()
 
 juce::Rectangle<float> TabanAudioProcessorEditor::markArea() const
 {
-    return svl::markRect (mark, kW - 66.0f, layout::footY - 1.0f, 20.0f);
+    return svl::markRect (mark, layout::cornerX + 14.0f, kH - layout::cornerInset, 20.0f);
 }
 
-/** The gold "LIFT 12.0" / "CUT 12.0" labels ride with their stops; their type-in boxes follow them. */
+/** The yellow "LIFT 12.0" / "CUT 12.0" labels ride with their stops; their type-in boxes follow them. */
 void TabanAudioProcessorEditor::placeStopLabels()
 {
     using namespace layout;
@@ -689,12 +792,13 @@ void TabanAudioProcessorEditor::resized()
     for (const auto& [c, x] : { std::pair<Control*, float> { &speed, speedX }, { &output, outputX } })
     {
         c->slider.setBounds (juce::Rectangle<float> (x - knobR - 4.0f, knobY - knobR - 4.0f, knobR * 2.0f + 8.0f, knobR * 2.0f + 8.0f).toNearestInt());
-        c->box = { x - 42.0f, knobY + knobR + 12.0f, 84.0f, 22.0f };
+        c->box = { x - 48.0f, targetBox.getY(), 96.0f, targetBox.getHeight() };   // one line with the TARGET box
         c->typeIn.setBounds (c->box.toNearestInt());
     }
     placeStopLabels();
-    inToggle.setBounds (656, 42, 32, 60);
-    helpKey.setBounds (589, 49, 24, 24);
+    inToggle.setBounds ((int) inX - 16, 32, 32, 60);   // on the right column's centre line
+    helpKey.setBounds ((int) cornerX - 10, (int) cornerInset - 10, 20, 20);
+    notice.setBounds (160, 481, 440, 16);   // SvlConnect line: bottom centre, under the foot text, clear of the icon
     if (helpOverlay.isVisible()) helpOverlay.setBounds (getLocalBounds());
 }
 
@@ -732,7 +836,7 @@ void TabanAudioProcessorEditor::paintRideCap (juce::Graphics& g)
         }
     g.setColour (juce::Colours::black);
     g.fillRect (cap.getX() + 2.0f, cy - 1.6f, capW - 4.0f, 3.2f);
-    g.setColour (Theme::gold);
+    g.setColour (Theme::yellow);
     g.fillRect (cap.getX() + 2.0f, cy - 0.7f, capW - 4.0f, 1.4f);
 }
 
@@ -741,39 +845,30 @@ void TabanAudioProcessorEditor::paint (juce::Graphics& g)
     using namespace layout;
     g.drawImage (plate, getLocalBounds().toFloat());
 
-    // Rails and screws.
-    for (float x : { 40.0f, kW - 40.0f })
-    {
-        g.setColour (rgb (0, 0, 0, 110));
-        g.drawLine (x, 0.0f, x, kH, 1.2f);
-        g.setColour (rgb (255, 255, 255, 30));
-        g.drawLine (x + 1.5f, 0.0f, x + 1.5f, kH, 0.8f);
-    }
-    for (float x : { 20.0f, kW - 20.0f })
-        for (float y : { 34.0f, kH - 34.0f })
-            screw (g, x, y, 7.0f);
+    // Screws in the four corners, equally far from both edges (owner 22 Dec 2026).
+    for (float x : { 16.0f, kW - 16.0f })
+        for (float y : { 16.0f, kH - 16.0f })
+            screw (g, x, y, 6.0f);
 
     // Name and subtitle (no model line: owner 21 Nov 2026).
-    drawProductName (g, "TABAN", 70.0f, 32.0f, 30.0f, Theme::ink);
-    silk (g, "TWO-WAY LEVELLER", Theme::legendEm (9.5f), 72.0f, 84.0f, 'l', 3.0f, Theme::ink);
+    drawProductName (g, "TABAN", margin - 2.0f, 28.0f, 30.0f, Theme::ink);
+    silk (g, "TWO-WAY LIMITER", Theme::legendEm (9.5f), margin, 80.0f, 'l', 3.0f, Theme::ink);
 
-    // HELP and IN legends.
+    // IN legends.
     {
-        const auto h = helpKey.getBounds().toFloat();
-        silk (g, "HELP", Theme::legendEm (7.5f), h.getCentreX(), 84.0f, 'm', 1.2f, Theme::ink);
         const auto t = inToggle.getBounds().toFloat();
-        silk (g, "ON",  Theme::legendEm (7.5f), 690.0f, 50.0f, 'l', 1.0f, Theme::ink);
-        silk (g, "OFF", Theme::legendEm (7.5f), 690.0f, 94.0f, 'l', 1.0f, Theme::ink);
-        silk (g, "IN", Theme::legendEm (10.0f), t.getCentreX(), 108.0f, 'm', 3.0f, Theme::ink);
+        silk (g, "ON",  Theme::legendEm (7.5f), inX + 18.0f, 40.0f, 'l', 1.0f, Theme::ink);
+        silk (g, "OFF", Theme::legendEm (7.5f), inX + 18.0f, 84.0f, 'l', 1.0f, Theme::ink);
+        silk (g, "IN", Theme::legendEm (10.0f), t.getCentreX(), 98.0f, 'm', 3.0f, Theme::ink);
     }
-    groove (g, 124.0f, 60.0f, kW - 60.0f);
+    groove (g, 112.0f, margin, kW - margin);
 
     // ---------------- RIDE ----------------
-    bracket (g, 72.0f, 300.0f, 146.0f, "RIDE");
+    bracket (g, margin, 272.0f, 134.0f, "RIDE");
     {
         const float liftDb = (float) lift.slider.shownValue(), cutDb = (float) cut.slider.shownValue();
         // the window the ride may use, faintly lit between the stops
-        g.setColour (Theme::gold.withAlpha (0.10f));
+        g.setColour (Theme::yellow.withAlpha (0.10f));
         g.fillRoundedRectangle (juce::Rectangle<float> (rideX - 22.0f, rideY (liftDb), 44.0f, rideY (-cutDb) - rideY (liftDb)), 4.0f);
         for (int db = -24; db <= 24; db += 3)
         {
@@ -797,21 +892,21 @@ void TabanAudioProcessorEditor::paint (juce::Graphics& g)
         g.setColour (rgb (0, 0, 0, 200));
         g.drawRoundedRectangle (slot, 4.0f, 1.0f);
 
-        // The stops' values, beside them in gold (click to type).
+        // The stops' values, beside them in yellow (click to type).
         auto stopLabel = [&] (Control& c, const char* name)
         {
             const bool hot = c.slider.isMouseOverOrDragging() || c.typeIn.isBeingEdited() || forcedHover == c.id;
             if (c.typeIn.isBeingEdited()) return;
             silk (g, juce::String (name) + " " + juce::String (c.slider.shownValue(), 1), Theme::legendEm (8.5f),
-                  c.box.getX() + 4.0f, c.box.getCentreY(), 'l', 1.0f, hot ? Theme::lamp : Theme::gold);
+                  c.box.getX() + 4.0f, c.box.getCentreY(), 'l', 1.0f, hot ? Theme::yellowHot : Theme::yellow);
         };
         stopLabel (lift, "LIFT");
         stopLabel (cut, "CUT");
-        silk (g, "MOVES BY ITSELF  " + kDot + "  DRAG THE GOLD STOPS", Theme::fineEm (7.0f), rideX + 20.0f, rideBot + 34.0f, 'm', 1.2f, Theme::muted);
+        silk (g, "MOVES BY ITSELF  " + kDot + "  DRAG THE YELLOW STOPS", Theme::fineEm (7.0f), rideX, rideBot + 34.0f, 'm', 1.2f, Theme::muted);
     }
 
     // ---------------- LEVEL ----------------
-    bracket (g, 330.0f, 470.0f, 146.0f, "LEVEL");
+    bracket (g, 304.0f, 460.0f, 134.0f, "LEVEL");
     {
         for (int db = 0; db >= -40; db -= 5)
         {
@@ -822,70 +917,94 @@ void TabanAudioProcessorEditor::paint (juce::Graphics& g)
             if (major)
                 silk (g, db == 0 ? juce::String ("0") : kMinus + juce::String (-db), Theme::legendEm (8.0f), inBarX - 20.0f, y, 'r', 0.5f, Theme::ink);
         }
+        // An LED ladder behind smoked glass, one segment per dB: unlit segments stay visible, the top one fades in with the
+        // fraction of its dB, the lit ones are brighter in the middle and towards the top, with a soft spill on the slot.
         auto bar = [&] (float x, float db, juce::Colour c, const char* label)
         {
-            const juce::Rectangle<float> slot (x - 5.0f, levelTop - 3.0f, 10.0f, levelBot - levelTop + 6.0f);
-            g.setColour (rgb (6, 9, 8));
-            g.fillRoundedRectangle (slot, 3.0f);
-            if (db > levelFloor)
+            const juce::Rectangle<float> slot (x - 6.5f, levelTop - 4.0f, 13.0f, levelBot - levelTop + 8.0f);
+            g.setGradientFill (grad (slot, rgb (2, 4, 4), rgb (11, 15, 14), 90.0f));
+            g.fillRoundedRectangle (slot, 2.5f);
+            const float pitch = (levelBot - levelTop) / -levelFloor, segH = pitch - 1.5f;
+            const float lit = juce::jlimit (0.0f, -levelFloor, db - levelFloor);
+            if (lit > 0.05f)
             {
-                const float y = levelY (db);
-                g.setColour (c);
-                g.fillRect (juce::Rectangle<float> (x - 3.5f, y, 7.0f, levelBot - y));
+                const float y = levelBot - lit * pitch;
+                g.setColour (c.withAlpha (0.10f));
+                g.fillRoundedRectangle (juce::Rectangle<float> (x - 6.0f, y - 2.0f, 12.0f, levelBot - y + 3.0f), 2.5f);
             }
-            silk (g, label, Theme::legendEm (7.5f), x, levelBot + 13.0f, 'm', 1.0f, c);
+            for (int k = 0; k < (int) -levelFloor; ++k)
+            {
+                const juce::Rectangle<float> seg (x - 4.0f, levelBot - (float) (k + 1) * pitch + 0.75f, 8.0f, segH);
+                g.setColour (c.withMultipliedBrightness (0.20f).withAlpha (0.75f));
+                g.fillRect (seg);
+                const float on = juce::jlimit (0.0f, 1.0f, lit - (float) k);
+                if (on <= 0.0f) continue;
+                const float power = 0.66f + 0.34f * (lit > 0.0f ? (float) k / lit : 0.0f);   // dimmer at the foot, full at the top
+                const auto core = c.withMultipliedBrightness (power).interpolatedWith (juce::Colours::white, 0.16f * power).withMultipliedAlpha (on);
+                const auto edge = c.withMultipliedBrightness (0.60f * power).withMultipliedAlpha (on);
+                juce::ColourGradient cg (edge, seg.getX(), 0.0f, edge, seg.getRight(), 0.0f, false);
+                cg.addColour (0.5, core);
+                g.setGradientFill (cg);
+                g.fillRect (seg);
+            }
+            g.setColour (rgb (0, 0, 0, 190));      // the slot's lip: shadow above, light below
+            g.drawRoundedRectangle (slot, 2.5f, 1.0f);
+            g.setColour (rgb (255, 255, 255, 26));
+            g.drawLine (slot.getX() + 2.0f, slot.getBottom() + 1.0f, slot.getRight() - 2.0f, slot.getBottom() + 1.0f, 0.8f);
+            g.setColour (rgb (255, 255, 255, 12));   // glass
+            g.fillRect (juce::Rectangle<float> (slot.getX() + 1.5f, slot.getY() + 2.0f, 3.0f, slot.getHeight() - 4.0f));
+            silk (g, label, Theme::legendEm (7.5f), x, levelBot + 13.0f, 'm', 1.0f, Theme::ink);
         };
-        bar (inBarX, shownIn, Theme::muted, "IN");
-        bar (outBarX, shownOut, Theme::lamp, "OUT");
+        bar (inBarX, shownIn, rgb (150, 186, 176), "IN");
+        bar (outBarX, shownOut, rgb (236, 52, 34), "OUT");
         // the TARGET line across both bars, from the arrow
         const float ty = levelY ((float) target.slider.shownValue());
-        g.setColour (Theme::gold);
+        g.setColour (Theme::yellow);
         g.drawLine (inBarX - 6.0f, ty, outBarX + 8.0f, ty, 1.0f);
-        silk (g, "TARGET", Theme::legendEm (9.0f), 392.0f, levelBot + 30.0f, 'm', 2.4f, Theme::ink);
+        silk (g, "TARGET", Theme::legendEm (9.0f), 382.0f, levelBot + 30.0f, 'm', 2.4f, Theme::ink);
         valueBox (g, target.box, valueText (target), target.slider.isMouseButtonDown() || target.typeIn.isBeingEdited(), 11.0f);
     }
 
-    // ---------------- GAIN · SPEED ----------------
-    bracket (g, 500.0f, 700.0f, 146.0f, "GAIN  " + kDot + "  SPEED");
+    // ---------------- GAIN, SPEED, OUTPUT ----------------
+    bracket (g, 492.0f, kW - margin, 134.0f, "GAIN");
     {
         softShadow (g, vfd, 2.5f, 0.6f, { 1.5f, 2.5f }, 6.0f, false);
         g.setColour (rgb (8, 10, 9));
         g.fillRoundedRectangle (vfd.expanded (3.0f), 6.0f);
-        g.setColour (rgb (10, 16, 15));
+        g.setColour (Theme::redWindow);
         g.fillRoundedRectangle (vfd, 4.0f);
-        g.setColour (rgb (14, 22, 21));
-        for (float gx = vfd.getX() + 4.0f; gx < vfd.getRight() - 2.0f; gx += 3.0f)   // the VFD mesh
-            g.drawLine (gx, vfd.getY() + 2.0f, gx, vfd.getBottom() - 2.0f, 0.6f);
 
         const bool on = inToggle.getToggleState();
         const float v = juce::jlimit (-99.9f, 99.9f, shownGain);
-        const juce::String num = (v < -0.05f ? kMinus : v > 0.05f ? juce::String ("+") : juce::String()) + juce::String (std::abs (v), 1) + " dB";
         const juce::String state = ! on ? juce::String ("IN OFF  " + kDot + "  BYPASSED")
                                  : shownHold ? juce::String ("HOLDING")
                                  : v < -0.05f ? juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbc  RIDING DOWN"))
                                  : v > 0.05f ? juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb2  RIDING UP"))
                                  : juce::String ("ON TARGET");
-        const auto lit = on ? Theme::lamp : Theme::lamp.withAlpha (0.45f);
-        // a soft glow behind the figures, then the figures
-        for (float off : { -1.2f, 1.2f })
-        {
-            silk (g, num, Theme::monoEm (24.0f), vfd.getCentreX() + off, 194.0f, 'm', 0.0f, lit.withAlpha (0.18f));
-            silk (g, num, Theme::monoEm (24.0f), vfd.getCentreX(), 194.0f + off, 'm', 0.0f, lit.withAlpha (0.18f));
-        }
-        silk (g, num, Theme::monoEm (24.0f), vfd.getCentreX(), 194.0f, 'm', 0.0f, lit);
-        silk (g, state, Theme::monoEm (9.5f), vfd.getCentreX(), 218.0f, 'm', 0.6f, lit);
+        const auto lit = on ? Theme::ledRed : Theme::ledRed.withAlpha (0.5f);
+        // Red 7-segment figures, the unlit segments showing dark behind them (as TABAN 1.x; owner 22 Dec 2026).
+        const int tenths = juce::jlimit (0, 999, juce::roundToInt (std::abs (v) * 10.0f));
+        const float dh = 46.0f, dy = vfd.getY() + 11.0f, step = dh * 0.75f, dx = vfd.getCentreX() - 53.0f;
+        segmentSign (g, dx - 18.0f, dy + dh * 0.5f, dh, tenths == 0 ? 0 : v < 0.0f ? -1 : 1, lit);
+        const char digits[3] { tenths >= 100 ? (char) ('0' + tenths / 100) : ' ', (char) ('0' + (tenths / 10) % 10), (char) ('0' + tenths % 10) };
+        for (int d = 0; d < 3; ++d)
+            sevenSegment (g, dx + (float) d * step, dy, dh, digits[d], lit);
+        g.setColour (lit);
+        g.fillEllipse (dx + 2.0f * step - 9.5f, dy + dh - 5.5f, 5.5f, 5.5f);
+        silk (g, "dB", Theme::legendEm (11.0f), dx + 3.0f * step + 1.0f, dy + dh - 5.0f, 'l', 1.0f, lit);
+        silk (g, state, Theme::monoEm (9.5f), vfd.getCentreX(), vfd.getY() + 74.0f, 'm', 0.6f, lit);
 
         const bool lifting = on && shownGain > 0.05f, cutting = on && shownGain < -0.05f;
         const std::tuple<const char*, bool, juce::Colour, juce::Colour> lamps[] {
-            { "LIFT", lifting, Theme::lamp, rgb (45, 40, 20) },
+            { "LIFT", lifting, Theme::yellow, rgb (45, 40, 20) },
             { "CUT", cutting, Theme::ledRed, rgb (60, 18, 14) },
             { "HOLD", shownHold, Theme::teal, rgb (14, 40, 36) } };
-        float lx = 520.0f;
+        float lx = 517.0f;
         for (const auto& [label, lampOn, col, off] : lamps)
         {
             drawLamp (g, lx, lampY, 3.5f, lampOn, col, off);
             silk (g, label, Theme::legendEm (7.5f), lx + 10.0f, lampY, 'l', 1.4f, lampOn ? Theme::ink : Theme::muted);
-            lx += 62.0f;
+            lx += 73.0f;
         }
 
         struct K { Control* c; const char* label; juce::String lo, hi; };
@@ -909,16 +1028,16 @@ void TabanAudioProcessorEditor::paint (juce::Graphics& g)
     }
 
     // Foot: the hover summary (UI signature 5), else the latency note; the SubverseLab icon right.
-    groove (g, 448.0f, 60.0f, kW - 60.0f);
+    groove (g, 456.0f, margin, kW - margin);
     const auto hover = hoverText();
     if (hover.isNotEmpty())
     {
         float em = 8.5f;
         while (em > 6.5f && textWidth (hover, Theme::fineEm (em), 0.6f) > kW - 72.0f - 110.0f) em -= 0.25f;
-        silk (g, hover, Theme::fineEm (em), 72.0f, footY, 'l', 0.6f, Theme::ink);
+        silk (g, hover, Theme::fineEm (em), margin, footY, 'l', 0.6f, Theme::ink);
     }
     else
-        silk (g, "LATENCY 0 SAMPLES  " + kDot + "  ALL SAMPLE RATES", Theme::fineEm (7.0f), 72.0f, footY, 'l', 1.5f, Theme::muted);
+        silk (g, "LATENCY 0 SAMPLES  " + kDot + "  ALL SAMPLE RATES", Theme::fineEm (7.0f), margin, footY, 'l', 1.5f, Theme::muted);
     // Icon only (owner 14 Nov 2026: no wordmark), right-aligned; markLink lies over it.
     if (! mark.isNull())
     {

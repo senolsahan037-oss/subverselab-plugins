@@ -2,6 +2,9 @@
 #include "PluginEditor.h"
 #include "ParamText.h"
 
+// SvlConnect (CONNECT.md): site slug, the name on the panel, the version, the binary's name in a crash report.
+svl::connect::Product svl::connect::product() { return { "taban", "TABAN", JucePlugin_VersionString, "TABAN" }; }
+
 TabanAudioProcessor::TabanAudioProcessor()
     : AudioProcessor (BusesProperties()
                         .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
