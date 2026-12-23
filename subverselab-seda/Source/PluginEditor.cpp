@@ -549,11 +549,12 @@ SedaEditor::SedaEditor (SedaAudioProcessor& p) : AudioProcessorEditor (p), proc 
     };
     footKeyAt (1114.0f, 96.0f, "circuit", [this] { return "CIRCUIT " + juce::String (circuit2() ? "2.0" : "1.0"); },
                [this] { svl::ParamUndo::Group one (proc.undo, "CIRCUIT"); setGesture ("circuit", circuit2() ? 0.0f : 1.0f); });
-    footKeyAt (1220.0f, 88.0f, {}, [this] { return "SIZE " + juce::String (scalePercent()) + " %"; }, [this]
+    footKeyAt (1220.0f, 88.0f, {}, [this] { return "SIZE " + juce::String (scalePercent()) + " %"; },
+               [this, safe = juce::Component::SafePointer<SedaEditor> (this)]   // captured here: MSVC reads `this` inside the nested lambda as the closure
     {
         juce::PopupMenu m; m.setLookAndFeel (&lnf);
         for (int q : { 60, 75, 100 }) m.addItem (q, juce::String (q) + " %", true, q == scalePercent());
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (footKey ("SIZE")), [safe = juce::Component::SafePointer<SedaEditor> (this)] (int r) { if (safe != nullptr && r > 0) safe->setScalePercent (r); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (footKey ("SIZE")), [safe] (int r) { if (safe != nullptr && r > 0) safe->setScalePercent (r); });
     });
     footKeyAt (1318.0f, 78.0f, {}, [] { return juce::String ("SIGN IN"); }, [this] { signCard.setVisible (true); signCard.toFront (false); });
     signKey = footKeys.back().get();
