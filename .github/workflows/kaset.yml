@@ -1,0 +1,55 @@
+name: KASET
+
+# KASET alone, so a KASET release does not rebuild every other plug-in. Run by hand: gh workflow run kaset.yml
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: windows-vst3 (Kaset)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: subverselab-kaset
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE FetchContent
+        uses: actions/cache@v4
+        with:
+          path: subverselab-kaset/build/_deps
+          key: ${{ runner.os }}-juce-9.0.1-subverselab-kaset
+
+      - name: Configure (Release, x64)
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 + render + ui_snapshot
+        run: cmake --build build --config Release --target Kaset_VST3 render ui_snapshot --parallel
+
+      - name: Self-test
+        run: ./build/render_artefacts/Release/render.exe --selftest
+
+      - name: Zip VST3 bundle
+        run: |
+          cd build/Kaset_artefacts/Release/VST3
+          7z a -r "$GITHUB_WORKSPACE/KASET-windows-vst3.zip" "KASET.vst3"
+
+      # The panel as Windows draws it, so the lettering can be checked without a Windows machine.
+      - name: Panel snapshots
+        continue-on-error: true
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/KASET-windows-panel"
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe "$GITHUB_WORKSPACE/KASET-windows-panel/front.png"
+          HELP=1 ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe "$GITHUB_WORKSPACE/KASET-windows-panel/help.png"
+
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: KASET-windows-panel
+          path: KASET-windows-panel/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KASET-windows-vst3
+          path: KASET-windows-vst3.zip

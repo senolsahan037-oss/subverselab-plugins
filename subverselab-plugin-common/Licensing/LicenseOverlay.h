@@ -116,7 +116,7 @@ public:
         if (! on)
         {
             const auto f = st.fine (10.5f);
-            const juce::String lead ("Buy or find your key at"), link ("subverselab.com/launch");
+            const juce::String lead ("Buy or find your key at"), link (linkText());
             auto width = [&f] (const juce::String& t)
             {
                 juce::GlyphArrangement ga;
@@ -223,6 +223,13 @@ private:
     juce::Rectangle<float> inner() const { return cardBounds().reduced (34.0f, 28.0f); }
     juce::Rectangle<float> fieldArea() const { return inner().withTrimmedTop (62.0f).withHeight (36.0f); }
     juce::Rectangle<int> buttonRow() const { return inner().withTrimmedTop (62.0f + 36.0f + 18.0f).withHeight (36.0f).toNearestInt(); }
+    /** The visible link: LicenseConfig::buyUrl without the scheme and a trailing slash (the click opens the same buyUrl). */
+    juce::String linkText() const
+    {
+        auto u = lic.config().buyUrl.trim();
+        if (u.containsIgnoreCase ("://")) u = u.fromFirstOccurrenceOf ("://", false, false);
+        return u.trimCharactersAtEnd ("/");
+    }
     juce::Rectangle<int> linkArea() const { return inner().withTrimmedTop (62.0f + 36.0f + 18.0f + 36.0f + 12.0f).withHeight (16.0f).toNearestInt(); }
     juce::Rectangle<int> messageArea() const { return inner().withTrimmedTop (62.0f + 36.0f + 18.0f + 36.0f + 12.0f + 18.0f).withHeight (16.0f).toNearestInt(); }
 

@@ -47,7 +47,7 @@ MARK_INK = os.path.join(BRAND_ROOT, "mark-only-ink.png")
 WORDMARK_CREAM = os.path.join(BRAND_ROOT, "wordmark-only-cream.png")
 WORDMARK_INK = os.path.join(BRAND_ROOT, "wordmark-only-ink.png")
 
-# subverselab-kaset/tools -> 01_AI_Tools
+# subverselab-kaset/tools -> 01_Products
 AI_TOOLS_ROOT = os.path.abspath(os.path.join(TOOLS_DIR, "..", ".."))
 REVERB_ROOT = os.path.join(AI_TOOLS_ROOT, "subverselab-reverb")
 KASET_ROOT = os.path.join(AI_TOOLS_ROOT, "subverselab-kaset")
@@ -513,8 +513,18 @@ def render_hero(ui, product_name, tagline, size=(FEED_W, FEED_H)):
 
     rect_w = int(W * 0.86)
     rect_h = int(rect_w * ui.height / ui.width)
-    rx0 = (W - rect_w) // 2
     ry0 = int(H * 0.30)
+    # Taller faces (MIHENK, ELEK, TABAN, ALEV; 2026-10-15) ran into the name at the bottom: start higher and cap the
+    # height so the tilted panel and its shadow end above the name. Wide faces (KUBBE, KASET) are unchanged.
+    name_top = int(H * 0.855)
+    max_h = name_top - 150 - ry0
+    if rect_h > max_h:
+        ry0 = int(H * 0.17)
+        max_h = name_top - 150 - ry0
+        if rect_h > max_h:
+            rect_h = max_h
+            rect_w = int(rect_h * ui.width / ui.height)
+    rx0 = (W - rect_w) // 2
     rx1, ry1 = rx0 + rect_w, ry0 + rect_h
 
     depth = 16  # panel thickness, in px, for the extra "device edge"
@@ -804,7 +814,7 @@ def render_duo_family(kubbe_ui, kaset_ui, size=(FEED_W, FEED_H)):
 
     f_head = font(34)
     head_y = 150
-    draw_tracked_text(draw, (0, head_y), "SUBVERSE-LAB HARDWARE", f_head, CREAM, tracking=8, anchor_center_x=W / 2)
+    draw_tracked_text(draw, (0, head_y), "SUBVERSELAB HARDWARE", f_head, CREAM, tracking=8, anchor_center_x=W / 2)
 
     card_w = int(W * 0.40)
     gap = int(W * 0.04)
@@ -1170,7 +1180,7 @@ def render_contact_sheet(entries, cols=6):
     draw = ImageDraw.Draw(sheet)
 
     f_head = font(40)
-    draw_tracked_text(draw, (0, 30), "SUBVERSE-LAB — OCTOBER INSTAGRAM PLAN — CONTACT SHEET", f_head, CREAM,
+    draw_tracked_text(draw, (0, 30), "SUBVERSELAB — OCTOBER INSTAGRAM PLAN — CONTACT SHEET", f_head, CREAM,
                        tracking=4, anchor_center_x=W / 2)
 
     f_label = font(14, bold=False)

@@ -10,7 +10,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Kaset VERSION 1.1.0 LANGUAGES C CXX)
+project(Kaset VERSION 2.0.0 LANGUAGES C CXX)   # owner 24 Dec 2026: "2.0.0 olsun, imzala"
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,7 +19,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # audio through untouched (no demo mode). 1.0.x shipped with this OFF. Build with
 # -DSVL_LICENSING=OFF only for a plugin that must carry no licence checks, network
 # calls or licence files at all.
-option(SVL_LICENSING "Build the Lemon Squeezy / SVL licence-activation gate into the plugin" OFF)   # 1.1.0 ships ungated like 1.0.2 (2026-10-12)
+option(SVL_LICENSING "Build the Lemon Squeezy / SVL licence-activation gate into the plugin" OFF)   # 1.1.0 ships ungated like 1.0.2 (2026-10-12); so does 2.0.0
 
 # JUCE is fetched by CMake. To build offline against a checkout already on
 # disk, pass -DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE.
@@ -52,7 +52,7 @@ juce_add_plugin(Kaset
     PLUGIN_NAME "KASET"
     PRODUCT_NAME "KASET"
     BUNDLE_ID com.subverselab.kaset
-    VERSION "1.1.0"
+    VERSION "2.0.0"
     FORMATS ${SVL_KASET_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -74,7 +74,7 @@ juce_generate_juce_header(Kaset)
 # The SubverseLab mark and wordmark, cream on transparent, from Assets/Brand/logo,
 # and the panel typefaces, so no text depends on a font installed on the machine.
 juce_add_binary_data(KasetAssets SOURCES
-    Assets/mark_cream.png Assets/wordmark_cream.png
+    Assets/mark_cream.png Assets/panel_base.jpg Assets/panel_parts.png
     Assets/Fonts/texgyreheros-bold.otf Assets/Fonts/texgyreheros-regular.otf
     Assets/Fonts/texgyreheros-italic.otf Assets/Fonts/DejaVuSansMono-Bold.ttf)
 set_target_properties(KasetAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -103,7 +103,8 @@ target_link_libraries(Kaset
 # Plugin code built into the console tools below, with the macros the
 # plugin wrapper would otherwise define.
 set(KASET_TOOL_DEFS ${KASET_DEFS}
-    JucePlugin_Name="KASET"
+    JucePlugin_Name="KASET" JucePlugin_VersionString="${PROJECT_VERSION}"
+    SVL_CONNECT_OFFLINE=1   # SvlConnect: the tools never touch the network or the real data folder
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
     JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0
     JUCE_MODAL_LOOPS_PERMITTED=1)   # the selftest pumps the message loop for the background licence re-check

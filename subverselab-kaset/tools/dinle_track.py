@@ -5,7 +5,7 @@
 kasetraw is built from tools/kasetraw.cpp (plain C++17, no JUCE):
     clang++ -std=c++17 -O2 tools/kasetraw.cpp -o <scratch>/kasetraw
 
-Writes to 01_AI_Tools/prototypes/DINLE/18_KASET_TRACK/ (or [out dir]): the dry loop, then for three settings the MIX render and the
+Writes to 01_Products/prototypes/DINLE/18_KASET_TRACK/ (or [out dir]): the dry loop, then for three settings the MIX render and the
 TRACK render (TRACK gain-matched to MIX by RMS over the loop), olcum.json with every number, and OKU.md (plain Turkish, ASCII).
 Both renders have their own latency removed (kasetraw does that), so they line up with the dry loop and with each other.
 NOT RUN as written (owner rule: nothing is built or run before the November builds).

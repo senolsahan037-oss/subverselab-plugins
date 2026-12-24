@@ -5,6 +5,10 @@
 const juce::StringArray KasetProcessor::generationNames { "MASTER", "1ST DUB", "2ND DUB", "3RD DUB", "4TH DUB" };
 const juce::StringArray KasetProcessor::tapeNames { "NORMAL", "CHROME", "METAL" };
 
+svl::connect::Product svl::connect::product() { return { "kaset", "KASET", JucePlugin_VersionString, "KASET" }; }
+
+static constexpr const char* kHeldKeys[] { "stop", "tangle", "flip", "half", "crinkle" };   // momentary: never undone, never saved as held
+
 juce::AudioProcessorValueTreeState::ParameterLayout KasetProcessor::createLayout()
 {
     using namespace juce;
@@ -30,6 +34,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout KasetProcessor::createLayout
     // automated: a latency change in the middle of playback is a decision for the person at the panel. Off = MIX = the sound of 1.1.0.
     // Last in the layout so no parameter index moves.
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "track", 1 }, "Track", false, AudioParameterBoolAttributes().withAutomatable (false)));
+    // STOP under the cassette: held = the tape slows to a stand, released = it carries on. Automatable, never undone, never saved as held.
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "stop", 2 }, "Stop", false));
+    // TANGLE: held = the loose tape takes hold of the capstan. Like STOP: automatable, never undone, never saved as held.
+    // Version hint 2 on both: they are newer than 1.1.0, so an AU host lists them after the parameters it already knows.
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "tangle", 2 }, "Tangle", false));
+    // FLIP, HALF, CRINKLE (24 Dec 2026): held keys like STOP and TANGLE, same version hint.
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "flip", 2 }, "Flip", false));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "half", 2 }, "Half", false));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "crinkle", 2 }, "Crinkle", false));
     return l;
 }
 
@@ -39,6 +52,44 @@ KasetProcessor::KasetProcessor()
       apvts (*this, nullptr, "Kaset", createLayout())
 {
     apvts.addParameterListener ("track", this);
+    for (auto* id : kHeldKeys) undo.ignore (id);
+}
+
+const char* KasetProcessor::heldKeyId (DeckKey k)
+{
+    switch (k)
+    {
+        case DeckKey::stop:    return "stop";
+        case DeckKey::tangle:  return "tangle";
+        case DeckKey::flip:    return "flip";
+        case DeckKey::half:    return "half";
+        case DeckKey::crinkle: return "crinkle";
+        case DeckKey::rew: case DeckKey::play: case DeckKey::ffwd: break;
+    }
+    return nullptr;
+}
+
+void KasetProcessor::pressDeckKey (DeckKey k)
+{
+    if (auto* id = heldKeyId (k))   // the held keys are parameters, so a host can play them
+    {
+        auto* p = apvts.getParameter (id);
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (1.0f);
+        keyGesture[(int) k] = true;
+        return;
+    }
+    deckPress = k == DeckKey::ffwd ? 1 : k == DeckKey::rew ? 2 : 3;
+}
+
+void KasetProcessor::releaseDeckKey (DeckKey k)
+{
+    auto* id = heldKeyId (k);
+    if (id == nullptr || ! keyGesture[(int) k]) return;
+    keyGesture[(int) k] = false;
+    auto* p = apvts.getParameter (id);
+    p->setValueNotifyingHost (0.0f);
+    p->endChangeGesture();
 }
 
 KasetProcessor::~KasetProcessor()
@@ -78,6 +129,7 @@ kaset::Controls KasetProcessor::controls() const
 {
     auto v = [this] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
     kaset::Controls c;
+    c.strong = strongTape.load();
     c.generation = (int) v ("generation") + 1;
     c.tape = (kaset::TapeType) (int) v ("tape");
     c.drive = v ("drive");
@@ -96,6 +148,8 @@ void KasetProcessor::prepareToPlay (double sr, int block)
     engine.setTrack (trackApplied);
     switchPhase = 0;
     engineSwitchPending = false;
+    deck.prepare (sr);
+    deckPress = 0;
     fadeLen = juce::jmax (1, juce::roundToInt (0.010 * sr));
     latNow = engine.latency();
     setLatencySamples (engine.latency());
@@ -115,6 +169,10 @@ void KasetProcessor::prepareToPlay (double sr, int block)
     powerCoef = std::exp (-1.0 / (1.5 * sr));
     inPower = outPower = 0.0;
     autoGain = 1.0f;
+    // The first 0.3 s of a session: the tape's own onset is slower than the dry signal's, so the ratio of the two starts out far too high
+    // (up to the 4x limit) and the gain jumped +4.5 dB for ~10 ms (as in 1.1.0). Until then it glides to the measured value (60 ms);
+    // after that it is the measured value itself, sample for sample as before.
+    agWarm = 0; agWarmLen = (int) (0.3 * sr); agStep = (float) (1.0 - std::exp (-1.0 / (0.06 * sr)));
 #if SVL_LICENSING
     playGain = (apvts.getRawParameterValue ("play")->load() > 0.5f && license.isLicensed()) ? 1.0f : 0.0f;
 #else
@@ -192,6 +250,21 @@ void KasetProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     const float playTarget = (apvts.getRawParameterValue ("play")->load() > 0.5f) ? 1.0f : 0.0f;
 #endif
 
+    // The deck keys act on the tape's own output, after the auto gain: before it, auto gain would answer a stopped tape with more level.
+    deck.stopKey (apvts.getRawParameterValue ("stop")->load() > 0.5f);
+    deck.tangleKey (apvts.getRawParameterValue ("tangle")->load() > 0.5f);
+    deck.flipKey (apvts.getRawParameterValue ("flip")->load() > 0.5f);
+    deck.halfKey (apvts.getRawParameterValue ("half")->load() > 0.5f);
+    deck.crinkleKey (apvts.getRawParameterValue ("crinkle")->load() > 0.5f);
+    switch (deckPress.exchange (0))
+    {
+        case 1: deck.windKey (1); break;
+        case 2: deck.windKey (-1); break;
+        case 3: deck.playKey(); break;
+        default: break;
+    }
+    double reel = 0.0;
+
     const int N = (int) dryDelay[0].size();
     int lat = latNow;   // the dry tap: it moves to the new mode's latency on the sample after the fade-out ends
     double sum[2] = { 0.0, 0.0 };
@@ -239,9 +312,17 @@ void KasetProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         inPower = powerCoef * inPower + (1.0 - powerCoef) * 0.5 * (dry[0] * dry[0] + dry[1] * dry[1]);
         outPower = powerCoef * outPower + (1.0 - powerCoef) * 0.5 * (wl * wl + wr * wr);
         if (autoOn && outPower > 1.0e-9 && inPower > 1.0e-9)
-            autoGain = (float) juce::jlimit (0.25, 4.0, std::sqrt (inPower / outPower));   // ±12 dB: a 4th dub on bright material needs more than 6
+        {
+            const float want = (float) juce::jlimit (0.25, 4.0, std::sqrt (inPower / outPower));   // ±12 dB: a 4th dub on bright material needs more than 6
+            if (agWarm < agWarmLen) { ++agWarm; autoGain += (want - autoGain) * agStep; }
+            else autoGain = want;
+        }
         else if (! autoOn)
             autoGain += (1.0f - autoGain) * 0.001f;
+
+        float tape[2] = { wl * autoGain, wr * autoGain };
+        deck.process (&tape[0], &tape[1], 1);   // hands them back untouched while the tape simply plays
+        reel += deck.reelSpeed();
 
         playGain += (playTarget - playGain) * playStep;
         // In BYPASS the output level is bypassed too: the signal leaves exactly as it came in.
@@ -249,7 +330,7 @@ void KasetProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         float o[2];
         for (int c = 0; c < 2; ++c)
         {
-            o[c] = (dry[c] * (1.0f - mix) + wet.getSample (c, i) * autoGain * mix) * og;
+            o[c] = (dry[c] * (1.0f - mix) + tape[c] * mix) * og;
             if (switchPhase != 0) o[c] *= sg;
             sum[c] += (double) o[c] * o[c];
         }
@@ -266,16 +347,24 @@ void KasetProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
 
     silentBlocks = peak > 1.0e-4f ? 0 : silentBlocks + 1;
     const bool running = silentBlocks < (int) (0.5 * sampleRate / juce::jmax (1, n));
-    uiRunning = running && playTarget > 0.5f;
-    if (running && playTarget > 0.5f)
-        uiTapeSeconds = uiTapeSeconds.load() + n / sampleRate;
+    const bool keyed = deck.currentState() != kaset::Deck::State::live;   // a key moves the tape even when nothing is playing in the host
+    uiRunning = (running || keyed) && playTarget > 0.5f;
+    uiReelSpeed = n > 0 ? (float) (reel / n) : 1.0f;
+    uiWind = deck.winding();
+    if (uiRunning)
+        uiTapeSeconds = juce::jmax (0.0, uiTapeSeconds.load() + reel / sampleRate);   // runs with the tape, back too (the reels)
 }
 
 juce::AudioProcessorEditor* KasetProcessor::createEditor() { return new KasetEditor (*this); }
 
 void KasetProcessor::getStateInformation (juce::MemoryBlock& data)
 {
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState();
+    for (auto* id : kHeldKeys)
+        if (auto p = state.getChildWithProperty ("id", id); p.isValid())
+            p.setProperty ("value", 0.0f, nullptr);   // saved while the key is held: the session must not open silent or tangled
+    state.setProperty ("engine", strongTape.load() ? 2 : 1, nullptr);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, data);
 }
 
@@ -284,6 +373,7 @@ void KasetProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
         {
+            strongTape = xml->getIntAttribute ("engine", 1) >= 2;   // sessions of 1.1.0 and before carry no number
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
             undo.clear();   // the old steps describe a state that is gone
         }
