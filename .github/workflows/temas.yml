@@ -1,0 +1,61 @@
+name: TEMAS
+
+# TEMAS alone, so a TEMAS release does not rebuild every other plug-in. Run by hand: gh workflow run temas.yml
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: windows-vst3 (Temas)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: subverselab-temas
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE FetchContent
+        uses: actions/cache@v4
+        with:
+          path: subverselab-temas/build/_deps
+          key: ${{ runner.os }}-juce-9.0.1-subverselab-temas
+
+      - name: Configure (Release, x64)
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 + render + ui_snapshot
+        run: cmake --build build --config Release --target Temas_VST3 render ui_snapshot --parallel
+
+      - name: Self-test
+        run: ./build/render_artefacts/Release/render.exe --selftest
+
+      - name: Zip VST3 bundle
+        run: |
+          cd build/Temas_artefacts/Release/VST3
+          7z a -r "$GITHUB_WORKSPACE/TEMAS-windows-vst3.zip" "TEMAS.vst3"
+
+      - name: pluginval (strictness 10)
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y pluginval.zip
+          ./pluginval.exe --strictness-level 10 --validate-in-process --validate "build/Temas_artefacts/Release/VST3/TEMAS.vst3"
+
+      # The panel as Windows draws it, so the lettering can be checked without a Windows machine; and the panel's own checks.
+      - name: Panel snapshots and checks
+        continue-on-error: true
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/TEMAS-windows-panel"
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe "$GITHUB_WORKSPACE/TEMAS-windows-panel" cheerful list help update
+          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe --checks
+
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: TEMAS-windows-panel
+          path: TEMAS-windows-panel/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TEMAS-windows-vst3
+          path: TEMAS-windows-vst3.zip

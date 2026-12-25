@@ -11,7 +11,7 @@
 set -euo pipefail
 DRY="${DRY:-}"
 
-SRC_ROOT="${1:-/Users/senolsahan/Desktop/SubverseLab-Launchpad/01_AI_Tools}"
+SRC_ROOT="${1:-/Users/senolsahan/Desktop/SubverseLab-Launchpad/01_Products}"
 DEST_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 EXCLUDES=(
@@ -69,6 +69,13 @@ sync_plugin subverselab-kor        # ALEV (working name KOR)
 sync_plugin subverselab-kiyma
 sync_plugin subverselab-joggernoise  # JOGGERNOISE (tempo-synced distortion; CI: .github/workflows/joggernoise.yml)
 sync_plugin subverselab-highstereo   # HIGH STEREO (free stereo tool; CI: .github/workflows/highstereo.yml)
+# TEMAS (bad-connection synth, free for a comment; CI: .github/workflows/temas.yml). Not the web prototype, the film and box tools, or
+# panel_heat.jpg (an old layer that is not compiled in).
+echo "Syncing subverselab-temas (TEMAS)..."
+rsync -av --prune-empty-dirs $DRY \
+  "${EXCLUDES[@]}" --exclude 'prototype/' --exclude 'reference/' --exclude 'tools/film_dert/' --exclude 'tools/box_temas.py' --exclude 'panel_heat.jpg' \
+  "${INCLUDES_FILTER[@]}" \
+  "$SRC_ROOT/subverselab-temas/" "$DEST_ROOT/subverselab-temas/"
 # BOE-B (free dedication plug-in; CI: .github/workflows/boeb.yml, -DBOEB_PLUGIN=ON). Assets/Portrait/ (the downloaded source photo
 # and its working copies) is not used by the build and stays on the Mac: only Assets/Images/portrait_ink.png is compiled in.
 echo "Syncing subverselab-boeb (BOE-B)..."
@@ -104,7 +111,7 @@ rsync -av --prune-empty-dirs --delete $DRY \
   "${EXCLUDES[@]}" \
   --exclude 'build_ui/' --exclude 'out/' --exclude 'marketing/' --exclude 'notes/' \
   --include '*/' \
-  --include '/CMakeLists.txt' --include 'Source/***' --include 'tests/*.cpp' --include 'Assets/***' --include 'presets/***' \
+  --include '/CMakeLists.txt' --include 'Source/***' --include 'tests/*.cpp' --include 'tests/*.h' --include 'Assets/***' --include 'presets/***' \
   --include 'tools/svl.cpp' --include 'tools/svl_gen_checks.h' \
   --exclude '*' \
   "$SRC_ROOT/subverselab-studio/" "$DEST_ROOT/subverselab-studio/"
