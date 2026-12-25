@@ -424,6 +424,9 @@ void film (const juce::File& folder)
     }
 }
 
+#if JUCE_WINDOWS
+void window() { std::printf ("--window measures with the clocks of macOS\n"); }
+#else
 double spent (clockid_t c) { timespec t {}; clock_gettime (c, &t); return (double) t.tv_sec + 1.0e-9 * (double) t.tv_nsec; }
 
 /** The pictures drawn into memory say nothing of what the system adds on its way to the screen; only a window does. */
@@ -466,6 +469,7 @@ void window()
     go = false; audio.join();
     s.panel->removeFromDesktop();
 }
+#endif
 }
 
 int main (int argc, char** argv)
