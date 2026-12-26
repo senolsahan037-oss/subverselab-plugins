@@ -5,7 +5,7 @@
             Decay, echo sync, freeze, ducking, determinism and level checks.
             Exit code 0 only if every check passes.
 
-        render <in.wav> <out.wav> <place 0-2> [mix] [decay] [duck] [bpm] [echoSync 0/1] [lowCut] [highCut]
+        render <in.wav> <out.wav> <place 0-2> [mix] [decay] [duck] [bpm] [echoSync 0/1] [lowCut] [highCut] [engine 1/2]
 */
 #include <JuceHeader.h>
 #include "../Source/PluginProcessor.h"
@@ -31,6 +31,17 @@ void set (KubbeProcessor& p, const char* id, float value)
 {
     auto* param = p.apvts.getParameter (id);
     param->setValueNotifyingHost (param->convertTo0to1 (value));
+}
+
+/** Loads the processor the way a project saved by 1.1.0 does: the same state, without an engine number. */
+void asOldProject (KubbeProcessor& p)
+{
+    juce::MemoryBlock m;
+    p.getStateInformation (m);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize());
+    xml->removeAttribute ("engine");
+    juce::AudioProcessor::copyXmlToBinary (*xml, m);
+    p.setStateInformation (m.getData(), (int) m.getSize());
 }
 
 using Setup = std::function<void (KubbeProcessor&)>;
@@ -222,6 +233,75 @@ int selftest()
         check (worst <= typical * 1.1f, "Place switch: largest step " + juce::String (worst, 3) + " vs " + juce::String (typical, 3) + " elsewhere");
     }
 
+    // 8. The engine number: a new instance runs the second engine, a project of 1.1.0 the first, and both survive a save and load.
+    {
+        KubbeProcessor fresh, old, again, oldAgain;
+        set (old, "decay", 1.7f);
+        asOldProject (old);
+        juce::MemoryBlock a, b;
+        fresh.getStateInformation (a); again.setStateInformation (a.getData(), (int) a.getSize());
+        old.getStateInformation (b); oldAgain.setStateInformation (b.getData(), (int) b.getSize());
+        check (fresh.secondEngine() && ! old.secondEngine() && again.secondEngine() && ! oldAgain.secondEngine()
+                   && std::abs (oldAgain.apvts.getRawParameterValue ("decay")->load() - 1.7f) < 0.001f,
+               "engine: new instances run the second, a 1.1.0 project keeps the first, a save and load changes neither");
+    }
+
+    // 9. A sound living only in the sides has a reverb, and what plays on the left is answered from the left first.
+    for (int place = 0; place < 3; ++place)
+    {
+        auto mid = noise ((int) sr, 0.2f), side = mid, left = mid;
+        for (auto* b : { &mid, &side, &left }) b->copyFrom (1, 0, *b, 0, 0, b->getNumSamples());
+        side.applyGain (1, 0, side.getNumSamples(), -1.0f);
+        left.clear (1, 0, left.getNumSamples());
+        const auto m = run (mid, sr, wetOnly (place, 1.0f)), s = run (side, sr, wetOnly (place, 1.0f)), l = run (left, sr, wetOnly (place, 1.0f));
+        const double db = 10.0 * std::log10 (energy (s, 0, (int) sr) / energy (m, 0, (int) sr));
+        const double lean = 20.0 * std::log10 (l.getRMSLevel (0, 0, (int) (0.3 * sr)) / l.getRMSLevel (1, 0, (int) (0.3 * sr)));
+        check (db > -9.0 && lean > 2.0, juce::String (svrb::characterAt (place).name) + ": sides alone come back " + juce::String (db, 1)
+                   + " dB against the centre; a sound on the left leans left by " + juce::String (lean, 1) + " dB");
+    }
+
+    // 10. The same decay at every sample rate, up to the top.
+    for (int place = 0; place < 2; ++place)
+    {
+        double t[3] {}; int i = 0;
+        for (double rate : { 44100.0, 48000.0, 96000.0 })
+        {
+            auto h = run (impulse (rate, 14.0), rate, [=] (KubbeProcessor& p) { wetOnly (place, 1.0f) (p); set (p, "distance", 0.0f); });
+            for (int c = 0; c < 2; ++c)
+            {
+                juce::IIRFilter f, g;
+                f.setCoefficients (juce::IIRCoefficients::makeBandPass (rate, 7000.0, 2.0)); g.setCoefficients (juce::IIRCoefficients::makeBandPass (rate, 7000.0, 2.0));
+                f.processSamples (h.getWritePointer (c), h.getNumSamples()); g.processSamples (h.getWritePointer (c), h.getNumSamples());
+            }
+            t[i++] = t60 (h, rate);
+        }
+        const double spread = (juce::jmax (t[0], t[1], t[2]) / juce::jmin (t[0], t[1], t[2]) - 1.0) * 100.0;
+        check (spread < 8.0, juce::String (svrb::characterAt (place).name) + ": decay at 7 kHz is " + juce::String (t[0], 2) + " / " + juce::String (t[1], 2) + " / " + juce::String (t[2], 2)
+                   + " s at 44.1 / 48 / 96 kHz, " + juce::String (spread, 1) + " % apart");
+    }
+
+    // 11. FREEZE keeps the top end: 4 kHz and up within 1 dB over 20 s.
+    {
+        auto out = run (noise ((int) (24.0 * sr), 0.2f), sr, wetOnly (0, 1.0f), 512, 120.0, [&] (KubbeProcessor& p, int pos) { if (pos >= (int) sr) set (p, "freeze", 1.0f); });
+        for (int c = 0; c < 2; ++c) { juce::IIRFilter f; f.setCoefficients (juce::IIRCoefficients::makeHighPass (sr, 4000.0)); f.processSamples (out.getWritePointer (c), out.getNumSamples()); }
+        const double db = 10.0 * std::log10 (energy (out, (int) (22.0 * sr), (int) (24.0 * sr)) / energy (out, (int) (2.0 * sr), (int) (4.0 * sr)));
+        check (std::abs (db) < 1.0, "Freeze: 4 kHz and up moves " + juce::String (db, 2) + " dB over 20 s");
+    }
+
+    // 12. Hammam -> Cistern -> Valley -> Hammam in quick succession: every old tail rings on, nothing jumps.
+    {
+        auto in = noise ((int) (4.0 * sr), 0.2f);
+        in.clear ((int) (1.6 * sr), in.getNumSamples() - (int) (1.6 * sr));
+        auto out = run (in, sr, wetOnly (0, 1.0f), 480, 120.0, [] (KubbeProcessor& p, int pos)
+                        { set (p, "place", pos < 48000 ? 0.0f : pos < 57600 ? 1.0f : pos < 67200 ? 2.0f : 0.0f); });
+        float step = 0.0f, usual = 0.0f; double least = 1.0e9;
+        for (int i = 1; i < (int) (1.6 * sr); ++i)
+            (i < 48000 ? usual : step) = juce::jmax (i < 48000 ? usual : step, std::abs (out.getSample (0, i) - out.getSample (0, i - 1)));
+        for (int i = 48000; i < 86400; i += 480) least = juce::jmin (least, energy (out, i, i + 480));
+        const double before = energy (out, 43200, 48000) / 10.0, hole = 10.0 * std::log10 (least / before);
+        check (step <= usual * 1.2f && hole > -12.0, "Place switched three times in 0.4 s: largest step " + juce::String (step, 3) + " vs " + juce::String (usual, 3)
+                   + ", quietest 10 ms " + juce::String (hole, 1) + " dB");
+    }
 
 #if SVL_LICENSING
     // Licensing: the answers the licence server can give, parsed without a network.
@@ -472,7 +552,7 @@ int main (int argc, char** argv)
         return selftest();
     if (argc < 4)
     {
-        std::printf ("render --selftest\nrender <in.wav> <out.wav> <place 0-2> [mix] [decay] [duck] [bpm] [echoSync] [lowCut] [highCut]\n");
+        std::printf ("render --selftest\nrender <in.wav> <out.wav> <place 0-2> [mix] [decay] [duck] [bpm] [echoSync] [lowCut] [highCut] [engine 1/2]\n");
         return 2;
     }
 
@@ -490,7 +570,8 @@ int main (int argc, char** argv)
     auto out = run (in, sr, [&] (KubbeProcessor& p) {
         set (p, "place", arg (3, 0)); set (p, "mix", arg (4, 0.3f)); set (p, "decay", arg (5, 1.0f));
         set (p, "duck", arg (6, 0.0f)); set (p, "echoSync", arg (8, 0.0f));
-        set (p, "lowCut", arg (9, 20.0f)); set (p, "highCut", arg (10, 20000.0f)); }, 512, arg (7, 120.0f));
+        set (p, "lowCut", arg (9, 20.0f)); set (p, "highCut", arg (10, 20000.0f));
+        if (arg (11, 2.0f) < 1.5f) asOldProject (p); }, 512, arg (7, 120.0f));
 
     juce::File f { juce::String (argv[2]) };
     f.deleteFile();

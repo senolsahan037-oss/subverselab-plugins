@@ -2,10 +2,11 @@
 
 #include <JuceHeader.h>
 #include "SvlUndo.h"
+#include "SvlConnect.h"
 #if SVL_LICENSING
 #include "LicenseConfig.h"
 #endif
-#include "ReverbEngine.h"
+#include "ReverbEngine2.h"
 
 class KubbeProcessor : public juce::AudioProcessor
 {
@@ -44,17 +45,31 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     svl::ParamUndo undo { *this };   // Cmd+Z / Cmd+Shift+Z: editor edits only, never host automation (SvlUndo.h)
+    juce::SharedResourcePointer<svl::connect::Connect> connect;   // crash reports and the update notice (SvlConnect.h, CONNECT.md)
 #if SVL_LICENSING
     svl::License license { kubbeLicenseConfig() };   // no licence: audio passes through untouched
 #endif
+
+    /** The engine this instance runs. New instances get the second one; a project saved by 1.1.0 or before carries no
+        number and keeps the first, so it sounds the way it was mixed. Saved with the state. */
+    bool secondEngine() const { return engineTwo.load(); }
 
     std::atomic<float> uiDuck { 0.0f };    // how far the wet is ducked, 0..1
     std::atomic<double> uiBpm { 120.0 };
 
 private:
+    void processFirst (int wanted, const svrb::Controls&, int n);    // 1.1.0, bit for bit
+    void processSecond (int wanted, const svrb::Controls&, int n);
+
+    std::atomic<bool> engineTwo { true };
+    bool runningTwo = true;
+
     svrb::ReverbEngine engines[svrb::kNumCharacters];
     int current = 0, fading = -1;
     float fadeGain = 0.0f, fadeStep = 0.0f;
+
+    svrb::ReverbEngine2 engines2[svrb::kNumCharacters];
+    float placeGain[svrb::kNumCharacters] {};    // every place left behind rings out by itself, however often the place is switched
 
     juce::AudioBuffer<float> dry, wet, fadeWet, silence;
     juce::SmoothedValue<float> mixSmooth;

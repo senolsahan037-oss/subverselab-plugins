@@ -1,6 +1,6 @@
 # SubverseLab Kubbe
 
-"Kubbe" is Turkish for dome: the hammam dome the sound comes back from. A reverb built from three real spaces instead of the usual list of algorithms, on the face of a 1979 rack unit (Model KB-79) as it looked the day it left the factory:
+"Kubbe" is Turkish for dome: the hammam dome the sound comes back from. A reverb built from three real spaces instead of the usual list of algorithms, on the face of a 1979 rack unit as it looked the day it left the factory:
 
 - **Hammam**: a marble dome. Dense, bright first reflections, a flutter between parallel walls, a ring in the low mids.
 - **Cistern**: an underground cistern. The column slaps arrive late and sparse, and the tail is long, dark and moves slowly like water.
@@ -12,7 +12,17 @@ VST3, AU and Standalone, macOS arm64.
 
 Mix, Decay (shown in measured seconds), Pre-delay (ms, or synced from 1/64 to 1/4), Distance (near: early reflections up front; far: the room, darker), Low Cut, High Cut, Width, Duck (the tail steps back while the source plays, up to 24 dB), Freeze, Echo Sync (Valley only).
 
-When you switch place, the old tail rings out over 1.5 s instead of being cut.
+When you switch place, the old tail rings out over 1.5 s instead of being cut, however often you switch.
+
+Every knob shows its value; resting the pointer on a control explains it at the bottom left; "?" explains the panel; a double-click returns a knob to its default.
+
+## Two engines
+
+`Source/ReverbEngine2.h` (new instances) carries the same three places left and right apart, through 16 lines, with a decay that does not depend on the sample rate, a lossless Freeze and a 24 dB/octave Low Cut. `Source/ReverbEngine.h` is the engine of 1.1.0, untouched: a project saved by it has no `engine` number in its state and opens with it, bit for bit the same sound.
+
+## The panel picture
+
+`Assets/Panel` is drawn in Blender: `~/SubverseLab/KUBBE_yeni_arayuz/3d/ciz.sh <dir>`, then `tools/panel_assets.py`. Letters, scales, pointers and screens are drawn by the plug-in.
 
 ## Measured, not nominal
 
@@ -31,8 +41,8 @@ To build against a JUCE checkout already on disk, add `-DFETCHCONTENT_SOURCE_DIR
 
 ```bash
 ./build/render_artefacts/Release/render --selftest
-./build/render_artefacts/Release/render in.wav out.wav <place 0-2> [mix] [decay] [duck] [bpm] [echoSync]
-./build/ui_snapshot_artefacts/Release/ui_snapshot out.png
+./build/render_artefacts/Release/render in.wav out.wav <place 0-2> [mix] [decay] [duck] [bpm] [echoSync] [lowCut] [highCut] [engine 1/2]
+./build/ui_snapshot_artefacts/Release/ui_snapshot out.png [id=value ...] [hover=<id>] [help=1] [checks=1]
 auval -v aufx Kbbe Svlb
 ```
 
@@ -50,4 +60,3 @@ auval -v aufx Kbbe Svlb
 
 - Code signing and notarisation.
 - A Windows build.
-- Switching place again while the previous tail is still fading cuts that older tail.

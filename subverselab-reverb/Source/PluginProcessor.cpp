@@ -5,10 +5,12 @@
 const juce::StringArray KubbeProcessor::placeNames { "Hammam", "Cistern", "Valley" };
 const juce::StringArray KubbeProcessor::placeLines {
     "Marble dome. Dense, bright, a flutter between the walls.",
-    "Underground stone and water. Late column slaps, a long dark tail.",
+    "Stone and water. Late column slaps, a long dark tail.",
     "Open air. The far slopes answer one by one, each darker."
 };
 const juce::StringArray KubbeProcessor::noteNames { "ms", "1/64", "1/32", "1/16", "1/8", "1/4" };
+
+svl::connect::Product svl::connect::product() { return { "kubbe", "KUBBE", JucePlugin_VersionString, "KUBBE" }; }
 
 double KubbeProcessor::noteBeats (int index)
 {
@@ -90,9 +92,15 @@ void KubbeProcessor::prepareToPlay (double sr, int block)
 {
     sampleRate = sr;
     for (int i = 0; i < svrb::kNumCharacters; ++i)
+    {
         engines[i].prepare (sr, svrb::characterAt (i));
+        engines2[i].prepare (sr, svrb::characterAt (i));
+        placeGain[i] = 0.0f;
+    }
     current = (int) apvts.getRawParameterValue ("place")->load();
+    placeGain[current] = 1.0f;
     fading = -1;
+    runningTwo = engineTwo.load();
 
     dry.setSize (2, block);
     wet.setSize (2, block);
@@ -145,35 +153,16 @@ void KubbeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     for (int c = 0; c < 2; ++c)
         dry.copyFrom (c, 0, buffer, juce::jmin (c, inCh - 1), 0, n);
 
-    // A new place: the old one keeps ringing out without input.
     const int wanted = (int) apvts.getRawParameterValue ("place")->load();
-    if (wanted != current)
-    {
-        fading = current;
-        fadeGain = 1.0f;
-        fadeStep = 1.0f / (1.5f * (float) sampleRate);
-        current = wanted;
-        engines[current].reset();
-    }
-
     const auto ctl = controlsFor (bpm);
-    engines[current].update (ctl);
-    engines[current].process (dry.getReadPointer (0), dry.getReadPointer (1),
-                              wet.getWritePointer (0), wet.getWritePointer (1), n);
-
-    if (fading >= 0)
+    if (runningTwo != engineTwo.load())      // a project of the other kind was loaded into this instance
     {
-        engines[fading].process (silence.getReadPointer (0), silence.getReadPointer (1),
-                                 fadeWet.getWritePointer (0), fadeWet.getWritePointer (1), n);
-        for (int i = 0; i < n; ++i)
-        {
-            fadeGain = juce::jmax (0.0f, fadeGain - fadeStep);
-            for (int c = 0; c < 2; ++c)
-                wet.addSample (c, i, fadeWet.getSample (c, i) * fadeGain);
-        }
-        if (fadeGain <= 0.0f)
-            fading = -1;
+        runningTwo = ! runningTwo;
+        for (int i = 0; i < svrb::kNumCharacters; ++i) placeGain[i] = i == wanted ? 1.0f : 0.0f;
+        current = wanted; fading = -1;
+        if (runningTwo) engines2[wanted].reset(); else engines[wanted].reset();
     }
+    if (runningTwo) processSecond (wanted, ctl, n); else processFirst (wanted, ctl, n);
 
     mixSmooth.setTargetValue (apvts.getRawParameterValue ("mix")->load());
     duckSmooth.setTargetValue (apvts.getRawParameterValue ("duck")->load());
@@ -203,11 +192,79 @@ void KubbeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     uiDuck = duckedMost;
 }
 
+void KubbeProcessor::processFirst (int wanted, const svrb::Controls& ctl, int n)
+{
+    // A new place: the old one keeps ringing out without input.
+    if (wanted != current)
+    {
+        fading = current;
+        fadeGain = 1.0f;
+        fadeStep = 1.0f / (1.5f * (float) sampleRate);
+        current = wanted;
+        engines[current].reset();
+    }
+
+    engines[current].update (ctl);
+    engines[current].process (dry.getReadPointer (0), dry.getReadPointer (1),
+                              wet.getWritePointer (0), wet.getWritePointer (1), n);
+
+    if (fading >= 0)
+    {
+        engines[fading].process (silence.getReadPointer (0), silence.getReadPointer (1),
+                                 fadeWet.getWritePointer (0), fadeWet.getWritePointer (1), n);
+        for (int i = 0; i < n; ++i)
+        {
+            fadeGain = juce::jmax (0.0f, fadeGain - fadeStep);
+            for (int c = 0; c < 2; ++c)
+                wet.addSample (c, i, fadeWet.getSample (c, i) * fadeGain);
+        }
+        if (fadeGain <= 0.0f)
+            fading = -1;
+    }
+}
+
+void KubbeProcessor::processSecond (int wanted, const svrb::Controls& ctl, int n)
+{
+    // A place that has gone quiet starts clean; one that is still ringing out is picked up where it is, without a jump.
+    if (wanted != current)
+    {
+        current = wanted;
+        if (placeGain[current] <= 0.0f)
+        {
+            engines2[current].reset();
+            placeGain[current] = 1.0f;
+        }
+    }
+
+    const float down = 1.0f / (1.5f * (float) sampleRate), up = 1.0f / (0.05f * (float) sampleRate);
+    engines2[current].update (ctl);
+    engines2[current].process (dry.getReadPointer (0), dry.getReadPointer (1), wet.getWritePointer (0), wet.getWritePointer (1), n);
+    if (placeGain[current] < 1.0f)
+        for (int i = 0; i < n; ++i)
+        {
+            placeGain[current] = juce::jmin (1.0f, placeGain[current] + up);
+            for (int c = 0; c < 2; ++c) wet.setSample (c, i, wet.getSample (c, i) * placeGain[current]);
+        }
+
+    for (int p = 0; p < svrb::kNumCharacters; ++p)
+    {
+        if (p == current || placeGain[p] <= 0.0f) continue;
+        engines2[p].process (silence.getReadPointer (0), silence.getReadPointer (1), fadeWet.getWritePointer (0), fadeWet.getWritePointer (1), n);
+        for (int i = 0; i < n; ++i)
+        {
+            placeGain[p] = juce::jmax (0.0f, placeGain[p] - down);
+            for (int c = 0; c < 2; ++c) wet.addSample (c, i, fadeWet.getSample (c, i) * placeGain[p]);
+        }
+    }
+}
+
 juce::AudioProcessorEditor* KubbeProcessor::createEditor() { return new KubbeEditor (*this); }
 
 void KubbeProcessor::getStateInformation (juce::MemoryBlock& data)
 {
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState();
+    state.setProperty ("engine", engineTwo.load() ? 2 : 1, nullptr);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, data);
 }
 
@@ -216,6 +273,7 @@ void KubbeProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
         {
+            engineTwo = xml->getIntAttribute ("engine", 1) >= 2;   // projects of 1.1.0 and before carry no number
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
             undo.clear();   // the old steps describe a state that is gone
         }

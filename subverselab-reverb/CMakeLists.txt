@@ -10,7 +10,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Kubbe VERSION 1.1.0 LANGUAGES C CXX)
+project(Kubbe VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,7 +52,7 @@ juce_add_plugin(Kubbe
     PLUGIN_NAME "KUBBE"
     PRODUCT_NAME "KUBBE"
     BUNDLE_ID com.subverselab.kubbe
-    VERSION "1.1.0"
+    VERSION "1.2.0"
     FORMATS ${SVL_KUBBE_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -75,6 +75,7 @@ juce_generate_juce_header(Kubbe)
 # and the panel typefaces, so no text depends on a font installed on the machine.
 juce_add_binary_data(KubbeAssets SOURCES
     Assets/mark_cream.png Assets/wordmark_cream.png
+    Assets/Panel/panel.jpg Assets/Panel/panel_on.jpg   # the hardware, drawn in 3D (tools/panel_assets.py): at rest, and all lamps lit
     Assets/Fonts/texgyreheros-bold.otf Assets/Fonts/texgyreheros-regular.otf
     Assets/Fonts/texgyreheros-italic.otf Assets/Fonts/DejaVuSansMono-Bold.ttf)
 set_target_properties(KubbeAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -103,7 +104,8 @@ target_link_libraries(Kubbe
 # Plugin code built into the console tools below, with the macros the
 # plugin wrapper would otherwise define.
 set(KUBBE_TOOL_DEFS ${KUBBE_DEFS}
-    JucePlugin_Name="KUBBE"
+    JucePlugin_Name="KUBBE" JucePlugin_VersionString="${PROJECT_VERSION}"
+    SVL_CONNECT_OFFLINE=1   # SvlConnect: the tools never touch the network or the real Connect folder
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
     JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0
     JUCE_MODAL_LOOPS_PERMITTED=1)   # the selftest pumps the message loop for the background licence re-check
@@ -124,3 +126,10 @@ juce_generate_juce_header(ui_snapshot)
 target_sources(ui_snapshot PRIVATE tests/ui_snapshot.cpp ${KUBBE_SOURCES})
 target_compile_definitions(ui_snapshot PRIVATE ${KUBBE_TOOL_DEFS})
 target_link_libraries(ui_snapshot PRIVATE ${KUBBE_TOOL_LIBS})
+
+# The films: sound and panel together, frame by frame, moved by a score.
+juce_add_console_app(film PRODUCT_NAME "film")
+juce_generate_juce_header(film)
+target_sources(film PRIVATE tests/film.cpp ${KUBBE_SOURCES})
+target_compile_definitions(film PRIVATE ${KUBBE_TOOL_DEFS})
+target_link_libraries(film PRIVATE ${KUBBE_TOOL_LIBS})
