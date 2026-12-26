@@ -507,7 +507,7 @@ static int selftest (const std::string& outDir)
             R.check (std::fabs (back.pitch - 60) < 1e-4f && back.gate, "legato: returns to the held key");
             // audio check: frequency after the return, sine osc
             Buf mono (16384);
-            for (size_t i = 0; i < mono.size(); i += B) { e.process (l, r, B); for (int k = 0; k < B; ++k) mono[i + (size_t) k] = l[k]; }
+            for (size_t i = 0; i < mono.size(); i += B) { const int n = (int) std::min ((size_t) B, mono.size() - i); e.process (l, r, n); for (int k = 0; k < n; ++k) mono[i + (size_t) k] = l[k]; }   // last block: only what is left
             const double f = peakFreq (mono.data(), mono.size(), SR, 261.6256);
             R.line ("  legato: measured %.3f Hz after return, %.2f cents from C4", f, cents (f, 261.6256));
             R.check (std::fabs (cents (f, 261.6256)) < 1.0, "legato: audio pitch within 1 cent");
@@ -553,7 +553,7 @@ static int selftest (const std::string& outDir)
             for (int i = 0, k = 0; i < SR * 2; i += B)
             {
                 if (k < notes && i >= k * (SR / 100)) { e.noteOn (40 + k, 0.9f, 0); ++k; }   // one new key every 10 ms, all held
-                e.process (L.data() + i, Rr.data() + i, B);
+                e.process (L.data() + i, Rr.data() + i, std::min (B, SR * 2 - i));   // last block: only what is left (88200 is no multiple of 256; MSVC /GS caught it, 26 Dec)
                 maxV = std::max (maxV, e.activeVoices (false));
             }
             std::vector<int> ids;
@@ -1234,12 +1234,15 @@ static int selftest (const std::string& outDir)
             svl::Engine e; e.setParams (p, true); e.prepare (SR);
             e.noteOn ((int) std::lround (key), 1.0f, 0);
             Buf L ((size_t) (2 * SR)), Rr ((size_t) (2 * SR));
+            // the changes fall at the start of the block that holds them (SR / 2 is no multiple of 256: with "i == SR / 2" they never
+            // happened, 26 Dec), and the last block takes only what is left (it wrote past the buffer; MSVC /GS caught it)
+            const auto at = [] (long i, long t) { return i <= t && t < i + 256; };
             for (long i = 0; i < 2 * SR; i += 256)
             {
-                if (i == SR / 2) e.setParam (svl::FXM_TYPE, 2);
-                if (i == SR) e.setParam (svl::FXM_TYPE, 3);
-                if (i == 3 * SR / 2) e.setParam (svl::FXM_TYPE, 0);
-                e.process (L.data() + i, Rr.data() + i, 256);
+                if (at (i, SR / 2)) e.setParam (svl::FXM_TYPE, 2);
+                if (at (i, SR)) e.setParam (svl::FXM_TYPE, 3);
+                if (at (i, 3 * SR / 2)) e.setParam (svl::FXM_TYPE, 0);
+                e.process (L.data() + i, Rr.data() + i, (int) std::min (256L, 2L * SR - i));
             }
             double steady = 0, worst = 0;
             for (long i = 1; i < 2 * SR; ++i)
