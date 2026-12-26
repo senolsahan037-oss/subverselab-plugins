@@ -61,7 +61,7 @@ void compactDrumRoom (juce::var& all)
 {
     auto d = all["drum"];
     if (! d.isObject()) return;
-    constexpr double row0 = 157.3, k = 42.0 / 54.6;
+    static constexpr double row0 = 157.3, k = 42.0 / 54.6;   // static: MSVC will not use a local constexpr in a capture-less lambda
     auto f = [] (double y) { return y < 135.0 ? y : row0 + (y - row0) * k; };
     for (auto key : { "knobs", "switches", "selectors", "steps", "leds", "tempo" })
         if (auto* a = d[key].getArray())

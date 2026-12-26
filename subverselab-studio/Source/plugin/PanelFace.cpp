@@ -133,7 +133,8 @@ void drawStill (juce::Graphics& g, juce::Rectangle<float> all)
     frontWell (g, F.tuning);
     // bottom right: the icon stands bare on the mesh, as on every plug-in of the family (Ui.cpp draws it). Here only its own soft shade, in its own
     // shape: it keeps the red dots out of the icon's thin lines
-    if (constexpr float room = 11.0f; seen (g, F.lockup.expanded (room)))
+    static constexpr float room = 11.0f;   // static: MSVC will not use a local constexpr in a capture-less lambda
+    if (seen (g, F.lockup.expanded (room)))
     {
         static const juce::Image shade = [w = F.lockup.getWidth(), h = F.lockup.getHeight()]
         {

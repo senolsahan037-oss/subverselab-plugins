@@ -214,7 +214,7 @@ inline std::vector<int> chordTones (const Scale& sc, int rootDeg, bool seventh)
 inline std::vector<int> voiceNear (std::vector<int> tones, const std::vector<int>& prev, int period, int lo)
 {
     std::sort (tones.begin(), tones.end());
-    std::vector<int> best; long bestCost = 1L << 40;
+    std::vector<int> best; long long bestCost = 1LL << 40;   // long is 32-bit on Windows: 1L << 40 was undefined there
     const int n = (int) tones.size();
     for (int inv = 0; inv < n; ++inv)
         for (int sh = -2; sh <= 2; ++sh)
@@ -223,7 +223,7 @@ inline std::vector<int> voiceNear (std::vector<int> tones, const std::vector<int
             for (int i = 0; i < n; ++i) v.push_back (tones[(size_t) ((i + inv) % n)] + (i + inv >= n ? period : 0) + sh * period);
             std::sort (v.begin(), v.end());
             if (v.front() < lo || v.front() >= lo + period || v.back() - v.front() > 24) continue;
-            long cost = 0;
+            long long cost = 0;
             if (prev.empty()) cost = std::abs (v.front() - lo - 2) * 2 + inv * 3;
             else for (int x : v) { int d = 1 << 20; for (int y : prev) d = std::min (d, std::abs (x - y)); cost += d; }
             if (cost < bestCost) { bestCost = cost; best = v; }
