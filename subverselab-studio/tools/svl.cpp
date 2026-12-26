@@ -294,7 +294,7 @@ struct Report
     void line (const char* fmt, ...) SVL_PRINTF_LIKE (2, 3)
     {
         char b[1024]; va_list ap; va_start (ap, fmt); std::vsnprintf (b, sizeof b, fmt, ap); va_end (ap);
-        std::printf ("%s\n", b); if (f) std::fprintf (f, "%s\n", b);
+        std::printf ("%s\n", b); std::fflush (stdout); if (f) { std::fprintf (f, "%s\n", b); std::fflush (f); }   // flushed: a crash keeps the lines
     }
     void check (bool ok, const char* what) { ok ? ++pass : ++fail; line ("  [%s] %s", ok ? "PASS" : "FAIL", what); }
 };

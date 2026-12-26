@@ -191,6 +191,7 @@ int main (int argc, char** argv)
     gOut = argc > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]) : juce::File::getCurrentWorkingDirectory().getChildFile ("out/ui");
     gOut.createDirectory();
 
+    std::printf ("ui_snapshot: sizeof (JingFangProcessor) = %zu bytes (built on this stack below)\n", sizeof (JingFangProcessor)); std::fflush (stdout);
     JingFangProcessor proc;
     proc.setRateAndBufferSizeDetails (44100, 512);
     proc.prepareToPlay (44100, 512);
