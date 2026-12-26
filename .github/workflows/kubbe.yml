@@ -3,6 +3,8 @@ name: KUBBE
 # KUBBE alone, so a KUBBE release does not rebuild every other plug-in. Run by hand: gh workflow run kubbe.yml
 on:
   workflow_dispatch:
+    inputs:
+      store: { description: 'ON = MuseHub build (no update line), OFF = site build', default: 'OFF', required: false }
 
 jobs:
   windows:
@@ -22,7 +24,7 @@ jobs:
           key: ${{ runner.os }}-juce-9.0.1-subverselab-reverb
 
       - name: Configure (Release, x64)
-        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DSVL_STORE_BUILD=${{ inputs.store }}
 
       - name: Build VST3 + render + ui_snapshot
         run: cmake --build build --config Release --target Kubbe_VST3 render ui_snapshot --parallel

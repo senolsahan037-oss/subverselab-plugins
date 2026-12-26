@@ -71,6 +71,12 @@ juce_add_plugin(Kubbe
 
 juce_generate_juce_header(Kubbe)
 
+# -DSVL_STORE_BUILD=ON: the store (MuseHub) updates the plug-in itself, so no "new version" line; crash reports stay (CONNECT.md).
+option(SVL_STORE_BUILD "Build for a store that updates the plug-in itself" OFF)
+if(SVL_STORE_BUILD)
+    target_compile_definitions(Kubbe PUBLIC SVL_CONNECT_UPDATES=0)
+endif()
+
 # The SubverseLab mark and wordmark, cream on transparent, from Assets/Brand/logo,
 # and the panel typefaces, so no text depends on a font installed on the machine.
 juce_add_binary_data(KubbeAssets SOURCES
