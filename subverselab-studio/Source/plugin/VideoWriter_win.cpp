@@ -40,6 +40,8 @@ private:
     bool start (const juce::File& f, int w, int h, int fps, double sampleRate, juce::String& error)
     {
         W = w; H = h; FPS = fps; sr = (UINT32) std::lround (sampleRate);
+        // delay-loaded (CMakeLists): look first, a missing DLL would otherwise end the host at the first MF call
+        if (LoadLibraryW (L"mfplat.dll") == nullptr || LoadLibraryW (L"mfreadwrite.dll") == nullptr) { error = "Media Foundation is not available."; return false; }
         coInit = SUCCEEDED (CoInitializeEx (nullptr, COINIT_MULTITHREADED));
         coThread = GetCurrentThreadId();
         if (FAILED (MFStartup (MF_VERSION))) { error = "Media Foundation is not available."; return false; }

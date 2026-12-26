@@ -20,6 +20,7 @@
 #include <complex>
 #include <functional>
 #include <cstdio>
+#include <filesystem>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -329,8 +330,9 @@ static const char* kPresetFiles[] = { "presets/Init/Init.xml", "presets/Bass/Saw
 
 static int selftest (const std::string& outDir)
 {
-    std::string cmd = "mkdir -p '" + outDir + "'";
-    if (std::system (cmd.c_str()) != 0) return 2;
+    std::error_code dirErr;   // no shell: "mkdir -p" is not a Windows command
+    std::filesystem::create_directories (outDir, dirErr);
+    if (dirErr) return 2;
     Report R; R.f = std::fopen ((outDir + "/selftest_report.txt").c_str(), "w");
     static constexpr int SR = 44100;   // static constexpr: MSVC lets captureless lambdas below read it
     R.line ("SVL engine selftest — sample rate %d Hz", SR);
