@@ -1,5 +1,5 @@
 // The Tuning Lab door (SPEC.md "Tuning Lab"): rolls down over the modules like the SEQ door, opened by LAB beside NORMAL /
-// MICRO. Built like the other doors: the Blender plate (door_lab_2x.png) and the photoreal parts placed from doors.json. Two tunings (A, B): load .scl / .kbm, learn from a recording, export; MORPH between them; directional and adaptive
+// MICRO. Built like the other doors: the graphite room and the photoreal parts placed from doors.json. Two tunings (A, B): load .scl / .kbm, learn from a recording, export; MORPH between them; directional and adaptive
 // switches; a pitch wheel with both tunings and the sounding notes; the intervals of what sounds (ratio, cents off, beats).
 // Shipped locked: everything is drawn, nothing is touchable, and the processor ignores the Lab (JingFangProcessor::labActive).
 #pragma once
@@ -29,6 +29,8 @@ public:
     juce::String statusText() const { return status; }
     void loadFileForTest (const juce::File& f, int which) { loadFile (f, which); }
     void loadBuiltinForTest (int which, int entry) { loadBuiltin (which, entry); }
+    juce::PopupMenu loadList (int which) const;      // what LOAD opens: the built-in tunings, or a file
+    std::unique_ptr<juce::AlertWindow> replaceQuestion();   // SAVE .scl: the files beside it are there already
 
 private:
     void layoutDoor();
@@ -39,6 +41,8 @@ private:
     void loadMenu (int which);                       // LOAD: the built-in tunings, or a file
     void loadBuiltin (int which, int entry);
     void exportTuning (int which);
+    void writeTuning (const juce::File& scl, const jflab::Tuning& t);
+    std::unique_ptr<juce::AlertWindow> asking;       // the replace question while it is open
     void drawCard (juce::Graphics&, juce::Rectangle<float>, int which);
     void drawWheel (juce::Graphics&, juce::Rectangle<float>);
     void drawIntervals (juce::Graphics&, juce::Rectangle<float>);

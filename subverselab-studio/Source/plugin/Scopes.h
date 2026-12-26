@@ -5,6 +5,10 @@
 
 namespace jfui
 {
+/** the panel's small screens: dark green glass in a well (grid: eight columns and the middle line), a glowing green line on it */
+void scopeGlass (juce::Graphics&, juce::Rectangle<float>, bool grid = true);
+void scopeTrace (juce::Graphics&, const juce::Path&);
+
 class Scope : public juce::Component
 {
 public:

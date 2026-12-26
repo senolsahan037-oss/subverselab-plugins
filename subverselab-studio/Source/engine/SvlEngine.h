@@ -14,6 +14,8 @@
 // tuning table (12-TET by default); noteOnPitch() takes any pitch directly. This is the hook for the microtonal keyboard.
 #pragma once
 #include "SvlDsp.h"
+#include "SvlWind.h"
+#include "SvlPluck.h"
 #include "SvlFx.h"
 #include "SvlArpSeq.h"
 #include <array>
@@ -30,18 +32,20 @@ constexpr int kMaxUni = 8;
 
 struct Event
 {
-    enum Type : int { on, off, allOff } type = on;
+    enum Type : int { on, off, allOff, slide } type = on;   // slide: the voice sounding note `prev` glides to pitch (no retrigger)
     int offset = 0;      // sample inside the next process() block
     float pitch = 60;    // semitones (MIDI scale)
     float vel = 1;       // 0..1
     int id = 0;          // note id (MIDI key for noteOn())
     int key = -1;        // MIDI key when the pitch is resolved at the event's sample (tuning map, keyswitches)
     int chan = 0;        // MPE member channel 1..15 (0: not an MPE note; its bend / pressure / brightness are the global ones)
+    int prev = -1;       // slide: the id of the note that glides
+    float up = 1, dn = 1;   // step bend: semitones to the pitch of the key above / below (voice.bend_mode step)
 };
 
 constexpr int kOscOrder[kNumOsc] = { 1, 0, 2 };
 
-struct VoiceInfo { bool active = false, gate = false, fading = false; int id = -1; float pitch = 0, ampLevel = 0; int ampStage = 0; };
+struct VoiceInfo { bool active = false, gate = false, fading = false; int id = -1; float pitch = 0, ampLevel = 0; int ampStage = 0; float vel = 1; uint64_t start = 0; };   // vel: how hard the note was played; start: the engine counts every start of a voice (SCORE)
 
 class DrumMachine;
 
@@ -72,6 +76,8 @@ public:
         for (auto& v : voices)
         {
             for (auto& k : v.ks) k.prepare (sampleRate);
+            for (auto& w : v.wind) { w.bank = &NoiseBank::get (sr); w.profile = -1; }
+            for (auto& q : v.pluck) q.prepare (&PluckBank::get (sr));
             v.aenv.setRate (sr); v.fenv.setRate (sr);
             v.reset();
         }
@@ -102,6 +108,10 @@ public:
     }
     const ParamSet& getParams() const { return params; }
     void setModWheel (float v01) { modWheel = std::fmax (0.0f, std::fmin (1.0f, v01)); }
+    // the bender lever pushed forward (2.0, owner 8 Dec: "vibratoyu da ekle"): a sine vibrato on every voice, kVibRateHz,
+    // up to +-kVibMaxSemis at full push. Separate from the mod wheel (presets route that to their own targets)
+    static constexpr float kVibRateHz = 5.5f, kVibMaxSemis = 0.4f;
+    void setVibrato (float v01) { vibAmt = std::fmax (0.0f, std::fmin (1.0f, v01)); updateTargets (false); }
     void setAftertouch (float v01) { aftertouch = std::fmax (0.0f, std::fmin (1.0f, v01)); }
     void setTempo (double bpm)
     {
@@ -113,6 +123,11 @@ public:
     // PLAY in a stopped host: preview the free sequence / beat (RU-8 rule 2); the host's start takes over, its stop ends it
     void setPreview (bool seq, bool drumsToo);
     bool previewing (bool drumsUnit) const;
+    /** every press is heard while the arp, the sequence or the drum machine takes the keys (NoteGen::setEveryPress); off by default */
+    void setEveryPress (bool b);
+    /** the key that was pressed and still waits for its step; -1 = none */
+    int waitingKey() const;
+    uint32_t patternNotes() const;   // notes and hits the arp, the sequence and the drum machine have played (tests)
     const NoteGen& noteGen() const { return gen; }
     void setPitchBend (float m11) { bendNorm = std::fmax (-1.0f, std::fmin (1.0f, m11)); updateTargets (false); }
     void setTuning (const float* pitches128) { for (int i = 0; i < 128; ++i) tuning[(size_t) i] = pitches128[i]; }
@@ -144,8 +159,18 @@ public:
         return p;
     }
     bool tuningChangedByKeyswitch() { const bool c = tuningDirty; tuningDirty = false; return c; }
-    void noteOnPitch (float pitch, float vel, int id, int offset) { push ({ Event::on, offset, pitch, vel, id }); }
+    void noteOnPitch (float pitch, float vel, int id, int offset, float up = 1, float dn = 1)
+    { Event e { Event::on, offset, pitch, vel, id }; e.up = std::fmax (0.0f, up); e.dn = std::fmax (0.0f, dn); push (e); }
+    // the same for an MPE note: its channel's bend, pressure and slide stay its own, noteOffMpe (key, chan) ends it
+    void noteOnPitchMpe (float pitch, float vel, int key, int chan, int offset)
+    { if (key >= 0 && key < 128 && chan >= 1 && chan <= 16) { Event e { Event::on, offset, pitch, vel, mpeId (key, chan) }; e.chan = chan; push (e); } }
+    // step bend: the intervals to the keys above / below a MIDI key in the tuning now playing
+    float stepUp (int key) const { return key < 127 ? keyPitch (key + 1) - keyPitch (key) : 1.0f; }
+    float stepDn (int key) const { return key > 0 ? keyPitch (key) - keyPitch (key - 1) : 1.0f; }
     void allNotesOff (int offset) { push ({ Event::allOff, offset, 0, 0, 0 }); }
+    // the drum machine's slide (an 808 line): the note `prevId` glides to pitch and takes the id newId; when it no longer
+    // sounds, a plain note-on
+    void slidePitch (float pitch, float vel, int newId, int prevId, int offset) { Event e { Event::slide, offset, pitch, vel, newId }; e.prev = prevId; push (e); }
 
     void process (float* outL, float* outR, int n)
     {
@@ -185,7 +210,7 @@ public:
     VoiceInfo voiceInfo (int i) const
     {
         const Voice& v = voices[(size_t) i];
-        return { v.aenv.active(), v.gate, v.fading, v.id, v.pitch, v.aenv.level, (int) v.aenv.stage };
+        return { v.aenv.active(), v.gate, v.fading, v.id, v.pitch, v.aenv.level, (int) v.aenv.stage, v.vel, v.age };
     }
     float fxReductionDb() const { return isTrack ? 0.0f : fx.reductionDb(); }
     struct Stats { uint64_t steals = 0, hardSteals = 0, nonFiniteResets = 0, droppedEvents = 0; } stats;
@@ -198,23 +223,25 @@ private:
         uint64_t age = 0;
         int fadeRemain = 0; float fadeStep = 0, fadeGain = 1;
         float pitch = 60, target = 60, glideStep = 0; int glideRemain = 0;
+        float bendUp = 1, bendDn = 1;                    // step bend: semitones to the key above / below
         float vel = 1, velGain = 1;
         float lastP[kNumOsc] {}, dt[kNumOsc] {};
         float oscGain[kNumOsc] {}, oscMul[kNumOsc] {};   // per-oscillator decay
         float penv = 0, penvMul = 1, penvScale = 1;       // pitch envelope (1 -> 0), velocity scale
         float clickAmp = 0, clickMul = 0, clickHpA = 0, clickX = 0, clickY = 0;
+        float wAmp = 0, wMul = 0, wHpA = 0, wLpA = 0, wX1 = 0, wY1 = 0, wX2 = 0, wY2 = 0, wL1 = 0, wL2 = 0; Rng wRng;   // wires layer
         float lfoPhase[kNumLfo] {}, lfoHold[kNumLfo] {}, lfoRateMod[kNumLfo] {}, noteRnd = 0; int64_t noteAge = 0;
         Rng driftRng; int driftCount = 0; float dpT = 0, daT = 0, dp1 = 0, dp2 = 0, da1 = 0, da2 = 0;
-        VaOsc va[kNumOsc][kMaxUni]; Noise noise[kNumOsc]; KsString ks[kNumOsc]; Noise floorN[2];
+        VaOsc va[kNumOsc][kMaxUni]; Noise noise[kNumOsc]; KsString ks[kNumOsc]; WindOsc wind[kNumOsc]; PluckOsc pluck[kNumOsc]; Noise floorN[2];
         Adsr aenv, fenv;
         Svf svf; AdaaTanh sat[2]; HalfbandDecimator dec;
         void reset()
         {
             id = -1; gate = fading = sounding = false; fadeGain = 1; fadeRemain = 0; glideRemain = 0;
             aenv.kill(); fenv.kill(); svf.reset(); sat[0].reset(); sat[1].reset(); dec.reset();
-            for (int o = 0; o < kNumOsc; ++o) { for (int u = 0; u < kMaxUni; ++u) va[o][u].reset (u == 0 ? 0.0f : std::fmod (0.61803398875f * (float) u + 0.1f * (float) o, 1.0f)); ks[o].clear(); lastP[o] = -1e9f; dt[o] = 0; oscGain[o] = 1; oscMul[o] = 1; }
+            for (int o = 0; o < kNumOsc; ++o) { for (int u = 0; u < kMaxUni; ++u) va[o][u].reset (u == 0 ? 0.0f : std::fmod (0.61803398875f * (float) u + 0.1f * (float) o, 1.0f)); ks[o].clear(); wind[o].reset(); pluck[o].reset(); lastP[o] = -1e9f; dt[o] = 0; oscGain[o] = 1; oscMul[o] = 1; }
             for (int l = 0; l < kNumLfo; ++l) { lfoPhase[l] = 0; lfoHold[l] = 0; lfoRateMod[l] = 0; } noteAge = 0; noteRnd = 0;
-            penv = 0; clickAmp = 0; clickX = clickY = 0; driftCount = 0; dpT = daT = dp1 = dp2 = da1 = da2 = 0;
+            penv = 0; clickAmp = 0; clickX = clickY = 0; wAmp = 0; wX1 = wY1 = wX2 = wY2 = wL1 = wL2 = 0; driftCount = 0; dpT = daT = dp1 = dp2 = da1 = da2 = 0;
         }
     };
 
@@ -242,27 +269,28 @@ private:
     std::array<Event, kMaxEvents> events;
     int numEvents = 0;
     uint64_t ageCounter = 0, seedCounter = 1;
-    float bendNorm = 0, modWheel = 0, aftertouch = 0, tempo = 120;
+    float bendNorm = 0, modWheel = 0, aftertouch = 0, tempo = 120, vibAmt = 0; double vibPhase = 0;
     std::array<float, 17> mBend {}, mPress {}, mSlide { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
     int curChan = 0;   // the channel of the event being applied (a voice takes it in start())
     double lfoGlobalPhase[kNumLfo] {};
     bool tuningDirty = false;
+    bool everyPress = false;                                     // setEveryPress, for a drum machine made later
 
     // held-note stack for mono / legato (last-note priority)
-    struct Held { float pitch, vel; int id; };
+    struct Held { float pitch, vel; int id; float up = 1, dn = 1; };
     std::array<Held, 64> held {}; int numHeld = 0;
     int monoVoice = 0;
 
     // smoothed engine-level values
-    Smoother sLevel[kNumOsc], sPw[kNumOsc], sPan[kNumOsc], sCut, sReso, sDrive, sEnvAmt, sMaster, sBend;
-    std::array<Smoother*, 3 * kNumOsc + 6> allSmoothers()
+    Smoother sLevel[kNumOsc], sPw[kNumOsc], sPan[kNumOsc], sCut, sReso, sDrive, sEnvAmt, sMaster, sBend, sVib;
+    std::array<Smoother*, 3 * kNumOsc + 7> allSmoothers()
     {
         return { &sLevel[0], &sLevel[1], &sLevel[2], &sPw[0], &sPw[1], &sPw[2], &sPan[0], &sPan[1], &sPan[2],
-                 &sCut, &sReso, &sDrive, &sEnvAmt, &sMaster, &sBend };
+                 &sCut, &sReso, &sDrive, &sEnvAmt, &sMaster, &sBend, &sVib };
     }
     // per-chunk arrays filled from the smoothers
     float aLevelL[kNumOsc][kChunk], aLevelR[kNumOsc][kChunk], aPw[kNumOsc][kChunk];
-    float aCut[kChunk], aReso[kChunk], aDriveDb[kChunk], aDriveG[kChunk], aDriveMix[kChunk], aEnvAmt[kChunk], aMaster[kChunk], aBend[kChunk];
+    float aCut[kChunk], aReso[kChunk], aDriveDb[kChunk], aDriveG[kChunk], aDriveMix[kChunk], aEnvAmt[kChunk], aMaster[kChunk], aBend[kChunk], aVib[kChunk];
     float mixL[kChunk], mixR[kChunk];
     float dcR = 0.9993f, dcX[2] {}, dcY[2] {};
 
@@ -279,7 +307,8 @@ private:
         set (sDrive, params[FLT_DRIVE], snap);
         set (sEnvAmt, params[FLT_ENVAMT], snap);
         set (sMaster, dbToGain (params[MASTER]), snap);
-        set (sBend, bendNorm * params[V_BEND], snap);
+        set (sBend, bendNorm, snap);
+        set (sVib, vibAmt, snap);   // -1..1; each voice scales it (bend range, or its step to the next key)
         fx.set (fxSettings(), tempo, snap);
         gen.setParams (params);
         drumsParams();
@@ -323,6 +352,20 @@ private:
     void apply (const Event& evIn)
     {
         Event ev = evIn;
+        if (ev.type == Event::slide)
+        {
+            for (auto& v : voices)
+                if (v.gate && ! v.fading && v.id == ev.prev)
+                {
+                    v.id = ev.id;
+                    float to = ev.pitch + refSemis();
+                    if (params[DRUM_MODE] > 0.5f) to = params[DRUM_PITCH] + refSemis() + params[DRUM_KEYTRACK] * (to - refSemis() - 60.0f);
+                    for (int i = 0; i < numHeld; ++i) if (held[(size_t) i].id == ev.prev) { held[(size_t) i].id = ev.id; held[(size_t) i].pitch = to; }
+                    glideTo (v, to, params[V_GLIDE] > 0.001f ? params[V_GLIDE] : 0.06f);
+                    return;
+                }
+            ev.type = Event::on;   // nothing to glide: a plain hit
+        }
         curChan = ev.chan;
         if (ev.key >= 0)
         {
@@ -348,7 +391,7 @@ private:
                 if (ev.type == Event::on) { gen.keyOn (ev.id, ev.key, 0, ev.vel); return; }
                 gen.keyOff (ev.id);
             }
-            else if (ev.type == Event::on) ev.pitch = keyPitch (ev.key);
+            else if (ev.type == Event::on) { ev.pitch = keyPitch (ev.key); ev.up = stepUp (ev.key); ev.dn = stepDn (ev.key); }
             else if (ev.type == Event::off) gen.keyOff (ev.id);   // a key that went down while the arp / seq ran: never left held
                                                                   // in it (the next arp / seq preset would run on that key)
         }
@@ -382,12 +425,13 @@ private:
         if (g.kind == GenNote::off) { mode() == VoiceMode::poly ? polyOff (g.id) : monoOff (g.id); return; }
         Event ev; ev.type = Event::on; ev.id = g.id; ev.vel = g.vel; curChan = 0;
         ev.pitch = (g.key >= 0 ? keyPitch (g.key) : g.pitch) + g.add + refSemis();
+        if (g.key >= 0) { ev.up = stepUp (g.key); ev.dn = stepDn (g.key); }
         if (g.kind == GenNote::slide)
             for (auto& v : voices)
                 if (v.gate && ! v.fading && v.id == g.prevId)
                 {   // glide the sounding voice to the new note, no retrigger (voice.glide, or 60 ms when it is 0)
-                    v.id = g.id;
-                    for (int i = 0; i < numHeld; ++i) if (held[(size_t) i].id == g.prevId) { held[(size_t) i].id = g.id; held[(size_t) i].pitch = ev.pitch; }
+                    v.id = g.id; v.bendUp = ev.up; v.bendDn = ev.dn;
+                    for (int i = 0; i < numHeld; ++i) if (held[(size_t) i].id == g.prevId) { held[(size_t) i].id = g.id; held[(size_t) i].pitch = ev.pitch; held[(size_t) i].up = ev.up; held[(size_t) i].dn = ev.dn; }
                     glideTo (v, ev.pitch, params[V_GLIDE] > 0.001f ? params[V_GLIDE] : 0.06f);
                     return;
                 }
@@ -418,6 +462,7 @@ private:
             ++stats.hardSteals;
         }
         start (*slot, ev.pitch, ev.vel, ev.id, false);
+        slot->bendUp = ev.up; slot->bendDn = ev.dn;
     }
 
     bool oneShot() const { return params[DRUM_ONESHOT] > 0.5f; }
@@ -431,12 +476,14 @@ private:
     void monoOn (const Event& ev)
     {
         removeHeld (ev.id);
-        if (numHeld < (int) held.size()) held[(size_t) numHeld++] = { ev.pitch, ev.vel, ev.id };
+        if (numHeld < (int) held.size()) held[(size_t) numHeld++] = { ev.pitch, ev.vel, ev.id, ev.up, ev.dn };
         Voice& v = voices[(size_t) monoVoice];
         for (int i = 0; i < kVoicePool; ++i) if (i != monoVoice && voices[(size_t) i].aenv.active() && ! voices[(size_t) i].fading) startFade (voices[(size_t) i]);
         const bool wasHeld = numHeld > 1 && v.gate;
+        v.bendUp = ev.up; v.bendDn = ev.dn;
         if (wasHeld && mode() == VoiceMode::legato) { v.id = ev.id; glideTo (v, ev.pitch); return; }   // no retrigger
         start (v, ev.pitch, ev.vel, ev.id, v.aenv.active());
+        v.bendUp = ev.up; v.bendDn = ev.dn;
     }
 
     void monoOff (int id)
@@ -449,7 +496,7 @@ private:
         Voice& v = voices[(size_t) monoVoice];
         if (! v.gate) return;
         if (numHeld == 0) { if (v.id == id || wasTop) release (v); return; }
-        if (wasTop) { const Held& h = held[(size_t) numHeld - 1]; v.id = h.id; glideTo (v, h.pitch); }   // back to the previous key
+        if (wasTop) { const Held& h = held[(size_t) numHeld - 1]; v.id = h.id; v.bendUp = h.up; v.bendDn = h.dn; glideTo (v, h.pitch); }   // back to the previous key
     }
 
     void removeHeld (int id)
@@ -491,6 +538,10 @@ private:
         v.penvScale = 1.0f - params[PENV_VEL] + params[PENV_VEL] * v.vel;
         v.clickMul = (float) std::pow (10.0, -3.0 / (params[CLICK_DECAY] * sr));
         v.clickHpA = (float) std::exp (-2.0 * kPi * params[CLICK_HP] / sr);
+        v.wAmp = params[WIRES_LEVEL] * (1.0f - params[CLICK_VEL] + params[CLICK_VEL] * v.vel);   // velocity as the click
+        v.wMul = (float) std::pow (10.0, -3.0 / (params[WIRES_DECAY] * sr));
+        v.wHpA = (float) std::exp (-2.0 * kPi * params[WIRES_HP] / sr);
+        v.wLpA = (float) std::exp (-2.0 * kPi * std::fmin (params[WIRES_LP], 0.45f * sr) / sr);
         for (int l = 0; l < kNumLfo; ++l)
             if (params[lfoParam (l, L_RETRIG)] > 0.5f || ! continuing)
                 v.lfoPhase[l] = params[lfoParam (l, L_RETRIG)] > 0.5f ? 0.0f : (float) lfoGlobalPhase[l];
@@ -507,6 +558,22 @@ private:
             {
                 v.ks[o].tune (pitchToHz (oscPitch (v.pitch, o)), params[oscParam (o, O_KS_DECAY)], params[oscParam (o, O_KS_TONE)]);
                 v.ks[o].pluck (v.noise[o].rng, 0.5f + 0.5f * v.vel, params[oscParam (o, O_KS_TONE)] * (0.6f + 0.4f * v.vel));
+            }
+            else if (t == OscType::wind || t == OscType::bowed)
+            {
+                const bool bw = t == OscType::bowed;
+                auto P = [&] (WindField f) { return params[bw ? bowParam (o, f) : windParam (o, f)]; };
+                v.wind[o].setTable (bw ? kBowProfiles : kWindProfiles, bw ? kNumBowProfiles : kNumWindProfiles);
+                v.wind[o].setProfile ((int) P (W_PROFILE), sr);
+                if (! continuing) v.wind[o].start (seedCounter++ * 0xD6E8FEB86659FD93ull, sr, P (W_CHIFF) * (0.5f + 0.5f * v.vel));
+            }
+            else if (t == OscType::plucked)
+            {   // legato: the string slides to the new pitch without a new pluck; otherwise a pluck (into what still rings)
+                auto P = [&] (PluckField f) { return params[pluckParam (o, f)]; };
+                v.pluck[o].setProfile ((int) P (PL_PROFILE), sr);
+                if (! continuing || mode() != VoiceMode::legato)
+                    v.pluck[o].start (seedCounter++ * 0xA24BAED4963EE407ull, sr, pitchToHz (oscPitch (v.pitch, o)), v.vel,
+                                      P (PL_PICK), P (PL_COURSE), P (PL_DECAY), P (PL_BODY));
             }
             v.lastP[o] = -1e9f;
         }
@@ -548,6 +615,8 @@ private:
             const float dDb = sDrive.next();
             aDriveDb[i] = dDb; aDriveG[i] = dbToGain (dDb); aDriveMix[i] = std::fmin (1.0f, dDb / 3.0f);
             aEnvAmt[i] = sEnvAmt.next(); aMaster[i] = sMaster.next(); aBend[i] = sBend.next();
+            aVib[i] = sVib.next() * kVibMaxSemis * (float) std::sin (vibPhase);
+            vibPhase += 2.0 * kPi * kVibRateHz / sr; if (vibPhase > 2.0 * kPi) vibPhase -= 2.0 * kPi;
             mixL[i] = mixR[i] = 0;
         }
         for (int l = 0; l < kNumLfo; ++l)
@@ -629,6 +698,18 @@ private:
         const float ksDecay[kNumOsc] = { params[oscParam (0, O_KS_DECAY)], params[oscParam (1, O_KS_DECAY)], params[oscParam (2, O_KS_DECAY)] };
         const float ksTone[kNumOsc] = { params[oscParam (0, O_KS_TONE)], params[oscParam (1, O_KS_TONE)], params[oscParam (2, O_KS_TONE)] };
         const float floorLv = params[FLOOR_LEVEL];
+        float wBreath[kNumOsc], wFlut[kNumOsc];
+        for (int o = 0; o < kNumOsc; ++o)
+        {
+            const bool bw = type[o] == OscType::bowed;
+            wBreath[o] = params[bw ? bowParam (o, W_BREATH) : windParam (o, W_BREATH)];
+            wFlut[o] = params[bw ? bowParam (o, W_FLUTTER) : windParam (o, W_FLUTTER)];
+            if (type[o] == OscType::wind || bw)
+            {
+                v.wind[o].setTable (bw ? kBowProfiles : kWindProfiles, bw ? kNumBowProfiles : kNumWindProfiles);
+                v.wind[o].setProfile ((int) params[bw ? bowParam (o, W_PROFILE) : windParam (o, W_PROFILE)], sr);
+            }
+        }
         const bool oneShotNow = oneShot();
         int uniN[kNumOsc]; float uniLog[kNumOsc][kMaxUni], uniRatio[kNumOsc][kMaxUni], uniL[kNumOsc][kMaxUni], uniR[kNumOsc][kMaxUni];
         for (int o = 0; o < kNumOsc; ++o)
@@ -649,6 +730,7 @@ private:
         const bool fmAny = (fmCycles > 0 || fmMod_) && type[1] != OscType::off;
         const bool fmOn[kNumOsc] = { fmAny && fmT != 1, false, fmAny && fmT != 0 };
         const float penvAmt = params[PENV_AMT], driftC = params[DRIFT_CENTS], driftA = params[DRIFT_AMP];
+        const bool stepBend = params[V_BEND_MODE] > 0.5f; const float bendRange = params[V_BEND];
         const bool drift = driftC > 0 || driftA > 0;
         const int driftPeriod = std::max (1, (int) (sr / params[DRIFT_RATE]));
         const float driftA1 = 1.0f - (float) std::exp (-2.0 * kPi * params[DRIFT_RATE] / sr);
@@ -656,7 +738,8 @@ private:
         for (int i = 0; i < n; ++i)
         {
             if (v.glideRemain > 0) { v.pitch += v.glideStep; if (--v.glideRemain == 0) v.pitch = v.target; }
-            float p = v.pitch + aBend[i] + penvAmt * v.penvScale * v.penv + (v.chan ? mBend[(size_t) v.chan] : 0.0f);
+            const float b = aBend[i];
+            float p = v.pitch + b * (stepBend ? (b > 0 ? v.bendUp : v.bendDn) : bendRange) + aVib[i] + penvAmt * v.penvScale * v.penv + (v.chan ? mBend[(size_t) v.chan] : 0.0f);
             v.penv *= v.penvMul;
             float driftGain = 1.0f;
             if (drift)
@@ -703,10 +786,13 @@ private:
                     const float lm = nSlots ? std::fmax (0.0f, 1.0f + mod[(int) ModDst::osc1Level + o]) : 1.0f;
                     const float op = p + off[o] + (nSlots ? mod[(int) ModDst::osc1Pitch + o] : 0.0f);
                     const float gl = aLevelL[o][i] * og * lm, gr = aLevelR[o][i] * og * lm;
-                    if (type[o] == OscType::noiseWhite || type[o] == OscType::noisePink || type[o] == OscType::string)
+                    if (type[o] == OscType::noiseWhite || type[o] == OscType::noisePink || type[o] == OscType::string || type[o] == OscType::wind || type[o] == OscType::bowed
+                        || type[o] == OscType::plucked)
                     {
                         float y;
-                        if (type[o] == OscType::noiseWhite) y = v.noise[o].white();
+                        if (type[o] == OscType::wind || type[o] == OscType::bowed) y = v.wind[o].next (pitchToHz (op), sr, wBreath[o], wFlut[o]);
+                        else if (type[o] == OscType::plucked) y = v.pluck[o].next (pitchToHz (op), sr);
+                        else if (type[o] == OscType::noiseWhite) y = v.noise[o].white();
                         else if (type[o] == OscType::noisePink) y = v.noise[o].pink();
                         else
                         {
@@ -766,6 +852,16 @@ private:
                 v.clickAmp *= v.clickMul;
                 L += v.clickY; R += v.clickY;
             }
+            if (v.wAmp > 1e-5f)
+            {   // wires: white noise, two one-pole high-passes and two one-pole low-passes, its own exponential decay
+                const float x = v.wAmp * v.wRng.uni();
+                v.wY1 = v.wHpA * (v.wY1 + x - v.wX1); v.wX1 = x;
+                v.wY2 = v.wHpA * (v.wY2 + v.wY1 - v.wX2); v.wX2 = v.wY1;
+                v.wL1 = v.wY2 + v.wLpA * (v.wL1 - v.wY2);
+                v.wL2 = v.wL1 + v.wLpA * (v.wL2 - v.wL1);
+                v.wAmp *= v.wMul;
+                L += v.wL2; R += v.wL2;
+            }
             float gain = amp * v.velGain * driftGain * (v.chan ? 1.0f + 0.5f * mPress[(size_t) v.chan] : 1.0f);   // MPE pressure: level, up to +3.5 dB
             if (nSlots)
             {
@@ -801,12 +897,13 @@ inline Engine::~Engine() = default;
 inline void Engine::prepareDrums (double sampleRate)
 {
     if (! drums) drums = std::make_unique<DrumMachine>();
+    drums->setEveryPress (everyPress);
     drums->setTempo (tempo);
     drums->prepare (sampleRate);
 }
 inline void Engine::setDrumTrackSound (int track, const ParamSet& sound, float gateSeconds)
 {
-    if (! drums) drums = std::make_unique<DrumMachine>();
+    if (! drums) { drums = std::make_unique<DrumMachine>(); drums->setEveryPress (everyPress); }
     drums->setTrackSound (track, sound, gateSeconds);
 }
 inline void Engine::clearDrumTrackSound (int track) { if (drums) drums->clearTrackSound (track); }
@@ -816,6 +913,9 @@ inline void Engine::drumsTransport (bool hasHost, bool playing, double ppq) { if
 inline void Engine::setPreview (bool seq, bool drumsToo) { gen.setPreview (seq); if (drums) drums->setPreview (drumsToo); }
 inline bool Engine::previewing (bool drumsUnit) const { return drumsUnit ? (drums && drums->previewing()) : gen.previewing(); }
 inline void Engine::drumsParams() { if (drums) drums->setParams (params); }
+inline void Engine::setEveryPress (bool b) { everyPress = b; gen.setEveryPress (b); if (drums) drums->setEveryPress (b); }
+inline int Engine::waitingKey() const { const int k = gen.waitingKey(); return k >= 0 || ! drums ? k : drums->waitingKey(); }
+inline uint32_t Engine::patternNotes() const { return gen.notesMade() + (drums ? drums->hitsMade() : 0u); }
 inline bool Engine::drumsService (int, int)
 {
     if (! drums || ! drums->active()) return false;
@@ -838,7 +938,7 @@ inline bool Engine::drumsTakeKeys() const { return drums && drums->holdsKeys(); 
 inline void Engine::drumsKey (const Event& ev)
 {
     if (! drums) return;
-    const int k = ev.chan ? ev.key : ev.id;   // an MPE id carries the channel; the drums count keys
+    const int k = ev.chan ? (ev.id & 127) : ev.id;   // an MPE id carries the channel; the drums count keys
     if (ev.type == Event::on) drums->keyDown (k); else if (ev.type == Event::off) drums->keyUp (k);
 }
 

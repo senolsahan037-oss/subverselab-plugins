@@ -1,5 +1,6 @@
 #include "Ui.h"
 #include "BinaryData.h"
+#include <unordered_map>
 
 namespace jfui
 {
@@ -62,24 +63,19 @@ juce::Image tinted (const juce::Image& src, juce::Colour c)
 
 const juce::Image& panelImage()
 {
-    static const juce::Image img = juce::ImageFileFormat::loadFrom (BinaryData::panel_v3_2x_png, (size_t) BinaryData::panel_v3_2x_pngSize);
-    return img;
-}
-
-const juce::Image& knobStrip()
-{
-    static const juce::Image img;   // v3 draws knobImage() + a pointer; the v1 filmstrip is retired
+    static const juce::Image img = juce::ImageFileFormat::loadFrom (BinaryData::panel_v5_2x_png, (size_t) BinaryData::panel_v5_2x_pngSize);
     return img;
 }
 
 const juce::var& panelLayout()
 {
-    static const juce::var v = juce::JSON::parse (juce::String::fromUTF8 (BinaryData::layout_v3_json, BinaryData::layout_v3_jsonSize));
+    static const juce::var v = juce::JSON::parse (juce::String::fromUTF8 (BinaryData::layout_v5_json, BinaryData::layout_v5_jsonSize));
     return v;
 }
 
 static bool gFastDraw = false;
 void setFastDraw (bool fast) { gFastDraw = fast; }
+bool fastDraw() noexcept { return gFastDraw; }
 
 void drawScaledCached (juce::Graphics& g, const juce::Image& src, juce::Rectangle<float> dst)
 {
@@ -117,12 +113,92 @@ const juce::Image& knobImage()
     return img;
 }
 
-void keyFace (juce::Graphics& g, juce::Rectangle<float> b, bool on, bool hover, bool down, bool led)
+static void litKnobBody (juce::Graphics& g, juce::Rectangle<float> box, float nn, bool bipolar, bool enabled)
+{
+    const float d = juce::jmin (box.getWidth(), box.getHeight()) - 4.0f, r = d * 0.5f;
+    const auto c = box.getCentre();
+    const float a0 = juce::degreesToRadians (-135.0f), a1 = juce::degreesToRadians (135.0f), a = juce::degreesToRadians (-135.0f + nn * 270.0f);
+    const float aw = juce::jmax (2.2f, r * 0.10f), ar = r - aw * 0.5f - 1.0f;
+    const auto stroke = [] (float w) { return juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded); };
+    juce::Path track; track.addCentredArc (c.x, c.y, ar, ar, 0.0f, a0, a1, true);
+    g.setColour (juce::Colour (0xff0b0b0b)); g.strokePath (track, stroke (aw + 1.5f));
+    g.setColour (juce::Colour (0xff1d2a22)); g.strokePath (track, stroke (aw * 0.55f));          // unlit LEDs
+    const float from = bipolar ? 0.0f : a0;
+    if (std::abs (a - from) > 0.01f)
+    {
+        juce::Path val; val.addCentredArc (c.x, c.y, ar, ar, 0.0f, juce::jmin (from, a), juce::jmax (from, a), true);
+        const auto led = enabled ? kLed : kLed.withAlpha (0.45f);
+        g.setColour (led.withAlpha (0.22f)); g.strokePath (val, stroke (aw * 2.4f));               // glow
+        g.setColour (led); g.strokePath (val, stroke (aw * 0.7f));
+    }
+    // the photoreal cap inside the ring
+    const auto& img = knobImage();
+    const float kd = (ar - aw - 2.0f) * 2.0f, kr = kd * 0.5f;
+    g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillEllipse (juce::Rectangle<float> (kd * 1.02f, kd * 1.02f).withCentre (c.translated (kr * 0.05f, kr * 0.10f)));
+    if (img.isValid())
+    {
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.setOpacity (enabled ? 1.0f : 0.55f);
+        g.drawImage (img, juce::Rectangle<float> (kd, kd).withCentre (c));
+        g.setOpacity (1.0f);
+    }
+    else { g.setColour (juce::Colour (0xff2a2a2a)); g.fillEllipse (juce::Rectangle<float> (kd, kd).withCentre (c)); }
+    const float rp = kr * 0.84f, tw = juce::jmax (2.4f, kr * 0.13f), tl = juce::jmax (3.6f, kr * 0.2f);
+    juce::Path t;
+    t.addTriangle (0.0f, -rp - tl * 0.5f, -tw, -rp + tl * 0.5f, tw, -rp + tl * 0.5f);
+    t.applyTransform (juce::AffineTransform::rotation (a).translated (c.x, c.y));
+    g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillPath (t, juce::AffineTransform::translation (0.0f, 0.8f));
+    g.setColour (juce::Colour (0xffEEF3F1)); g.fillPath (t);
+}
+
+void litKnob (juce::Graphics& g, juce::Rectangle<float> box, float nn, bool bipolar, bool hover, bool held, const juce::String& text, bool enabled)
+{
+    nn = juce::jlimit (0.0f, 1.0f, nn);
+    // the body (ring, glow, cap, pointer) is drawn once per size / value / pixel scale and kept: a panel of ~100 lit knobs
+    // repaints (and the camera's REC captures) without stroking every ring again (message thread only)
+    const float scale = juce::jmax (0.25f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int pw = juce::roundToInt (box.getWidth() * scale), ph = juce::roundToInt (box.getHeight() * scale);
+    if (pw > 0 && ph > 0 && pw <= 512 && ph <= 512)
+    {
+        const juce::uint64 key = (juce::uint64) pw | ((juce::uint64) ph << 10) | ((juce::uint64) juce::roundToInt (nn * 2000.0f) << 20)
+                               | ((juce::uint64) (bipolar ? 1 : 0) << 32) | ((juce::uint64) (enabled ? 1 : 0) << 33)
+                               | ((juce::uint64) juce::roundToInt (box.getWidth() * 8.0f) << 34) | ((juce::uint64) juce::roundToInt (box.getHeight() * 8.0f) << 46);
+        static std::unordered_map<juce::uint64, juce::Image> cache;
+        auto it = cache.find (key);
+        if (it == cache.end())
+        {
+            if (cache.size() > 1500) cache.clear();
+            juce::Image img (juce::Image::ARGB, pw, ph, true);
+            {
+                juce::Graphics ig (img);
+                ig.addTransform (juce::AffineTransform::scale ((float) pw / box.getWidth(), (float) ph / box.getHeight()));
+                litKnobBody (ig, box.withZeroOrigin(), nn, bipolar, enabled);
+            }
+            it = cache.emplace (key, img).first;
+        }
+        g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+        g.drawImage (it->second, box);
+    }
+    else litKnobBody (g, box, nn, bipolar, enabled);
+    if ((hover || held) && text.isNotEmpty())
+    {
+        const float d = juce::jmin (box.getWidth(), box.getHeight()) - 4.0f, r = d * 0.5f;
+        const float aw = juce::jmax (2.2f, r * 0.10f), ar = r - aw * 0.5f - 1.0f, kr = ar - aw - 2.0f;
+        const auto c = box.getCentre();
+        const float cr = kr * 0.62f;
+        g.setColour (juce::Colour (0xe6101213)); g.fillEllipse (juce::Rectangle<float> (cr * 2.0f, cr * 2.0f).withCentre (c));
+        g.setColour (held ? kLed : kKeyText);
+        g.setFont (heros (juce::jlimit (7.0f, 11.0f, cr * 0.42f), true));
+        g.drawFittedText (text, juce::Rectangle<int> ((int) (c.x - cr), (int) (c.y - cr), (int) (cr * 2.0f), (int) (cr * 2.0f)), juce::Justification::centred, 2);
+    }
+}
+
+void keyFace (juce::Graphics& g, juce::Rectangle<float> b, bool on, bool hover, bool down, bool led, juce::Colour lit)
 {
     // a machined key standing on the module: its shadow, a graphite face lit from the top, a hairline highlight, a green LED
     if (! down) { g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (b.translated (0.0f, 1.6f), 3.0f); }
     else b = b.translated (0.0f, 1.0f);
-    juce::ColourGradient face (juce::Colour (hover ? 0xff34393B : 0xff2B2F31), b.getX(), b.getY(), juce::Colour (0xff17191A), b.getX(), b.getBottom(), false);
+    juce::ColourGradient face (juce::Colour (hover ? 0xff454240 : 0xff3a3735), b.getX(), b.getY(), juce::Colour (0xff201e1d), b.getX(), b.getBottom(), false);
     g.setGradientFill (face); g.fillRoundedRectangle (b, 3.0f);
     g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawHorizontalLine ((int) b.getY() + 1, b.getX() + 3.0f, b.getRight() - 3.0f);
     g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (b, 3.0f, 1.0f);
@@ -131,10 +207,15 @@ void keyFace (juce::Graphics& g, juce::Rectangle<float> b, bool on, bool hover, 
         const auto c = juce::Point<float> (b.getX() + 7.0f, b.getCentreY());
         if (on)
         {
-            g.setColour (kLed.withAlpha (0.25f)); g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (c));
-            g.setColour (kLed); g.fillEllipse (juce::Rectangle<float> (4.2f, 4.2f).withCentre (c));
+            g.setColour (lit.withAlpha (0.25f)); g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (c));
+            g.setColour (lit); g.fillEllipse (juce::Rectangle<float> (4.2f, 4.2f).withCentre (c));
         }
-        else { g.setColour (juce::Colour (0xff0E2A22)); g.fillEllipse (juce::Rectangle<float> (4.2f, 4.2f).withCentre (c)); }
+        else { g.setColour (lit == kLed ? juce::Colour (0xff0E2A22) : lit.withMultipliedBrightness (0.4f)); g.fillEllipse (juce::Rectangle<float> (4.2f, 4.2f).withCentre (c)); }
+    }
+    if (on)
+    {   // the lit key glows along its edge
+        g.setColour (lit.withAlpha (0.20f)); g.drawRoundedRectangle (b.expanded (1.0f), 4.0f, 2.5f);
+        g.setColour (lit.withAlpha (0.85f)); g.drawRoundedRectangle (b.reduced (0.5f), 3.0f, 1.0f);
     }
 }
 
@@ -158,7 +239,6 @@ Knob::Knob (JingFangProcessor& p, const juce::String& paramId, const juce::Strin
     param = proc.apvts.getParameter (id);
     jassert (param != nullptr);
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
-    setTooltip (param->getName (64));
     bipolar = param->getNormalisableRange().start < 0.0f && std::abs (param->convertTo0to1 (0.0f) - 0.5f) < 0.03f;
     attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v) { onParam (v); }, nullptr);
     drawnNorm = targetNorm = param->getValue();
@@ -261,113 +341,12 @@ void Knob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetail
 
 void Knob::paint (juce::Graphics& g)
 {
-    // a physical knob on a printed scale: knurled ink skirt, cream cap, red pointer through both
-    const float W = (float) getWidth();
-    const float ks = juce::jmin (W - 8.0f, (float) getHeight() - 26.0f);
-    const auto k = juce::Rectangle<float> (ks, ks).withCentre ({ W * 0.5f, 12.0f + ks * 0.5f });
-    const float s = ks / 64.0f, cx = k.getCentreX(), cy = k.getCentreY();
-    auto pt = [&] (float x, float y) { return juce::Point<float> (cx + (x - 32.0f) * s, cy + (y - 32.0f) * s); };
+    // the cap inside its lit value ring; the label is on the panel. The knobs of an oscillator that is off step back with their labels
+    bool live = true;
+    if (id.startsWith ("osc") && ! id.endsWith (".type"))
+        if (auto* type = proc.apvts.getRawParameterValue (id.upToFirstOccurrenceOf (".", true, false) + "type")) live = type->load() > 0.5f;
     const float n = juce::jlimit (0.0f, 1.0f, drawnNorm);
-
-    if (printed && knobImage().isValid())
-    {   // v3: the photoreal knob fills the component (its label and scale are printed on the panel); the pointer turns
-        const auto& img = knobImage();
-        const auto box = getLocalBounds().toFloat();
-        const float d = juce::jmin (box.getWidth(), box.getHeight()) - 6.0f, r = d * 0.5f;
-        const auto c = box.getCentre();
-        const float nn = juce::jlimit (0.0f, 1.0f, drawnNorm), a = juce::degreesToRadians (-135.0f + nn * 270.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillEllipse (juce::Rectangle<float> (d * 1.02f, d * 1.02f).withCentre (c.translated (r * 0.06f, r * 0.12f)));
-        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-        g.setOpacity (1.0f);
-        g.drawImage (img, juce::Rectangle<float> (d, d).withCentre (c));
-        // pointer: a small light triangle on the skirt, pointing outwards
-        const float rp = r * 0.86f, tw = juce::jmax (2.6f, r * 0.13f), tl = juce::jmax (4.0f, r * 0.2f);
-        juce::Path t;
-        t.addTriangle (0.0f, -rp - tl * 0.5f, -tw, -rp + tl * 0.5f, tw, -rp + tl * 0.5f);
-        t.applyTransform (juce::AffineTransform::rotation (a).translated (c.x, c.y));
-        g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillPath (t, juce::AffineTransform::translation (0.0f, 0.8f));
-        g.setColour (juce::Colour (0xffEEF3F1)); g.fillPath (t);
-        if (hover || held)
-        {   // the value on the cap while it is touched
-            const auto txt = param->getText (nn, 0);
-            const float cr = r * 0.56f;
-            g.setColour (juce::Colour (0xe6101213)); g.fillEllipse (juce::Rectangle<float> (cr * 2.0f, cr * 2.0f).withCentre (c));
-            g.setColour (held ? kLed : kKeyText);
-            g.setFont (heros (juce::jlimit (7.0f, 11.0f, cr * 0.42f), true));
-            g.drawFittedText (txt, juce::Rectangle<int> ((int) (c.x - cr), (int) (c.y - cr), (int) (cr * 2.0f), (int) (cr * 2.0f)), juce::Justification::centred, 2);
-        }
-        return;
-    }
-    g.setColour (Pal::inkSoft);
-    drawTracked (g, label, { 0.0f, 0.0f, W, 10.5f }, heros (8.2f, true), 0.08f, juce::Justification::centred);
-
-    // printed scale
-    const float lo = bipolar ? juce::jmin (n, 0.5f) : 0.0f, hi = bipolar ? juce::jmax (n, 0.5f) : n;
-    for (int i = 0; i <= 10; ++i)
-    {
-        const float f = (float) i / 10.0f;
-        const float a = juce::degreesToRadians (-135.0f + 27.0f * (float) i), r1 = 28.5f, r2 = i % 5 == 0 ? 32.0f : 31.0f;
-        const bool lit = f >= lo - 0.001f && f <= hi + 0.001f;
-        g.setColour (lit ? Pal::ink : Pal::rule.darker (0.15f));
-        g.drawLine ({ pt (32.0f + r1 * std::sin (a), 32.0f - r1 * std::cos (a)), pt (32.0f + r2 * std::sin (a), 32.0f - r2 * std::cos (a)) },
-                    (i % 5 == 0 ? 2.4f : 1.7f) * s);
-    }
-    const float Rs = 24.0f * s, Rc = 17.0f * s;
-    const float ang = juce::degreesToRadians (-135.0f + n * 270.0f);
-    // cast shadow
-    g.setColour (Pal::ground.withAlpha (0.28f)); g.fillEllipse (juce::Rectangle<float> (Rs * 2.08f, Rs * 2.08f).withCentre (pt (33.4f, 35.6f)));
-    g.setColour (Pal::ground.withAlpha (0.18f)); g.fillEllipse (juce::Rectangle<float> (Rs * 2.3f, Rs * 2.3f).withCentre (pt (34.0f, 37.0f)));
-    if (const auto& strip = knobStrip(); strip.isValid())
-    {   // the rendered knob: frame round(value x 100) of the filmstrip; the frame shows 54 of the knob's 64 units
-        const int fw = strip.getWidth(), frame = juce::jlimit (0, 100, juce::roundToInt (n * 100.0f));
-        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-        g.setOpacity (1.0f);   // drawImage takes the current colour's alpha: the shadow's 18 % must not carry over
-        const auto d = juce::Rectangle<float> (54.0f * s, 54.0f * s).withCentre ({ cx, cy });
-        g.drawImage (strip, d.getX(), d.getY(), d.getWidth(), d.getHeight(), 0, frame * fw, fw, fw);
-        if (hover || held)
-        {
-            g.setColour (held ? Pal::red : Pal::gold);
-            g.drawEllipse (juce::Rectangle<float> (Rs * 2.0f + 3.0f * s, Rs * 2.0f + 3.0f * s).withCentre ({ cx, cy }), 1.4f * s);
-        }
-        g.setColour (Pal::ink);
-        g.setFont (heros (9.0f));
-        g.drawText (param->getText (n, 0), juce::Rectangle<float> (0.0f, k.getBottom() + 1.0f, W, 12.0f), juce::Justification::centred, false);
-        return;
-    }
-    {
-        juce::ColourGradient sk (Pal::groundHi.brighter (0.25f), cx - Rs * 0.6f, cy - Rs * 0.7f, Pal::ground, cx + Rs * 0.6f, cy + Rs, true);
-        g.setGradientFill (sk); g.fillEllipse (juce::Rectangle<float> (Rs * 2.0f, Rs * 2.0f).withCentre ({ cx, cy }));
-    }
-    // knurl: turns with the knob
-    for (int i = 0; i < 40; ++i)
-    {
-        const float a = ang + juce::MathConstants<float>::twoPi * (float) i / 40.0f;
-        const auto p0 = juce::Point<float> (cx + (Rs - 3.6f * s) * std::sin (a), cy - (Rs - 3.6f * s) * std::cos (a));
-        const auto p1 = juce::Point<float> (cx + (Rs - 0.6f * s) * std::sin (a), cy - (Rs - 0.6f * s) * std::cos (a));
-        const float light = 0.5f + 0.5f * std::cos (a + 0.8f);   // lit from the top left
-        g.setColour (Pal::dim.withAlpha (0.18f + 0.5f * light));
-        g.drawLine ({ p0, p1 }, 1.0f * s);
-    }
-    // cap
-    {
-        juce::ColourGradient cap (Pal::capHi, cx - Rc * 0.45f, cy - Rc * 0.65f, Pal::capLo.darker (0.06f), cx + Rc * 0.5f, cy + Rc, true);
-        g.setGradientFill (cap); g.fillEllipse (juce::Rectangle<float> (Rc * 2.0f, Rc * 2.0f).withCentre ({ cx, cy }));
-        g.setColour (Pal::ground.withAlpha (0.25f)); g.drawEllipse (juce::Rectangle<float> (Rc * 2.0f, Rc * 2.0f).withCentre ({ cx, cy }), 0.8f * s);
-    }
-    // pointer: red line across the cap onto the skirt
-    {
-        const auto a0 = juce::Point<float> (cx + Rc * 0.18f * std::sin (ang), cy - Rc * 0.18f * std::cos (ang));
-        const auto a1 = juce::Point<float> (cx + (Rs - 1.5f * s) * std::sin (ang), cy - (Rs - 1.5f * s) * std::cos (ang));
-        g.setColour (Pal::red); g.drawLine ({ a0, a1 }, 3.0f * s);
-    }
-    if (hover || held)
-    {
-        g.setColour (held ? Pal::red : Pal::gold);
-        g.drawEllipse (juce::Rectangle<float> (Rs * 2.0f + 3.0f * s, Rs * 2.0f + 3.0f * s).withCentre ({ cx, cy }), 1.4f * s);
-    }
-    g.setColour (Pal::ink);
-    g.setFont (heros (9.0f));
-    g.drawText (param->getText (n, 0), juce::Rectangle<float> (0.0f, k.getBottom() + 1.0f, W, 12.0f), juce::Justification::centred, false);
+    litKnob (g, getLocalBounds().toFloat(), n, bipolar, hover, held, param->getText (n, 0), live);
 }
 
 //==============================================================================
@@ -380,35 +359,43 @@ Segments::Segments (JingFangProcessor& p, const juce::String& paramId, juce::Str
 
 int Segments::value() const { return juce::roundToInt (param->convertFrom0to1 (param->getValue())); }
 
+static constexpr float kSegmentPx = 8.6f, kSegmentTrack = 0.04f;
+
+juce::Rectangle<float> Segments::cell (int i) const
+{   // the words share the row by their own width, so a long one (LEGATO, KEYSWITCH, NOTCH) is not squeezed beside a short one
+    const auto b = getLocalBounds().toFloat().reduced (0.5f, 0.5f).withTrimmedBottom (1.5f);
+    const int n = labels.size();
+    float total = 0.0f, before = 0.0f, mine = 0.0f;
+    for (int k = 0; k < n; ++k)
+    {
+        const float w = trackedWidth (labels[k], heros (kSegmentPx, true), kSegmentTrack);
+        total += w; if (k < i) before += w; if (k == i) mine = w;
+    }
+    const float pad = (b.getWidth() - total) / (float) juce::jmax (1, n);
+    return { b.getX() + before + pad * (float) i, b.getY(), mine + pad, b.getHeight() };
+}
+
 void Segments::paint (juce::Graphics& g)
 {
-    const int n = labels.size();
-    const auto b = getLocalBounds().toFloat().reduced (0.5f, 0.5f).withTrimmedBottom (1.5f);
-    const float w = b.getWidth() / (float) n;
-    for (int i = 0; i < n; ++i)
+    for (int i = 0; i < labels.size(); ++i)
     {
-        const auto r = juce::Rectangle<float> (b.getX() + w * (float) i, b.getY(), w, b.getHeight()).reduced (1.0f, 0.0f);
-        const bool on = i == value();
-        const bool narrow = r.getWidth() < 34.0f;   // a narrow key has no room for an LED: the active one is framed in green
-        keyFace (g, r, on, false, false, ! narrow);
-        if (narrow && on) { g.setColour (kLed.withAlpha (0.85f)); g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.2f); }
-        g.setColour (on ? (narrow ? kLed : kKeyText) : kKeyTextDim);
-        const auto tr = narrow ? r.reduced (1.0f, 0.0f) : r.withTrimmedLeft (10.0f).reduced (2.0f, 0.0f);
-        float px = 7.6f;   // shrink a long label until it fits its key
-        while (px > 5.2f && trackedWidth (labels[i], heros (px, true), 0.04f) > tr.getWidth()) px -= 0.2f;
-        drawTracked (g, labels[i], tr, heros (px, true), 0.04f, juce::Justification::centred);
+        const auto r = cell (i).reduced (1.5f, 0.0f);
+        const bool on = i == value();                              // the lit edge says which one is on
+        keyFace (g, r, on, false, false, false);
+        g.setColour (on ? Pal::cream : kKeyTextDim.brighter (0.15f));
+        drawTracked (g, labels[i], r, heros (kSegmentPx, true), kSegmentTrack, juce::Justification::centred);
     }
 }
 
 void Segments::mouseUp (const juce::MouseEvent& e)
 {
     if (! contains (e.getPosition())) return;
-    const int i = juce::jlimit (0, labels.size() - 1, (int) ((float) e.x / ((float) getWidth() / (float) labels.size())));
-    attachment->setValueAsCompleteGesture ((float) i);
+    for (int i = 0; i < labels.size(); ++i)
+        if (const auto r = cell (i); e.position.x >= r.getX() && e.position.x < r.getRight()) { attachment->setValueAsCompleteGesture ((float) i); return; }
 }
 
 //==============================================================================
-TypeStepper::TypeStepper (JingFangProcessor& p, const juce::String& paramId)
+TypeStepper::TypeStepper (JingFangProcessor& p, const juce::String& paramId) : proc (p)
 {
     param = p.apvts.getParameter (paramId);
     attachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float) { repaint(); }, nullptr);
@@ -423,10 +410,25 @@ static int choiceCount (juce::RangedAudioParameter* p)
     return i >= 0 ? svl::paramDefs()[(size_t) i].numNames : 1;
 }
 
+static bool isOscType (const juce::RangedAudioParameter* p) { return p->paramID.startsWith ("osc") && p->paramID.endsWith (".type"); }
+
+std::vector<int> TypeStepper::offered() const
+{
+    std::vector<int> v;
+    const int last = isOscType (param) ? (int) svl::OscType::string : choiceCount (param) - 1;
+    for (int i = 0; i <= last; ++i) v.push_back (i);
+    if (isOscType (param))
+        for (int extra : { juce::roundToInt (proc.loadedValue (param->paramID)), value() })
+            if (extra > v.back()) v.push_back (extra);
+            else if (extra > last && std::find (v.begin(), v.end(), extra) == v.end()) v.insert (v.end() - 1, extra);
+    return v;
+}
+
 void TypeStepper::step (int d)
 {
-    const int n = choiceCount (param);
-    attachment->setValueAsCompleteGesture ((float) (((value() + d) % n + n) % n));
+    const auto v = offered();
+    const int n = (int) v.size(), at = (int) (std::find (v.begin(), v.end(), value()) - v.begin());
+    attachment->setValueAsCompleteGesture ((float) v[(size_t) (((juce::jmin (at, n - 1) + d) % n + n) % n)]);
 }
 
 void TypeStepper::paint (juce::Graphics& g)
@@ -442,7 +444,7 @@ void TypeStepper::paint (juce::Graphics& g)
         g.setColour (kKeyTextDim); g.fillPath (l); g.fillPath (r);
     }
     const int t = value();
-    if (! (param->paramID.startsWith ("osc") && param->paramID.endsWith (".type")))
+    if (! isOscType (param))
     {   // any other choice: just its name
         g.setColour (kKeyText);
         drawTracked (g, param->getCurrentValueAsText().replace ("_", " ").toUpperCase(), b.reduced (h, 0.0f), heros (9.4f, true), 0.08f,
@@ -470,12 +472,21 @@ void TypeStepper::paint (juce::Graphics& g)
             for (int i = 1; i <= 16; ++i) p.lineTo (x0 + w.getWidth() * (float) i / 16.0f, yM + (rnd.nextFloat() - 0.5f) * w.getHeight() * (t == (int) svl::OscType::noiseWhite ? 1.0f : 0.6f));
             break;
         }
-        case svl::OscType::string:
+        case svl::OscType::string: case svl::OscType::plucked:
             p.startNewSubPath (x0, yM);
             for (int i = 1; i <= 24; ++i)
             {
                 const float f = (float) i / 24.0f;
                 p.lineTo (x0 + w.getWidth() * f, yM - std::sin (f * 18.0f) * std::exp (-3.0f * f) * w.getHeight() * 0.5f);
+            }
+            break;
+        case svl::OscType::wind: case svl::OscType::bowed:   // a blown tone: a sine with its octave; a bowed string: a slanted, rounded saw
+            p.startNewSubPath (x0, yM);
+            for (int i = 1; i <= 24; ++i)
+            {
+                const float f = (float) i / 24.0f, w1 = f * juce::MathConstants<float>::twoPi;
+                const float y = t == (int) svl::OscType::wind ? 0.72f * std::sin (w1) + 0.32f * std::sin (2.0f * w1) : 0.62f * std::sin (2.0f * w1) + 0.31f * std::sin (4.0f * w1) + 0.18f * std::sin (6.0f * w1);
+                p.lineTo (x0 + w.getWidth() * f, yM - y * w.getHeight() * 0.5f);
             }
             break;
         default: break;
@@ -487,17 +498,23 @@ void TypeStepper::paint (juce::Graphics& g)
                  heros (9.4f, true), 0.08f, juce::Justification::centredLeft);
 }
 
+juce::PopupMenu TypeStepper::list() const
+{
+    juce::PopupMenu m;
+    const auto& d = svl::paramDefs()[(size_t) svl::findParam (param->paramID.toStdString())];
+    for (int i : offered()) m.addItem (i + 1, juce::String (d.names[i]).replace ("_", " ").toUpperCase(), true, i == value());
+    graphite (m);
+    return m;
+}
+
 void TypeStepper::mouseUp (const juce::MouseEvent& e)
 {
     if (! contains (e.getPosition())) return;
     const int h = getHeight();
     if (e.x < h) { step (-1); return; }
     if (e.x > getWidth() - h) { step (1); return; }
-    juce::PopupMenu m;
-    const auto& d = svl::paramDefs()[(size_t) svl::findParam (param->paramID.toStdString())];
-    for (int i = 0; i < d.numNames; ++i) m.addItem (i + 1, juce::String (d.names[i]).replace ("_", " ").toUpperCase(), true, i == value());
     juce::Component::SafePointer<TypeStepper> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int r)
+    list().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int r)
     {
         if (safe != nullptr && r > 0) safe->attachment->setValueAsCompleteGesture ((float) (r - 1));
     });
@@ -508,7 +525,7 @@ Lockup::Lockup()
 {
     mark = tinted (juce::ImageFileFormat::loadFrom (BinaryData::mark_cream_png, (size_t) BinaryData::mark_cream_pngSize), Pal::cream);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setTooltip ("subverselab.com");
+    setTooltip ("MANUAL: opens JING FANG's manual in your browser");
 }
 
 void Lockup::paint (juce::Graphics& g)
@@ -551,7 +568,7 @@ void Help::layoutTip()
     juce::Rectangle<int> r (0, 0, (int) w, h);
     r.setX (juce::jlimit (8, getWidth() - (int) w - 8, t.getRight() - (int) w - 20));
     if (t.getBottom() + 8 + h < getHeight() - 8) r.setY (t.getBottom() + 8);
-    else if (t.getY() - 8 - h > 8) r.setY (t.getY() - 8 - h);
+    else if (const int top = juce::jmin (t.getY(), markerBounds (at).getY()); top - 8 - h > 8) r.setY (top - 8 - h);   // its own number stays in sight
     else r.setY (juce::jlimit (8, getHeight() - h - 8, t.getBottom() - h - 8));
     tip = r;
 }
@@ -594,10 +611,11 @@ void PanelKey::paint (juce::Graphics& g)
     const bool on = isOn && isOn();
     auto b = getLocalBounds().toFloat().reduced (0.5f).withTrimmedBottom (1.5f);
     const bool led = isOn != nullptr && arrow == 0;
-    keyFace (g, b, on, hover, down, led);
+    // the word sits in the middle of the key; the lamp only where the key has room for it beside the word
+    const bool lamp = led && (b.getWidth() - trackedWidth (text, heros (fontPx, true), 0.08f)) * 0.5f >= 15.0f;
+    keyFace (g, b, on, hover, down, lamp, lit);
     if (down) b = b.translated (0.0f, 1.0f);
-    if (led) b = b.withTrimmedLeft (8.0f);
-    g.setColour (on ? kKeyText : (arrow != 0 ? kKeyText : kKeyTextDim.brighter (0.25f)));
+    g.setColour (on ? Pal::cream : (arrow != 0 ? kKeyText : kKeyText.withAlpha (0.86f)));
     if (arrow != 0)
     {
         juce::Path t;

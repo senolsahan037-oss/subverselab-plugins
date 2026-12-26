@@ -1,6 +1,11 @@
 /*  plugin_check: the JING FANG processor against the raw renderer, offline (no host, no screen).
 
-        plugin_check [--root <studio folder>] [--svl <path to build/svl>]
+        plugin_check [--root <studio folder>] [--svl <path to build/svl>] [--only <section>] [--part <k>/<n>]
+
+    --only runs one group: 1 the presets against svl, 2 everything up to the licence gate, 7 the short presses, 8 stuck notes, the
+    pedal and the host's clock, 10 SAVE, 11 the tail, 12 the selectors, 13 the lists in a VST3 host, 14 the desktop app's sound card.
+    --part k/n takes every n-th preset of group 1, so the
+    presets can be checked side by side.
 
     1. Every factory preset: the same notes rendered through the processor (MIDI at the exact sample, blocks of 512) and through
        `svl render` (24-bit WAV). Compared as 24-bit integers: identical, or the difference is reported (max |diff| in LSB, the
@@ -20,7 +25,10 @@
 #include <atomic>
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
+#include "FactoryPresets.h"
 #include "MidiClip.h"
+#include "SoundCard.h"
+#include "Ui.h"
 #include "../Licensing/GrantKey.h"
 #include <cstdio>
 
@@ -144,6 +152,62 @@ juce::String noteFileFor (const juce::String& family)
     if (family == "Guitar") return "ks_string.txt";
     return "pluck.txt";
 }
+
+// Sound cards that exist only here, to see which rate and block the desktop app opens them with
+struct InventedCard : juce::AudioIODevice
+{
+    struct Spec { double rate = 48000; juce::Array<double> rates { 32000, 44100, 48000, 96000 }; juce::Array<int> blocks { 16, 32, 64, 128, 256, 512, 1024 }; int opened = 0; };
+    InventedCard (const juce::String& n, Spec& sp) : juce::AudioIODevice (n, "Invented"), spec (sp) {}
+    juce::StringArray getOutputChannelNames() override { return { "1", "2" }; }
+    juce::StringArray getInputChannelNames() override { return {}; }
+    juce::Array<double> getAvailableSampleRates() override { return spec.rates; }
+    juce::Array<int> getAvailableBufferSizes() override { return spec.blocks; }
+    int getDefaultBufferSize() override { return 512; }
+    juce::String open (const juce::BigInteger&, const juce::BigInteger& out, double r, int b) override { spec.rate = r; size = b; outs = out; on = true; ++spec.opened; return {}; }
+    void close() override { on = false; }
+    bool isOpen() override { return on; }
+    void start (juce::AudioIODeviceCallback* c) override { if (c != nullptr) c->audioDeviceAboutToStart (this); cb = c; }
+    void stop() override { if (cb != nullptr) std::exchange (cb, nullptr)->audioDeviceStopped(); }
+    bool isPlaying() override { return cb != nullptr; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return size; }
+    double getCurrentSampleRate() override { return spec.rate; }
+    int getCurrentBitDepth() override { return 24; }
+    juce::BigInteger getActiveOutputChannels() const override { return outs; }
+    juce::BigInteger getActiveInputChannels() const override { return {}; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override { return 0; }
+    juce::AudioWorkgroup getWorkgroup() const override { ++asked; return {}; }
+    mutable int asked = 0;
+    Spec& spec; int size = 0; bool on = false; juce::BigInteger outs; juce::AudioIODeviceCallback* cb = nullptr;
+};
+
+struct InventedCards : juce::AudioIODeviceType
+{
+    InventedCards() : juce::AudioIODeviceType ("Invented") {}
+    void scanForDevices() override {}
+    juce::StringArray getDeviceNames (bool in) const override { return in ? juce::StringArray() : plugged; }
+    int getDefaultDeviceIndex (bool) const override { return 0; }
+    int getIndexOfDevice (juce::AudioIODevice* d, bool) const override { return d != nullptr ? plugged.indexOf (d->getName()) : -1; }
+    bool hasSeparateInputsAndOutputs() const override { return true; }
+    juce::AudioIODevice* createDevice (const juce::String& out, const juce::String&) override { return plugged.contains (out) ? new InventedCard (out, specs[out]) : nullptr; }
+    void unplug (const juce::String& n) { plugged.removeString (n); callDeviceChangeListeners(); }
+    juce::StringArray plugged; std::map<juce::String, InventedCard::Spec> specs;
+};
+
+struct CardRig : juce::AudioDeviceManager
+{
+    explicit CardRig (juce::StringArray plugged) { getAvailableDeviceTypes(); cards->plugged = plugged; }
+    void createAudioDeviceTypes (juce::OwnedArray<juce::AudioIODeviceType>& l) override { l.add (cards = new InventedCards()); }
+    juce::String now()
+    {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+        auto* d = getCurrentAudioDevice();
+        return d != nullptr ? d->getName() + " " + juce::String (juce::roundToInt (d->getCurrentSampleRate())) + " Hz " + juce::String (d->getCurrentBufferSizeSamples()) : juce::String ("none");
+    }
+    int opened() { int n = 0; for (auto& [name, sp] : cards->specs) n += sp.opened; return n; }
+    InventedCards* cards = nullptr;
+};
 } // namespace
 
 int main (int argc, char** argv)
@@ -151,11 +215,19 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     juce::File root = juce::File::getCurrentWorkingDirectory();
     juce::File svlBin;
+    int only = 0, part = 0, parts = 1;
     for (int i = 1; i + 1 < argc; ++i)
     {
         const juce::String a (argv[i]);
         if (a == "--root") root = juce::File (juce::String (argv[++i]));
         else if (a == "--svl") svlBin = juce::File (juce::String (argv[++i]));
+        else if (a == "--only") only = juce::String (argv[++i]).getIntValue();
+        else if (a == "--part")
+        {
+            const juce::String q (argv[++i]);
+            part = q.upToFirstOccurrenceOf ("/", false, false).getIntValue() - 1;
+            parts = juce::jmax (1, q.fromFirstOccurrenceOf ("/", false, false).getIntValue());
+        }
     }
     if (svlBin == juce::File()) svlBin = root.getChildFile ("build/svl");
     const auto outDir = root.getChildFile ("out/plugin_check");
@@ -165,16 +237,30 @@ int main (int argc, char** argv)
 
     constexpr int sr = 44100;
     // ---- 1. every factory preset against `svl render`
+    if (only == 0 || only == 1)
     {
         auto files = root.getChildFile ("presets").findChildFiles (juce::File::findFiles, true, "*.xml");
         files.sort();
         JingFangProcessor probe;
-        int factory = 0;
-        for (const auto& e : probe.presets()) if (e.factory) ++factory;
-        check (factory == files.size(), "factory presets compiled in = files in presets/ (" + juce::String (factory) + " / " + juce::String (files.size()) + ")");
-        int identical = 0;
+        // compiled in = the files; in the list = all of them but FARABI's measurement trials ("Wind ney exact / live" ..., 22 Dec), and nothing else is left out
+        std::set<juce::String> listed; int out = 0; juce::StringArray lost;
+        for (const auto& e : probe.presets()) if (e.factory) listed.insert (e.family + "/" + e.name);
         for (const auto& f : files)
         {
+            svl::Preset q;
+            if (! svl::presetFromXml (f.loadFileAsString().toStdString(), q)) { lost.add (f.getFileName() + " (unreadable)"); continue; }
+            const juce::String fam (q.meta.family), name (q.meta.name);
+            if (listed.count (fam + "/" + name) > 0) continue;
+            if (fam == "FARABI" && (name.endsWith (" exact") || name.endsWith (" live"))) ++out; else lost.add (fam + "/" + name);
+        }
+        check (FactoryPresets::namedResourceListSize == files.size() && lost.isEmpty() && out == 16 && (int) listed.size() + out == files.size(),
+               "factory presets compiled in = files in presets/ (" + juce::String (FactoryPresets::namedResourceListSize) + " / " + juce::String (files.size()) + "); in the list "
+                   + juce::String ((int) listed.size()) + ", measurement trials left out " + juce::String (out) + ", missing: " + (lost.isEmpty() ? juce::String ("none") : lost.joinIntoString (", ")));
+        int identical = 0, number = -1, mine = 0;
+        for (const auto& f : files)
+        {
+            if (++number % parts != part) continue;
+            ++mine;
             svl::Preset pr;
             svl::loadPreset (f.getFullPathName().toStdString(), pr);
             const auto notesFile = root.getChildFile ("notes").getChildFile (noteFileFor (pr.meta.family));
@@ -182,7 +268,7 @@ int main (int argc, char** argv)
             const auto wav = outDir.getChildFile (f.getFileNameWithoutExtension().replaceCharacter (' ', '_') + "_svl.wav");
             juce::ChildProcess cp;
             juce::StringArray cmd { svlBin.getFullPathName(), "render", "--preset", f.getFullPathName(), "--notes", notesFile.getFullPathName(),
-                                    "--out", wav.getFullPathName(), "--sr", "44100", "--block", "512", "--tail", "4" };
+                                    "--out", wav.getFullPathName(), "--sr", "44100", "--block", "512", "--tail", "4", "--every-press", "1" };   // the plug-in keeps short presses
             const bool ran = cp.start (cmd) && cp.waitForProcessToFinish (60000) && cp.getExitCode() == 0;
             Stereo ref;
             if (! ran || ! readWav24 (wav, ref)) { check (false, f.getFileName() + ": svl render failed"); continue; }
@@ -209,8 +295,9 @@ int main (int argc, char** argv)
             else what << "max diff " << (int) maxDiff << " LSB, first at sample " << (int) firstDiff << ", " << (int) beyond << " non-zero samples after the svl file ends";
             check (same, what);
         }
-        std::printf ("  presets identical: %d / %d\n", identical, files.size());
+        std::printf ("  presets identical: %d / %d (of %d)\n", identical, mine, files.size());
         // negative control: the comparison must see a difference when the sounds differ (Glass Pluck vs svl's Saw Pluck file)
+        if (outDir.getChildFile ("Saw_Pluck_svl.wav").existsAsFile())
         {
             Stereo ref;
             readWav24 (outDir.getChildFile ("Saw_Pluck_svl.wav"), ref);
@@ -224,6 +311,8 @@ int main (int argc, char** argv)
     }
 
     // ---- 2. block sizes through the processor
+    if (only == 0 || only == 2)
+    {
     {
         const auto f = root.getChildFile ("presets/Pluck/Saw Pluck.xml");
         const auto notes = loadNotes (root.getChildFile ("notes/pluck.txt"));
@@ -262,6 +351,50 @@ int main (int argc, char** argv)
                "state keeps the loaded preset's values (double-click target " + juce::String (b.loadedValue ("filter.cutoff")) + " Hz, playing "
                    + juce::String (b.exactValue (svl::FLT_CUTOFF)) + " Hz)");
         check (b.isModified(), "restored state shows modified");
+    }
+    {   // a knob turned while the host processes no audio (its engine is off, the device is switched off): the saved song has it (22 Dec: it was missing, 1.4.0 too)
+        JingFangProcessor a, b, c;
+        const auto pad = root.getChildFile ("presets/Pad/Warm Pad.xml").loadFileAsString();
+        a.loadPresetXml (pad);
+        const bool clean = ! a.isModified();
+        for (auto [id, v] : { std::pair<const char*, float> { "filter.cutoff", 1234.0f }, { "osc1.type", 2.0f }, { "drums.t1.s1", 1.0f } }) { auto* x = a.apvts.getParameter (id); x->setValueNotifyingHost (x->convertTo0to1 (v)); }
+        auto three = [] (JingFangProcessor& q) { return juce::String (juce::roundToInt (q.exactValue (svl::FLT_CUTOFF))) + " Hz, " + q.apvts.getParameter ("osc1.type")->getCurrentValueAsText() + ", " + q.apvts.getParameter ("drums.t1.s1")->getCurrentValueAsText(); };
+        const auto shown = three (a);
+        juce::MemoryBlock st; a.getStateInformation (st); b.setStateInformation (st.getData(), (int) st.getSize());
+        check (clean && shown == "1234 Hz, square, on" && three (b) == shown && a.isModified() && b.isModified(), "no audio running: a turned knob is in the saved song (" + shown + " / reopened " + three (b) + ")");
+        // the engine gets it with the first block, a preset picked afterwards is the preset, exactly
+        a.setRateAndBufferSizeDetails (sr, 512); a.prepareToPlay (sr, 512);
+        juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m; a.processBlock (buf, m);
+        check (std::abs (a.engineParamsForTest()[svl::FLT_CUTOFF] - 1234.0f) < 0.5f, "  and the engine plays it from the first block (" + juce::String (a.engineParamsForTest()[svl::FLT_CUTOFF], 1) + " Hz)");
+        c.loadPresetXml (pad); int off = 0;
+        { auto* x = b.apvts.getParameter ("filter.reso"); x->setValueNotifyingHost (0.9f); } b.loadPresetXml (pad);
+        for (int i = 0; i < svl::kNumParams; ++i) if (i != svl::SEQ_SOURCE && i != svl::DRUMS_SOURCE && b.exactValue (i) != c.exactValue (i)) ++off;
+        check (off == 0 && ! b.isModified(), "  and a preset picked after it is the preset, to the last digit (" + juce::String (off) + " values differ)");
+    }
+    {   // PATTERN / MIDI of SEQ and DRUM belong to the project (22 Dec: a reopened song read PATTERN again, 1.4.0 too)
+        auto song = [&] (float seq, float drums)
+        {
+            JingFangProcessor a;
+            for (auto [id, v] : { std::pair<const char*, float> { "daw.seq", seq }, { "daw.drums", drums } }) a.apvts.getParameter (id)->setValueNotifyingHost (v);
+            a.setRateAndBufferSizeDetails (sr, 512); a.prepareToPlay (sr, 512);
+            juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m; a.processBlock (buf, m);
+            juce::MemoryBlock st; a.getStateInformation (st); return st;
+        };
+        auto opened = [&] (JingFangProcessor& q, const juce::MemoryBlock& st)   // what the unit holds, what the host reads, and what it saves again
+        {
+            q.setStateInformation (st.getData(), (int) st.getSize());
+            juce::String s; for (int i : { (int) svl::SEQ_SOURCE, (int) svl::DRUMS_SOURCE }) s << (int) q.exactValue (i);
+            for (auto* id : { "daw.seq", "daw.drums" }) s << juce::roundToInt (q.apvts.getRawParameterValue (id)->load());
+            juce::MemoryBlock again; q.getStateInformation (again); const auto x = again.toString();
+            for (auto* id : { "daw.seq", "daw.drums" }) s << (x.contains (juce::String ("<param id=\"") + id + "\" value=\"midi\"") ? 1 : 0);
+            return s;
+        };
+        JingFangProcessor n1, n2, n3; const auto both = opened (n1, song (1, 1)), one = opened (n2, song (0, 1)), other = opened (n3, song (1, 0));
+        check (both == "111111" && one == "010101" && other == "101010", "a project keeps PATTERN / MIDI of SEQ and DRUM (both on MIDI " + both + ", DRUM only " + one + ", SEQ only " + other + ")");
+        const auto back = opened (n1, song (0, 0));
+        check (back == "000000", "a project on PATTERN opened in a unit on MIDI reads PATTERN (" + back + ")");
+        juce::MemoryBlock st = song (1, 1); n2.setStateInformation (st.getData(), (int) st.getSize()); n2.loadPresetIndex (3);
+        check (n2.exactValue (svl::SEQ_SOURCE) > 0.5f && n2.exactValue (svl::DRUMS_SOURCE) > 0.5f, "a preset picked in the reopened project leaves both on MIDI");
     }
 
     // ---- 4. host moves and exact preset values
@@ -396,7 +529,7 @@ int main (int argc, char** argv)
             const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("jf_seq_" + f.getFileNameWithoutExtension().replaceCharacter (' ', '_') + ".wav");
             juce::ChildProcess cp;
             const bool ran = cp.start (juce::StringArray { svlBin.getFullPathName(), "render", "--preset", f.getFullPathName(), "--notes", held.getFullPathName(),
-                                                           "--out", wav.getFullPathName(), "--sr", "44100", "--block", "512", "--tail", "4", "--tempo", "120" })
+                                                           "--out", wav.getFullPathName(), "--sr", "44100", "--block", "512", "--tail", "4", "--tempo", "120", "--every-press", "1" })
                              && cp.waitForProcessToFinish (60000) && cp.getExitCode() == 0;
             Stereo ref;
             if (! ran || ! readWav24 (wav, ref)) continue;
@@ -1149,6 +1282,483 @@ int main (int argc, char** argv)
             check (d.unlocked(), "the check tools' default processor is owned (no file, no network)");
         }
         dir.deleteRecursively();
+    }
+
+    } // only 2
+
+    // ---- 7, 8. the keys (JING FANG 2.0, 22 Dec 2026): a press shorter than a step used to be swallowed by the arp, the sequence and
+    // the drum machine (243 of 996, 83 of 288 and 25 of 360 clicks of 100 ms); an MPE note under a Lab tuning stayed on; no pedal
+    if (only == 0 || only == 7 || only == 8)
+    {
+        struct Host : juce::AudioPlayHead
+        {
+            double bpm = 120, ppq = 0; bool playing = false;
+            juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); i.setPpqPosition (ppq); i.setIsPlaying (playing); return i; }
+        };
+        struct Player
+        {
+            JingFangProcessor& p; Host* host; juce::AudioBuffer<float> buf { 2, 256 }; juce::MidiBuffer m; float peak = 0; bool glowed = false;
+            Player (JingFangProcessor& pr, Host* h = nullptr) : p (pr), host (h)
+            { p.setPlayHead (h); p.setRateAndBufferSizeDetails (48000, 256); p.prepareToPlay (48000, 256); }
+            ~Player() { p.setPlayHead (nullptr); }
+            void block()
+            {
+                p.processBlock (buf, m); m.clear();
+                peak = juce::jmax (peak, buf.getMagnitude (0, 256)); glowed = glowed || p.waitingKey() >= 0;
+                if (host != nullptr && host->playing) host->ppq += 256.0 / 48000.0 * host->bpm / 60.0;
+            }
+            void ms (double t) { for (int n = (int) std::ceil (t * 48.0 / 256.0); --n >= 0;) block(); }
+            void send (const juce::MidiMessage& x) { m.addEvent (x, 0); }
+        };
+        jflab::Lab::setUnlockedForTests (true);
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+        JingFangProcessor p;
+        const auto list = p.presets();
+        auto val = [&] (const char* id) { return p.exactValue (svl::findParam (id)); };
+        auto set = [&] (const char* id, float v) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+        auto find = [&] (const char* fam, const char* name) { for (int i = 0; i < (int) list.size(); ++i) if (list[(size_t) i].family == fam && list[(size_t) i].name == name) return i; return -1; };
+        const int oboe = find ("Winds", "Oboe");
+        struct Pattern { int index, kind; };                  // 0 SEQ, 1 drums, 2 ARP
+        std::vector<Pattern> pats;
+        for (int i = 0; i < (int) list.size(); ++i)
+        {
+            p.loadPresetIndex (i);
+            const bool dr = val ("drums.on") > 0.5f && val ("drums.mode") < 0.5f, sq = val ("seq.on") > 0.5f && val ("seq.mode") < 0.5f, ar = val ("arp.on") > 0.5f;
+            if (dr || sq || ar) pats.push_back ({ i, dr ? 1 : sq ? 0 : 2 });
+        }
+        juce::Random rng (7);
+        // own clock: twelve 100 ms clicks per preset, 0.55-1.25 s apart. Heard = the pattern plays a note of its own within the
+        // click + 250 ms and the output passes -60 dBFS
+        auto clicks = [&] (const Pattern& pt, int n, bool rule)
+        {
+            p.loadPresetIndex (pt.index); p.uiAllNotesOff();
+            Player r (p); p.engineForTestMutable().setEveryPress (rule); r.ms (200);
+            int silent = 0;
+            for (int c = 0; c < n; ++c)
+            {
+                const auto before = p.engineForTest().patternNotes(); r.peak = 0;
+                p.uiNoteOn (48, -1, 0.8f); r.ms (100); p.uiNoteOff (48, -1); r.ms (250);
+                if (p.engineForTest().patternNotes() == before || r.peak < 0.001f) ++silent;
+                r.ms (200 + rng.nextInt (700));
+            }
+            return silent;
+        };
+        if (only != 8)
+        {
+            int silent[3] {}, total[3] {}, lost = 0, n = 0; juce::StringArray bad;
+            for (const auto& pt : pats)
+            {
+                const int was = clicks (pt, 12, true);
+                silent[pt.kind] += was; total[pt.kind] += 12;
+                if (was > 0) bad.add (list[(size_t) pt.index].name + " " + juce::String (was));
+            }
+            check (total[0] + total[1] >= 1284 && silent[0] + silent[1] + silent[2] == 0,
+                   "every short click is heard: silent " + juce::String (silent[0]) + " of " + juce::String (total[0]) + " (SEQ), " + juce::String (silent[1]) + " of " + juce::String (total[1])
+                       + " (drums), " + juce::String (silent[2]) + " of " + juce::String (total[2]) + " (ARP)" + (bad.isEmpty() ? juce::String() : ": " + bad.joinIntoString (", ")));
+            // negative control: the same clicks with the rule off are swallowed (the test can fail)
+            for (const auto& pt : pats) if (pt.kind == 0 && (n += 12) <= 240) lost += clicks (pt, 12, false);
+            check (lost > 20, "negative control: with the rule off " + juce::String (lost) + " of 240 clicks are silent");
+        }
+        if (only != 7)
+        {
+            {   // a chord tapped on the arp is heard whole, and nothing plays on after it
+                p.loadPresetIndex (oboe); p.uiAllNotesOff(); set ("arp.on", 1);
+                Player r (p); r.ms (50);
+                const auto before = p.engineForTest().patternNotes();
+                for (int k : { 60, 64, 67 }) p.uiNoteOn (k, -1, 0.8f);
+                r.ms (80); for (int k : { 60, 64, 67 }) p.uiNoteOff (k, -1);
+                r.ms (900); const auto played = p.engineForTest().patternNotes() - before; r.ms (1500);
+                const auto later = p.engineForTest().patternNotes() - before;
+                check (played == 3 && later == 3, "a chord of three tapped for 80 ms on the arp: " + juce::String ((int) played) + " notes, " + juce::String ((int) (later - played)) + " after that");
+                set ("arp.on", 0); r.ms (50);
+            }
+            {   // the host plays: the pattern stays on its bar, the press waits (its key glows) and sounds with the next step that is on
+                Host h; int never = 0, late = 0, glow = 0, waitedClicks = 0, n = 0; double worst = 0; juce::StringArray lost;
+                for (const auto& pt : pats)
+                {
+                    p.loadPresetIndex (pt.index); p.uiAllNotesOff();
+                    h.playing = true; h.ppq = 0; Player r (p, &h); r.ms (200 + rng.nextInt (400));
+                    const double len = pt.kind == 1 ? svl::kStepRateBeats[(int) val ("drums.rate")] * val ("drums.length")
+                                     : pt.kind == 0 ? svl::kStepRateBeats[(int) val ("seq.rate")] * val ("seq.length") * 2 : svl::kStepRateBeats[(int) val ("arp.rate")] * 2;
+                    for (int c = 0; c < 4; ++c, ++n)
+                    {
+                        const auto before = p.engineForTest().patternNotes(); r.glowed = false;
+                        p.uiNoteOn (48, -1, 0.8f); double t = 0;
+                        const double limit = len * 500.0 + 50;                   // a pattern length (120 BPM: a beat is 500 ms) and a little
+                        bool up = false;
+                        while (t < limit && p.engineForTest().patternNotes() == before)
+                        {
+                            r.block(); t += 256.0 / 48.0;
+                            if (! up && t >= 60) { p.uiNoteOff (48, -1); up = true; }
+                        }
+                        if (! up) p.uiNoteOff (48, -1);
+                        if (p.engineForTest().patternNotes() == before) { ++never; lost.addIfNotAlreadyThere (list[(size_t) pt.index].name); }
+                        worst = juce::jmax (worst, t);
+                        if (t > 60) { ++waitedClicks; glow += r.glowed ? 1 : 0; }
+                        r.ms (400 + rng.nextInt (500));
+                        late += p.waitingKey() >= 0 ? 1 : 0;                      // nothing may be left waiting
+                    }
+                }
+                check (never == 0 && late == 0, "host playing: a 60 ms click waits for its step and is heard, never lost " + juce::String (never) + " of " + juce::String (n)
+                           + " (longest wait " + juce::String (juce::roundToInt (worst)) + " ms), left waiting " + juce::String (late) + (lost.isEmpty() ? juce::String() : ": " + lost.joinIntoString (", ")));
+                check (waitedClicks > 0 && glow == waitedClicks, "the waiting key glows: " + juce::String (glow) + " of " + juce::String (waitedClicks) + " clicks that had to wait");
+            }
+            // stuck notes: every key on every channel, plain and MPE, without and with a Lab tuning (a falling one, adaptive), through the arp too
+            for (int mode = 0; mode < 6; ++mode)
+            {
+                const bool mpe = (mode & 1) != 0; const int with = mode / 2;      // 0 no tuning, 1 Rast rising / falling + adaptive, 2 the same with the arp on
+                p.loadPresetIndex (oboe); p.uiAllNotesOff(); set ("arp.on", with == 2 ? 1.0f : 0.0f);
+                auto st = p.labState(); jflab::Tuning t; if (jflab::builtin::find ("rast", t)) st.a = t; st.on = with > 0; st.directional = st.adaptive = with > 0; p.setLabState (st);
+                Player r (p); r.ms (50);
+                auto cc = [&] (int ch, int c, int v) { r.send (juce::MidiMessage::controllerEvent (ch, c, v)); };
+                cc (1, 101, 0); cc (1, 100, 6); cc (1, 6, mpe ? 15 : 0); r.block();
+                for (int k = 0; k < 128; ++k)
+                {
+                    for (int ch = 1; ch <= 16; ++ch) r.send (juce::MidiMessage::noteOn (ch, k, (juce::uint8) 100));
+                    r.block(); r.block();
+                    for (int ch = 1; ch <= 16; ++ch) r.send (juce::MidiMessage::noteOff (ch, k));
+                    r.block();
+                }
+                r.ms (3000);
+                check (p.live().voices == 0 && p.waitingKey() < 0 && p.labSounding().empty(),
+                       juce::String (mpe ? "MPE" : "plain MIDI") + (with == 0 ? ", no tuning" : with == 1 ? ", Rast" : ", Rast + arp") + ": 16 channels x 128 keys pressed and let go, "
+                           + juce::String (p.live().voices) + " voices left after 3 s");
+                cc (1, 101, 0); cc (1, 100, 6); cc (1, 6, 0); r.block(); set ("arp.on", 0);
+            }
+            {   // the Lab switched off under a held key, and on again: the note-off still ends it. Esc empties the Lab's list of what sounds
+                int left = 0;
+                for (bool first : { false, true })
+                {
+                    p.loadPresetIndex (oboe); p.uiAllNotesOff();
+                    auto st = p.labState(); st.on = first; p.setLabState (st);
+                    Player r (p); r.ms (50);
+                    r.send (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100)); r.ms (100);
+                    st.on = ! first; p.setLabState (st); r.ms (50);
+                    r.send (juce::MidiMessage::noteOff (1, 62)); r.ms (3000); left += p.live().voices;
+                }
+                auto st = p.labState(); st.on = true; p.setLabState (st);
+                Player r (p); r.ms (50);
+                r.send (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100)); r.ms (100);
+                const int listed = (int) p.labSounding().size(); p.uiAllNotesOff(); r.ms (50); const int after = (int) p.labSounding().size(); r.ms (3000);
+                check (left == 0, "the Lab switched on or off under a held key: " + juce::String (left) + " voices left");
+                check (listed == 1 && after == 0 && p.live().voices == 0, "Esc with a MIDI key held: the Lab's list goes from " + juce::String (listed) + " to " + juce::String (after) + ", " + juce::String (p.live().voices) + " voices");
+                st.on = false; p.setLabState (st);
+            }
+            {   // the sustain pedal (CC64)
+                p.loadPresetIndex (oboe); p.uiAllNotesOff();
+                Player r (p); r.ms (50);
+                auto cc = [&] (int ch, int c, int v) { r.send (juce::MidiMessage::controllerEvent (ch, c, v)); r.block(); };
+                auto on = [&] (int ch, int k) { r.send (juce::MidiMessage::noteOn (ch, k, (juce::uint8) 100)); r.block(); };
+                auto off = [&] (int ch, int k) { r.send (juce::MidiMessage::noteOff (ch, k)); r.block(); };
+                on (1, 60); r.ms (200); cc (1, 64, 127); off (1, 60); r.ms (2000);
+                const int held = p.live().voices; cc (1, 64, 0); r.ms (3000); const int after = p.live().voices;
+                check (held == 1 && after == 0, "pedal: the key let go with the pedal down sounds on (" + juce::String (held) + " voice after 2 s) and ends when it comes up (" + juce::String (after) + ")");
+                on (1, 60); cc (1, 64, 127); off (1, 60); r.ms (100); on (1, 60); r.ms (200); cc (1, 64, 0); r.ms (500);
+                const int again = p.live().voices; off (1, 60); r.ms (3000);
+                check (again == 1 && p.live().voices == 0, "pedal: a key pressed again under the pedal is held by the finger after the pedal is up (" + juce::String (again) + "), and ends with it (" + juce::String (p.live().voices) + ")");
+                cc (1, 101, 0); cc (1, 100, 6); cc (1, 6, 15);
+                on (3, 64); r.ms (200); cc (1, 64, 127); off (3, 64); r.ms (1000);
+                const int mheld = p.live().voices; cc (1, 64, 0); r.ms (3000);
+                check (mheld == 1 && p.live().voices == 0, "pedal on the MPE master channel holds a member channel's note (" + juce::String (mheld) + ", then " + juce::String (p.live().voices) + ")");
+                cc (1, 101, 0); cc (1, 100, 6); cc (1, 6, 0);
+                on (1, 60); cc (1, 64, 127); off (1, 60); r.ms (100); r.send (juce::MidiMessage::allNotesOff (1)); r.ms (3000);
+                const int panic = p.live().voices; on (1, 62); off (1, 62); r.ms (3000);
+                check (panic == 0 && p.live().voices == 0, "all notes off lets the pedal go too (" + juce::String (panic) + ", next key " + juce::String (p.live().voices) + ")");
+                on (1, 60); cc (1, 64, 127); off (1, 60); r.ms (100); r.send (juce::MidiMessage::allControllersOff (1)); r.ms (3000);
+                check (p.live().voices == 0, "reset all controllers lifts the pedal (" + juce::String (p.live().voices) + " voices)");
+            }
+        }
+        jflab::Lab::setUnlockedForTests (false);
+        std::printf ("  keys: %d pattern presets, %.0f s\n", (int) pats.size(), (juce::Time::getMillisecondCounterHiRes() - started) / 1000.0);
+    }
+
+    // ---- 10. SAVE (2.0): the sound, the pattern, the kit and the Lab's tuning come back as they were
+    if (only == 0 || only == 10)
+    {
+        jflab::Lab::setUnlockedForTests (true);
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("jf_save_check");
+        dir.deleteRecursively(); dir.createDirectory();
+        JingFangProcessor::userFolderOverrideForTests() = dir;
+        auto find = [] (JingFangProcessor& p, const juce::String& fam, const juce::String& name, bool factory)
+        { const auto& l = p.presets(); for (int i = 0; i < (int) l.size(); ++i) if (l[(size_t) i].family == fam && l[(size_t) i].name == name && l[(size_t) i].factory == factory) return i; return -1; };
+        auto maxDiff = [] (const jflab::Tuning& a, const jflab::Tuning& b)
+        { double d = 0; for (bool f : { false, true }) { const auto x = a.table (f), y = b.table (f); for (size_t k = 0; k < 128; ++k) d = std::max (d, (double) std::abs (x[k] - y[k])); } return 100.0 * d; };
+        JingFangProcessor p;
+        auto oboe = [&find] (JingFangProcessor& x) { return find (x, "Winds", "Oboe", true); };      // asked each time: a save moves the list
+        auto hicaz = [] (JingFangProcessor& x) { const auto& l = x.presets(); for (int i = 0; i < (int) l.size(); ++i) if (l[(size_t) i].factory && l[(size_t) i].xml.contains ("<labtuning a=\"hicaz\"/>")) return i; return -1; };
+        {   // every built-in tuning, chosen by hand on a preset that has none
+            int saved = 0, good = 0; double worst = 0; juce::StringArray bad;
+            const auto& all = jflab::builtin::entries();
+            for (const auto& e : all)
+            {
+                p.loadPresetIndex (oboe (p));
+                auto st = p.labState(); st.a = jflab::builtin::make (e); st.on = true; p.setLabState (st); p.labTakenByUser();
+                saved += p.saveUserPreset ("Winds", "T " + juce::String (e.id)).existsAsFile() ? 1 : 0;
+            }
+            JingFangProcessor q;                                       // a new start: another plug-in, the files only
+            for (const auto& e : all)
+            {
+                const int i = find (q, "Winds", "T " + juce::String (e.id), false);
+                if (i < 0 || ! q.loadPresetIndex (i)) { bad.add (e.id); continue; }
+                const double d = maxDiff (q.labState().a, jflab::builtin::make (e)); worst = std::max (worst, d);
+                if (q.labState().on && d == 0.0) ++good; else bad.add (e.id);
+            }
+            check (saved == (int) all.size() && good == saved, "SAVE keeps the Lab's tuning: " + juce::String (good) + " of " + juce::String ((int) all.size()) + " built-in tunings come back with the same table (largest difference "
+                       + juce::String (worst, 6) + " ct)" + (bad.isEmpty() ? juce::String() : ": " + bad.joinIntoString (", ")));
+        }
+        {   // your own .scl, with falling values, its own reference and a name that needs escaping
+            jflab::Tuning own;
+            const bool read = jflab::scala::readScl ("! mine.scl\nMine <7> & \"more\"\n 7\n!\n 9/8\n 385.123\n 4/3\n 3/2\n 27/16\n 1088.4\n 2/1\n", own);
+            own.fall = own.cents; own.fall[1] = 360.5; own.refHz = 432.0; own.refKey = 69; own.middleKey = 62;
+            p.loadPresetIndex (oboe (p));
+            auto st = p.labState(); st.a = own; st.on = true; st.directional = true; p.setLabState (st); p.labTakenByUser();
+            const auto f = p.saveUserPreset ("My Sounds", "Own scale");
+            JingFangProcessor q; q.loadPresetIndex (find (q, "My Sounds", "Own scale", false));
+            const double d = maxDiff (q.labState().a, own);
+            check (read && f.existsAsFile() && q.labState().on && d < 0.001 && q.labState().a.directional() && q.labState().a.name == own.name,
+                   "SAVE keeps your own .scl: the same 128 keys up and down (largest difference " + juce::String (d, 6) + " ct), the name \"" + juce::String (q.labState().a.name) + "\"");
+        }
+        {   // a preset that brought Hicaz, changed to Rast; the switches; a tuning chosen by hand comes back after such a preset
+            p.loadPresetIndex (hicaz (p));
+            const bool brought = p.labState().on && p.labFromPreset();
+            auto st = p.labState(); jflab::builtin::find ("rast", st.a); st.morph = 0.25f; jflab::builtin::find ("ussak", st.b); st.adaptive = true; st.window = 33; st.pull = 0.7f; st.directional = false;
+            p.setLabState (st); p.labTakenByUser();
+            p.saveUserPreset ("My Sounds", "Rast now");
+            JingFangProcessor q; q.loadPresetIndex (find (q, "My Sounds", "Rast now", false));
+            const auto& r = q.labState();
+            check (brought && r.a.name == "Rast (53)" && r.b.name == "Ussak (53)" && r.on && r.adaptive && ! r.directional && r.morph == 0.25f && r.window == 33.0f && std::abs (r.pull - 0.7f) < 1.0e-6f,
+                   "a Hicaz preset changed to Rast is saved as " + juce::String (r.a.name) + ", with morph, adaptive and the falling switch as they were");
+            q.loadPresetIndex (oboe (q));
+            check (! q.labState().on, "the next plain preset is without a tuning again");
+            st = q.labState(); jflab::builtin::find ("ussak", st.a); st.on = true; st.directional = true; st.adaptive = false; st.morph = 0; q.setLabState (st); q.labTakenByUser();
+            q.loadPresetIndex (hicaz (q)); const auto during = juce::String (q.labState().a.name); q.loadPresetIndex (oboe (q));
+            check (during == "Hicaz (53)" && q.labState().on && q.labState().a.name == "Ussak (53)", "a tuning chosen by hand comes back after a preset that brings its own (" + during + " -> " + juce::String (q.labState().a.name) + ")");
+        }
+        {   // no tuning; a name that is taken; a FARABI copy's place in the list
+            const int violin = find (p, "FARABI", "Violin", true);
+            p.loadPresetIndex (violin); { auto st = p.labState(); st.on = false; p.setLabState (st); p.labTakenByUser(); }
+            const bool before = JingFangProcessor::userPresetFile ("FARABI", "Violin").existsAsFile();
+            auto* cut = p.apvts.getParameter ("filter.cutoff"); cut->setValueNotifyingHost (cut->convertTo0to1 (1234.0f));
+            p.setRateAndBufferSizeDetails (sr, 512); p.prepareToPlay (sr, 512); { juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; p.processBlock (b, m); }
+            const auto f = p.saveUserPreset ("FARABI", "Violin");
+            JingFangProcessor q; const int i = find (q, "FARABI", "Violin", false); q.loadPresetIndex (i);
+            int diffs = 0; for (int k = 0; k < svl::kNumParams; ++k) if (k != svl::SEQ_SOURCE && k != svl::DRUMS_SOURCE && q.exactValue (k) != p.exactValue (k)) ++diffs;
+            check (! before && f == JingFangProcessor::userPresetFile ("FARABI", "Violin") && f.existsAsFile(), "SAVE knows when a preset of yours has that name already (it asks before writing over it)");
+            check (i >= 0 && q.presets()[(size_t) i].group == "Bowed" && JingFangProcessor::categoryOf (q.currentGroup()) == "Maqam" && diffs == 0,
+                   "a copy of Violin stands with the bowed ones (" + (i >= 0 ? q.presets()[(size_t) i].group : juce::String ("missing")) + "), " + juce::String (diffs) + " values differ");
+            check (! f.loadFileAsString().contains ("labtuning"), "saved with the Lab off: the file carries no tuning");
+        }
+        {   // FARABI's 16 measurement trials ("Wind ney exact / live" ...) are compiled in but never listed (22 Dec, finding F5)
+            JingFangProcessor q; int listed = 0, trials = 0;
+            for (const auto& e : q.presets())
+                if (e.family == "FARABI" && e.factory) { ++listed; if (e.name.endsWith (" exact") || e.name.endsWith (" live")) ++trials; }
+            juce::StringArray groups; for (const auto& e : q.presets()) if (e.family == "FARABI") groups.addIfNotAlreadyThere (e.group);
+            check (trials == 0 && listed == 10 && groups.size() == 3,
+                   "FARABI in the list: " + juce::String (listed) + " instruments, " + juce::String (trials) + " measurement trials, groups " + groups.joinIntoString (" "));
+            juce::StringArray named;                          // the panel and SAVE name the group, never that product; a song that comes back too
+            for (int i = 0; i < (int) q.presets().size(); ++i)
+                if (const auto e = q.presets()[(size_t) i]; e.family == "FARABI")
+                {
+                    q.loadPresetIndex (i); juce::MemoryBlock m; q.getStateInformation (m);
+                    JingFangProcessor r; r.setStateInformation (m.getData(), (int) m.getSize());
+                    if (q.shownFamily() != e.group || r.shownFamily() != e.group) named.add (e.name + ": " + q.shownFamily() + " / " + r.shownFamily());
+                }
+            check (named.isEmpty(), "they are shown as Wind, Bowed or Plucked, also when a song comes back" + (named.isEmpty() ? juce::String() : " NOT " + named.joinIntoString (", ")));
+        }
+        JingFangProcessor::userFolderOverrideForTests() = juce::File();
+        dir.deleteRecursively();
+        jflab::Lab::setUnlockedForTests (false);
+    }
+
+    // ---- 11. the tail a host is told (2.0): it was always 2.0 s, so a bounce cut long reverbs and echoes
+    if (only == 0 || only == 11)
+    {
+        JingFangProcessor p; juce::String text; bool ok = true;
+        int at = -1; for (int i = 0; i < (int) p.presets().size(); ++i) if (p.presets()[(size_t) i].family == "Winds" && p.presets()[(size_t) i].name == "Oboe") at = i;
+        auto set = [&p] (const char* id, float v) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+        auto run = [&p] (double sec, juce::MidiBuffer first = {}) { std::vector<float> x; juce::AudioBuffer<float> b (2, 256); for (int n = (int) std::ceil (sec * 48000 / 256); --n >= 0;) { p.processBlock (b, first); first.clear(); x.insert (x.end(), b.getReadPointer (0), b.getReadPointer (0) + 256); } return x; };
+        auto rms = [] (const std::vector<float>& x, size_t a, size_t b) { double s = 0; for (size_t i = a; i < b; ++i) s += (double) x[i] * x[i]; return 10.0 * std::log10 (std::max (1.0e-30, s / (double) (b - a))); };
+        auto key = [] (int k, bool on) { juce::MidiBuffer m; m.addEvent (on ? juce::MidiMessage::noteOn (1, k, (juce::uint8) 100) : juce::MidiMessage::noteOff (1, k), 0); return m; };
+        struct T { const char* what; float rev, decay, echo, fb; };
+        for (const auto& t : { T { "dry", 0, 1, 0, 0 }, T { "reverb 12 s", 1, 12, 0, 0 }, T { "echo 80 %", 0, 1, 1, 0.8f }, T { "both", 0.5f, 6, 0.5f, 0.6f } })
+        {
+            p.loadPresetIndex (at); set ("fx.reverb.mix", t.rev); set ("fx.reverb.decay", t.decay); set ("fx.echo.mix", t.echo); set ("fx.echo.feedback", t.fb);
+            p.setRateAndBufferSizeDetails (48000, 256); p.prepareToPlay (48000, 256);
+            const auto head = run (1.0, key (60, true)); const double loud = rms (head, 24000, 48000), told = p.getTailLengthSeconds();
+            const auto x = run (told + 0.4, key (60, false)); const size_t end = (size_t) (told * 48000);
+            const double atEnd = rms (x, end, end + 9600) - loud;
+            // half way through, the sound must still be there: a tail far too long makes hosts write minutes of silence
+            const double half = rms (x, end / 2, end / 2 + 9600) - loud;
+            ok = ok && atEnd < -50.0 && (told < 1.0 || half > -90.0);
+            text << (text.isEmpty() ? "" : "; ") << t.what << " " << juce::String (told, 1) << " s, " << juce::String (half, 1) << " dB half way, " << juce::String (atEnd, 1) << " dB left";
+        }
+        check (ok, "the tail told to the host: " + text);
+    }
+
+    // ---- 12. the selectors (2.0): an oscillator offers the types the panel has knobs for; a preset's bowed or plucked voice keeps its own
+    if (only == 0 || only == 12)
+    {
+        JingFangProcessor p;
+        auto find = [&p] (const char* fam, const char* name) { for (int i = 0; i < (int) p.presets().size(); ++i) if (p.presets()[(size_t) i].family == fam && p.presets()[(size_t) i].name == name) return i; return -1; };
+        p.loadPresetIndex (find ("Winds", "Oboe"));
+        std::set<int> seen;
+        {
+            jfui::TypeStepper s (p, "osc1.type");
+            for (int i = 0; i < 24; ++i) { s.step (i < 12 ? 1 : -1); seen.insert (s.value()); }
+        }
+        check ((int) seen.size() == (int) svl::OscType::string + 1 && *seen.rbegin() == (int) svl::OscType::string, "OSC 1's arrows walk through " + juce::String ((int) seen.size()) + " types, off to string");
+        p.loadPresetIndex (find ("FARABI", "Violin"));
+        int own = -1, osc = 0;
+        for (int o = 1; o <= 3 && own < 0; ++o)
+            if (const int v = juce::roundToInt (p.apvts.getRawParameterValue ("osc" + juce::String (o) + ".type")->load()); v > (int) svl::OscType::string) { own = v; osc = o; }
+        {
+            jfui::TypeStepper s (p, "osc" + juce::String (osc) + ".type");
+            s.step (1); const int away = s.value(); s.step (-1);
+            check (own == (int) svl::OscType::bowed && away == 0 && s.value() == own && s.offered().size() == 9, "Violin's OSC " + juce::String (osc) + " is " + svl::kOscTypeNames[juce::jmax (0, own)] + ": one step on is off, one back is bowed again");
+        }
+        int outside = 0; juce::StringArray maqam;
+        for (const auto& e : p.presets()) { if (e.factory && JingFangProcessor::categoryOf (e.group) == "Yours") ++outside; if (e.family == "FARABI") maqam.addIfNotAlreadyThere (e.group); }
+        check (outside == 0 && maqam.size() == 3, "every factory preset has its place in the list; FARABI's stand under " + maqam.joinIntoString (", ") + " (" + juce::String (outside) + " outside)");
+    }
+
+    // ---- 13. the lists a VST3 host sees (2.0). It keeps a list in the song as a share of 0 to 1 (Ableton Live too), so the items 1.4.0 had must stay at their places
+    if (only == 0 || only == 13)
+    {
+        const auto old = juce::JSON::parse (root.getChildFile ("tests/fixtures/vst3_lists_140.json").loadFileAsString()).getProperty ("lists", {});
+        auto made = [] (juce::AudioProcessor::WrapperType t) { juce::AudioProcessor::setTypeOfNextNewPlugin (t); auto p = std::make_unique<JingFangProcessor>(); juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined); return p; };
+        const auto vst3 = made (juce::AudioProcessor::wrapperType_VST3), au = made (juce::AudioProcessor::wrapperType_AudioUnit);
+        auto text = [] (juce::AudioProcessorParameter* q, float v) { return q->getText (v, 64); };
+        int lists = 0, places = 0, moved = 0, auMoved = 0, grown = 0, newItems = 0, unreachable = 0, byKnob = 0, trips = 0, lost = 0, defaults = 0; juce::String first;
+        std::vector<juce::String> grownIds;
+        for (const auto& id : JingFangProcessor::paramIds())
+        {
+            auto* v = vst3->apvts.getParameter (id); auto* a = au->apvts.getParameter (id);
+            const auto* was = old[juce::Identifier (v->getName (64))].getArray();
+            const auto* choice = dynamic_cast<juce::AudioParameterChoice*> (v);
+            if (text (v, v->getDefaultValue()) != text (a, a->getDefaultValue())) ++defaults;
+            if (choice == nullptr) continue;
+            const int n = choice->choices.size();
+            for (int i = 0; i < n; ++i)
+            {   // every item can be set by the host and read back, in both
+                ++trips;
+                for (auto* q : { v, a }) { q->setValueNotifyingHost (q->convertTo0to1 ((float) i)); if (juce::roundToInt (q->convertFrom0to1 (q->getValue())) != i || q->getCurrentValueAsText() != choice->choices[i]) ++lost; }
+            }
+            if (was == nullptr) continue;
+            const int m = was->size(); ++lists;
+            for (int k = 0; k < m; ++k)
+            {
+                ++places;
+                const auto want = (*was)[k].toString();
+                if (const auto now = text (v, (float) k / (float) (m - 1)); now != want) { ++moved; if (first.isEmpty()) first = v->getName (64) + ": " + want + " is now " + now; }
+                if (text (a, (float) k / (float) (n - 1)) != want) ++auMoved;                 // an AU host keeps the item's number
+            }
+            if (n == m) continue;
+            ++grown; grownIds.push_back (id);
+            juce::StringArray said, knob;
+            for (int i = 0; i < v->getNumSteps(); ++i) said.addIfNotAlreadyThere (text (v, (float) i / (float) (v->getNumSteps() - 1)));
+            for (int i = 0; i < 128; ++i) knob.addIfNotAlreadyThere (text (v, (float) i / 127.0f));
+            for (int i = m; i < n; ++i) { ++newItems; if (! said.contains (choice->choices[i])) ++unreachable; if (! knob.contains (choice->choices[i])) ++byKnob; }
+        }
+        check (lists > 200 && moved == 0, "VST3: " + juce::String (lists) + " lists of 1.4.0, " + juce::String (places) + " places, " + juce::String (moved) + " say something else now" + (first.isEmpty() ? juce::String() : " (" + first + ")"));
+        check (auMoved == 0, "AU: the items keep their numbers (" + juce::String (auMoved) + " moved)");
+        check (grown == 131 && unreachable == 0 && byKnob == 0, "VST3: " + juce::String (grown) + " lists have grown; of their " + juce::String (newItems) + " new items " + juce::String (unreachable) + " have no place of their own and "
+               + juce::String (byKnob) + " cannot be reached with a MIDI knob (128 places)");
+        check (lost == 0 && defaults == 0, "every item of every list, set by the host and read back: " + juce::String (trips) + " x 2, " + juce::String (lost) + " lost; " + juce::String (defaults) + " other defaults");
+        // a song saved with one format opens in the other: the state holds the items themselves
+        {
+            juce::Random r (20261222); juce::MemoryBlock mb; int other = 0;
+            for (const auto& id : grownIds) { auto* q = vst3->apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 ((float) r.nextInt (dynamic_cast<juce::AudioParameterChoice*> (q)->choices.size()))); }
+            vst3->getStateInformation (mb); au->setStateInformation (mb.getData(), (int) mb.getSize());
+            for (const auto& id : JingFangProcessor::paramIds()) if (std::abs (vst3->apvts.getRawParameterValue (id)->load() - au->apvts.getRawParameterValue (id)->load()) > 1.0e-4f) ++other;
+            check (other == 0 && grownIds.size() == 131, "a VST3 song opened as AU: " + juce::String (other) + " of " + juce::String (JingFangProcessor::paramIds().size()) + " values differ");
+        }
+        // the panel's own controls in the VST3: the arrows of a list walk through every item once
+        for (const char* id : { "osc1.type", "drums.t1.s1" })
+        {
+            auto* q = vst3->apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (0.0f));
+            jfui::TypeStepper s (*vst3, id); juce::StringArray walk { q->getCurrentValueAsText() };
+            for (int i = 1; i < (int) s.offered().size(); ++i) { s.step (1); walk.add (q->getCurrentValueAsText()); }
+            const int seen = walk.size(); walk.removeDuplicates (false);
+            check (walk.size() == seen && seen == (juce::String (id) == "osc1.type" ? 8 : 4), juce::String ("the panel in the VST3, ") + id + ": " + walk.joinIntoString (", "));
+        }
+    }
+
+    // ---- 14. the desktop app's sound card (2.0, from FARABI's checks)
+    if (only == 0 || only == 14)
+    {
+        // invented cards, 32000 to 96000 Hz, blocks of 16 to 1024
+        using jf::SoundCard;
+        auto same = [] (const juce::String& got, const juce::String& wanted, const juce::String& what) { check (got == wanted, "sound card, " + what + ": " + got + (got == wanted ? juce::String() : ", wanted " + wanted)); };
+        auto saved = [] (const juce::String& name, double rate, int size)
+        {
+            juce::XmlElement x ("DEVICESETUP");
+            x.setAttribute ("deviceType", "Invented"); x.setAttribute ("audioOutputDeviceName", name); x.setAttribute ("audioInputDeviceName", "");
+            x.setAttribute ("audioDeviceRate", rate); x.setAttribute ("audioDeviceBufferSize", size);
+            return x;
+        };
+        { CardRig m ({ "Speakers" }); m.initialise (0, 2, nullptr, true); same (m.now(), "Speakers 32000 Hz 16", "negative control, JUCE by itself on a first start"); }
+        {
+            CardRig m ({ "Speakers", "Interface" }); SoundCard c (m); c.open (nullptr);
+            same (m.now(), "Speakers 48000 Hz 512", "first start, it keeps the rate it has");
+            check (m.createStateXml() == nullptr && m.opened() == 1, "  opened once, and nothing is written as if somebody had picked it");
+        }
+        for (const int size : { 128, 16 })
+        {
+            CardRig m ({ "Speakers", "Interface" }); SoundCard c (m); const auto x = saved ("Interface", 96000, size); c.open (&x);
+            same (m.now(), "Interface 96000 Hz " + juce::String (size), "the saved card comes back as it was picked");
+        }
+        {
+            CardRig m ({ "Speakers" }); SoundCard c (m); const auto x = saved ("Interface", 96000, 128); c.open (&x);
+            same (m.now(), "Speakers 48000 Hz 512", "the saved card is not plugged in");
+            const auto kept = m.createStateXml();
+            check (kept != nullptr && kept->getStringAttribute ("audioOutputDeviceName") == "Interface" && kept->getIntAttribute ("audioDeviceBufferSize") == 128, "  and it stays the saved one, for the next start");
+        }
+        for (const bool picked : { true, false })
+        {
+            CardRig m ({ "Interface", "Speakers" }); SoundCard c (m); m.cards->specs["Interface"].rate = 44100;
+            const auto x = saved ("Interface", 44100, 256); c.open (picked ? &x : nullptr); m.now();
+            m.cards->unplug ("Interface");
+            same (m.now(), "Speakers 44100 Hz 512", juce::String ("pulled out while it plays, ") + (picked ? "a saved one" : "nothing saved"));
+            const int n = m.opened(); m.now(); check (m.opened() == n, "  and no card is opened again and again");
+            auto pick = m.getAudioDeviceSetup(); pick.bufferSize = 64; pick.sampleRate = 96000; m.setAudioDeviceSetup (pick, true);
+            same (m.now(), "Speakers 96000 Hz 64", "  what is picked afterwards stays");
+        }
+        { CardRig m ({ "Small" }); SoundCard c (m); m.cards->specs["Small"].blocks = { 64, 128, 256 }; c.open (nullptr); same (m.now(), "Small 48000 Hz 256", "one with blocks up to 256"); }
+        {
+            CardRig m ({ "Only one" }); SoundCard c (m); c.open (nullptr); m.now(); m.cards->unplug ("Only one");
+            same (m.now(), "none", "the only one is pulled out");
+            const int n = m.opened(); m.now(); check (m.opened() == n, "  and nothing is tried again and again");
+        }
+        for (const bool quiet : { false, true })
+        {   // on macOS the player's question for the workgroup, twice in every block, holds the audio thread for as long as the system loads a part of itself (50 to 65 ms in 8 of 14 starts, 22 Dec 2026)
+            CardRig m ({ "Speakers" }); JingFangProcessor p; juce::AudioProcessorPlayer player;
+            p.loadPresetIndex (0); player.setProcessor (&p); m.addAudioCallback (&player);
+            std::unique_ptr<jf::QuietCallback> q; if (quiet) q = std::make_unique<jf::QuietCallback> (m, player);
+            SoundCard c (m); c.open (nullptr); m.now();
+            auto* card = dynamic_cast<InventedCard*> (m.getCurrentAudioDevice());
+            juce::AudioBuffer<float> b (2, 512); float before = 0, during = 0;
+            auto play = [&] (int blocks) { float pk = 0; for (int i = 0; i < blocks; ++i) { card->cb->audioDeviceIOCallbackWithContext (nullptr, 0, b.getArrayOfWritePointers(), 2, 512, {}); pk = std::max (pk, b.getMagnitude (0, 512)); } return pk; };
+            const int asked = card->asked;
+            before = play (50); p.uiNoteOn (60, -1, 0.8f); during = play (50); p.uiNoteOff (60, -1);
+            const int now = card->asked - asked;
+            check (now == (quiet ? 0 : 200) && before == 0.0f && during > 0.001f && p.getSampleRate() == 48000.0 && p.getBlockSize() == 512,
+                   juce::String (quiet ? "the app's way: " : "negative control, JUCE's own way: ") + juce::String (now) + " questions to the card in 100 blocks; silent before the key, peak "
+                   + juce::String (during, 3) + " with it, " + juce::String (p.getSampleRate(), 0) + " Hz in blocks of " + juce::String (p.getBlockSize()));
+            q = nullptr; m.removeAudioCallback (&player); player.setProcessor (nullptr);
+        }
+        {   // no preset makes a sound by itself when it is only loaded
+            JingFangProcessor p; p.setRateAndBufferSizeDetails (44100, 512); p.prepareToPlay (44100, 512);
+            juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer none; int loud = 0, tiny = 0; float worst = 0; juce::String which;
+            for (int i = 0; i < (int) p.presets().size(); ++i)
+            {
+                p.loadPresetIndex (i); float pk = 0;
+                for (int k = 0; k < 40; ++k) { b.clear(); p.processBlock (b, none); pk = std::max (pk, b.getMagnitude (0, 512)); }
+                if (pk > 0.0f) { ++tiny; if (pk > worst) { worst = pk; which = p.currentName(); } }
+                if (pk > 1.0e-6f) ++loud;
+            }
+            check (loud == 0, juce::String ((int) p.presets().size()) + " presets only loaded, no key: " + juce::String (tiny) + " not exactly zero, " + juce::String (loud) + " over -120 dB; the loudest "
+                   + (tiny > 0 ? which + " " + juce::String (juce::Decibels::gainToDecibels (worst, -300.0f), 1) + " dB" : juce::String ("0")));
+        }
     }
 
     std::printf ("\nplugin_check: %d passed, %d failed\n", gPass, gFail);

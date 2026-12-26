@@ -595,7 +595,7 @@ void e6 (Film& f, JingFangProcessor& p, JingFangEditor& ed)
 }
 
 // ---------------------------------------------------------------- the 1.1 sounds (owner 24 Oct: "yeni gelen sesler jing fang için 2 tutorial videosu")
-Rect strip() { return Rect (350, 24, 878, 158).expanded (30, 40); }        // the preset strip (layout_v3.json "synth")
+Rect strip() { return Rect (350, 24, 878, 158).expanded (30, 40); }        // the preset strip (layout_v5.json "synth")
 
 void e7 (Film& f, JingFangProcessor& p, JingFangEditor& ed)
 {
@@ -1335,10 +1335,10 @@ int main (int argc, char** argv)
     if (which == "intro") { introMode = argc > 3 && juce::String (argv[3]) == "tall" ? 2 : 1; vertical = false; W = introMode == 1 ? 1600 : 720; H = introMode == 1 ? 900 : 1280; }
     if (which == "site") { introMode = 5; vertical = false; W = 320; H = 180; siteOut = juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]); }
     if (which == "face")
-    {   // the 3D intro's face texture (the launch session, 19 Oct): the device body from layout_v3.json "device" (+3 units for the red
+    {   // the 3D intro's face texture (the launch session, 19 Oct): the device body from layout_v5.json "device" (+3 units for the red
         // sides) and the preset strip ("synth"), at 200 %, the dragon layer off
         introMode = 3; vertical = false;
-        const auto L = juce::JSON::parse (juce::File::getCurrentWorkingDirectory().getChildFile ("Assets/Panel/layout_v3.json"));
+        const auto L = juce::JSON::parse (juce::File::getCurrentWorkingDirectory().getChildFile ("Assets/Panel/layout_v5.json"));
         auto r = [&L] (const char* k, float grow) { const auto& a = L[k]; return juce::Rectangle<float> ((float) (double) a[0], (float) (double) a[1], (float) (double) a[2], (float) (double) a[3])
                                                                               .expanded (grow).getSmallestIntegerContainer(); };
         faceRect = r ("device", 3.0f); stripRect = r ("synth", 2.0f);

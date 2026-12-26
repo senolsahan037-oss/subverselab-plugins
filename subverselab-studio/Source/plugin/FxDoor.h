@@ -1,6 +1,6 @@
 // The FX rack door (work order 20 Oct, item 4): rolls down over the modules like PATCH / SEQ / DRUM and holds the FX layer the
 // panel has no room for — EQ (with its curve), COMP (with its gain reduction), MOD (chorus / flanger / phaser) and the ECHO's
-// type, time and loop. Drawn in code on the doors' dark plate; the knobs are the panel's photoreal knobs (glide, double-click
+// type, time and loop. Drawn in code as the other rooms are (Analog.h room...), its screens as the front's; the knobs are the panel's photoreal knobs (glide, double-click
 // to the loaded preset's value). Every value is an ordinary parameter, so presets, the state and the slots keep it.
 #pragma once
 #include "Ui.h"

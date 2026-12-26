@@ -95,7 +95,7 @@ CameraPanel::CameraPanel (Camera& c, std::function<std::vector<Place>()> places,
     : cam (c), placesNow (std::move (places)), doorNow (std::move (openDoor))
 {
     setOpaque (false);
-    for (auto* k : { &wholeBtn, &followBtn, &outBtn, &inBtn, &closeBtn }) addAndMakeVisible (k);
+    for (auto* k : { &wholeBtn, &followBtn, &outBtn, &inBtn, &closeBtn, &recBtn }) addAndMakeVisible (k);
     wholeBtn.fontPx = followBtn.fontPx = 9.5f;
     outBtn.fontPx = inBtn.fontPx = 13.0f;
     closeBtn.fontPx = 10.0f;
@@ -106,12 +106,16 @@ CameraPanel::CameraPanel (Camera& c, std::function<std::vector<Place>()> places,
     outBtn.onClick = [this] { cam.zoomBy (1.0f / 1.25f, cam.target().getCentre()); repaint(); };
     inBtn.onClick = [this] { cam.zoomBy (1.25f, cam.target().getCentre()); repaint(); };
     closeBtn.onClick = [this] { if (onClose) onClose(); };
-    wholeBtn.setTooltip ("The whole panel");
-    followBtn.setTooltip ("The camera follows: the open page, else the module you touch");
-    outBtn.setTooltip ("Further away");
-    inBtn.setTooltip ("Closer");
-    closeBtn.setTooltip ("Hide the camera controls (the view stays as it is)");
-    setTooltip ("Click a module on the map to go there, drag the frame to move the view, wheel to zoom. Drag the title to move these controls.");
+    recBtn.fontPx = 9.5f;
+    recBtn.isOn = [this] { return isRecording && isRecording(); };
+    recBtn.onClick = [this] { if (onRec) onRec(); repaint(); };
+    recBtn.setTooltip (juce::String ("REC: a video of the window with its sound (") + kVideoFolder + "); again: stop");
+    wholeBtn.setTooltip ("WHOLE: shows the whole panel");
+    followBtn.setTooltip ("FOLLOW: goes to the open page, else to the module you touch");
+    outBtn.setTooltip ("ZOOM: further away");
+    inBtn.setTooltip ("ZOOM: closer");
+    closeBtn.setTooltip ("CLOSE: hides these controls; the view stays");
+    setTooltip ("CAMERA: a click on the map goes there; drag the frame, wheel to zoom");
     setSize (kPanelW, kPanelH);
 }
 
@@ -124,6 +128,8 @@ void CameraPanel::resized()
     followBtn.setBounds (x, 58, w, 22);
     outBtn.setBounds (x, 86, w / 2 - 2, 22);
     inBtn.setBounds (x + w / 2 + 2, 86, w - w / 2 - 2, 22);
+    recBtn.setBounds (x, 114, w, 24);
+    statusLine = juce::Rectangle<int> (x, 142, w, 26);
     closeBtn.setBounds (getWidth() - 30, 3, 22, 18);
 }
 
@@ -212,18 +218,37 @@ void CameraPanel::paint (juce::Graphics& g)
         g.setColour (Pal::gold); g.drawRect (vr, 1.5f);
     }
     g.setColour (Pal::gold.withAlpha (0.5f)); g.drawRect (map.toFloat().expanded (1.0f), 1.0f);
-    // how the map works, printed small under the keys
-    g.setColour (kKeyTextDim.withAlpha (0.85f));
-    const int hx = wholeBtn.getX(), hy = outBtn.getBottom() + 10;
-    g.setFont (heros (8.0f, false));
-    g.drawText ("CLICK a module to go there", juce::Rectangle<int> (hx, hy, wholeBtn.getWidth(), 12), juce::Justification::centredLeft, false);
-    g.drawText ("DRAG the frame to move", juce::Rectangle<int> (hx, hy + 14, wholeBtn.getWidth(), 12), juce::Justification::centredLeft, false);
-    g.drawText ("WHEEL zooms, title drags", juce::Rectangle<int> (hx, hy + 28, wholeBtn.getWidth(), 12), juce::Justification::centredLeft, false);
+    // REC: a red dot on the key while it records, the time / the saved file / the error under it
+    const bool rec = isRecording && isRecording();
+    const auto st = recStatus ? recStatus() : juce::String();
+    if (st.isNotEmpty())
+    {
+        g.setColour (rec ? juce::Colour (0xffE0241A) : kKeyText.withAlpha (0.85f));
+        g.setFont (heros (10.0f, true));
+        g.drawFittedText (st, statusLine, juce::Justification::centredLeft, 2);
+    }
+    else
+    {
+        g.setColour (kKeyTextDim.withAlpha (0.85f));
+        g.setFont (heros (8.0f, false));
+        g.drawFittedText ("CLICK a module, DRAG the frame, WHEEL zooms", statusLine, juce::Justification::centredLeft, 2);
+    }
+}
+
+void CameraPanel::paintOverChildren (juce::Graphics& g)
+{   // REC's lamp is red, over the key's own LED: blinking while it records
+    const bool rec = isRecording && isRecording();
+    const auto kb = recBtn.getBounds().toFloat();
+    const auto c = juce::Point<float> (kb.getX() + 8.5f, kb.getCentreY() - 0.75f);
+    const bool lit = rec && (juce::Time::getMillisecondCounter() / 500) % 2 == 0;
+    if (lit) { g.setColour (juce::Colour (0xffE0241A).withAlpha (0.3f)); g.fillEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre (c)); }
+    g.setColour (lit ? juce::Colour (0xffE0241A) : juce::Colour (0xff4a1210)); g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (c));
 }
 
 void CameraPanel::mouseDown (const juce::MouseEvent& e)
 {
     moved = draggingFrame = draggingPanel = false;
+    if (statusLine.contains (e.getPosition()) && onReveal && ! (isRecording && isRecording())) { onReveal(); return; }
     if (title.contains (e.getPosition())) { draggingPanel = true; dragger.startDraggingComponent (this, e); return; }
     if (! map.contains (e.getPosition())) return;
     if (onMap (cam.view()).contains (e.position) && cam.zoom() > 1.001f)
@@ -281,6 +306,7 @@ void CameraPanel::tick()
 {
     juce::String sig = cam.view().toString() + "|" + juce::String ((int) cam.mode()) + "|" + cam.target().toString();
     if (doorNow) sig << "|" << doorNow().first;
+    if (recStatus) sig << "|" << recStatus() << "|" << (int) ((juce::Time::getMillisecondCounter() / 500) % 2);
     if (sig != lastDrawn) { lastDrawn = sig; repaint(); }
 }
 } // namespace jfui

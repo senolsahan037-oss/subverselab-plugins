@@ -6,6 +6,12 @@
 
 namespace jfui
 {
+/** where the camera's REC puts its videos (Recorder.cpp nextFile), as the panel names it */
+#if JUCE_WINDOWS
+constexpr const char* kVideoFolder = "Videos / JING FANG";
+#else
+constexpr const char* kVideoFolder = "Movies / JING FANG";
+#endif
 constexpr int kW = 1568, kH = 1024;   // logical panel size (v3: the device plus the band the dragon coils in); scaled as one piece
 /** the scale the window opens at on a screen whose free area (no menu bar, no dock) is w x h: 1 when the panel and a 28 px
     title bar fit with 4 px to spare, else smaller (never below the 0.7 the window can be resized to) */
@@ -14,6 +20,10 @@ inline float fitScale (int freeW, int freeH)
     const float s = std::min ({ 1.0f, (float) (freeW - 8) / (float) kW, (float) (freeH - 28 - 4) / (float) kH });
     return std::max (0.7f, s);
 }
+/** the graphite look of the preset list and SAVE (FrontLook, Analog.h) given to any other list or window of the panel (lead, 22 Dec 2026:
+    the whole device speaks it). The look lives as long as the editor holds it (PluginEditor.h, frontLook). */
+void graphite (juce::PopupMenu&);
+void graphite (juce::Component&);
 
 struct Pal
 {
@@ -40,25 +50,30 @@ juce::Image tinted (const juce::Image& alpha, juce::Colour);
 const juce::Image& dragonMask();
 const juce::Image& dragonLines();
 std::pair<juce::Image, juce::Image> dragonMasksScaled (float scale);   // body, lines (for the Blender scene)
-/** the Blender renders (tools/blender/): the panel at 2x and the knob filmstrip (101 frames, -135..+135 degrees) */
+/** the 2.0 front (tools/panel_v5, owner 22 Dec 2026): the gold drawing, grille and rails at 2x; the modules, titles and labels
+    are drawn over it from the layout (PanelFace.cpp). The knob's photoreal cap (only the pointer turns, drawn here) */
 const juce::Image& panelImage();
-const juce::Image& knobStrip();
-/** v3 panel (tools/blender/v3, owner 17 Oct): the layout the Blender scene and the editor share, the device render at 2x and
-    the photoreal knob (static skirt / cap / highlight; only the pointer turns, drawn here) */
 const juce::var& panelLayout();
 const juce::Image& knobImage();
+/** the front's own drawing (PanelFace.cpp): a module's plate standing a little above the grille, a screen sunk into it */
+void frontPlate (juce::Graphics&, juce::Rectangle<float>, float radius = 8.0f);
+void frontWell (juce::Graphics&, juce::Rectangle<float>, float radius = 6.0f);
+juce::Rectangle<float> layoutRect (const juce::var& xywh);
 /** draws a large image (the device render, the dragon, the door plates) through a copy scaled once to the target's pixel size:
     scaling a 2x render at high quality on every repaint cost ~30 % CPU (18 Oct); caching whole components left ghosts of doors */
 void drawScaledCached (juce::Graphics&, const juce::Image&, juce::Rectangle<float> destination);
 /** while the camera glides every size is new for one frame: the big renders are drawn straight, nothing is cached */
 void setFastDraw (bool fast);
-/** the v3 machined key face: graphite, a hairline highlight, a green LED when on */
-void keyFace (juce::Graphics&, juce::Rectangle<float>, bool on, bool hover, bool down, bool led);
+bool fastDraw() noexcept;
 inline const juce::Colour kKeyText = juce::Colour (0xffECE0C8), kKeyTextDim = juce::Colour (0xffA09482), kLed = juce::Colour (0xff27C25E);   // devil green (owner 17 Oct: "daha koyu şeytani bir yeşil")
+/** the machined key: warm graphite lit from the top, its edge lit when on, a lamp at the left if the key has room for one */
+void keyFace (juce::Graphics&, juce::Rectangle<float>, bool on, bool hover, bool down, bool led, juce::Colour lit = kLed);
 bool chainVisible (const juce::Component*);
 
 /** set a host parameter as one complete gesture (one undo step in the host) */
 void setParamGesture (juce::RangedAudioParameter*, float plain);
+/** a physical knob inside a lit value ring: dark track, green arc (from 0 when bipolar), the photoreal cap, a pointer, the value on touch */
+void litKnob (juce::Graphics&, juce::Rectangle<float> box, float norm, bool bipolar, bool hover, bool held, const juce::String& text, bool enabled = true);
 
 //==============================================================================
 /** Brand knob. The parameter takes a value at once; only the drawing glides (30 Hz, 30 % of the remaining distance, at least
@@ -87,8 +102,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
     void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
-    /** v3: the label is printed on the panel, the value shows on the cap only while the knob is turned or hovered */
-    void setPrinted (bool p) { printed = p; repaint(); }
+    const juce::String& name() const noexcept { return label; }     // as printed on the panel (empty: the hover line knows it by its id)
 
 private:
     void onParam (float plain);
@@ -99,7 +113,7 @@ private:
     juce::RangedAudioParameter* param = nullptr;
     std::unique_ptr<juce::ParameterAttachment> attachment;
     float drawnNorm = 0, targetNorm = 0, startNorm = 0, startY = 0;
-    bool held = false, gestureOpen = false, isGliding = false, forceGlide = false, hover = false, bipolar = false, printed = false;
+    bool held = false, gestureOpen = false, isGliding = false, forceGlide = false, hover = false, bipolar = false;
 };
 
 //==============================================================================
@@ -111,6 +125,9 @@ public:
     void paint (juce::Graphics&) override;
     void mouseUp (const juce::MouseEvent&) override;
     int value() const;
+    juce::RangedAudioParameter* parameter() const noexcept { return param; }
+    const juce::String& current() const { return labels[juce::jlimit (0, labels.size() - 1, value())]; }   // the word that is lit
+    juce::Rectangle<float> cell (int i) const;                       // each word's key: as wide as the word needs
 private:
     juce::RangedAudioParameter* param;
     juce::StringArray labels;
@@ -126,19 +143,25 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     int value() const;
     void step (int d);
+    /** the choices the arrows and the list offer. An oscillator offers the types the panel has knobs for (off .. string); wind, bowed and
+        plucked (the voices of FARABI's presets) stay in the list only where the loaded preset brought one, or while one plays */
+    std::vector<int> offered() const;
+    juce::PopupMenu list() const;                                  // what a click in the middle opens
+    juce::RangedAudioParameter* parameter() const noexcept { return param; }
 private:
+    JingFangProcessor& proc;
     juce::RangedAudioParameter* param;
     std::unique_ptr<juce::ParameterAttachment> attachment;
 };
 
 //==============================================================================
 /** The SubverseLab icon (owner 7 Nov 2026: icon only, no wordmark, from 1.4.0), in ink at the right edge of its bounds;
-    a link to https://subverselab.com. Only the icon itself is clickable. */
+    a link to the product's manual (owner 14 Nov 2026). Only the icon itself is clickable. */
 class Lockup : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     Lockup();
-    static juce::URL url() { return juce::URL ("https://subverselab.com"); }
+    static juce::URL url() { return juce::URL ("https://subverselab.com/plugins/jingfang/manual"); }
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
     void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
@@ -173,6 +196,7 @@ public:
     void openTip (int i);
     int current() const noexcept { return at; }
     int count() const noexcept { return (int) entries.size(); }
+    const Entry& entry (int i) const { return entries[(size_t) i]; }
     juce::Rectangle<int> tipBounds() const noexcept { return tip; }
     juce::Rectangle<int> markerBounds (int i) const;
     void paint (juce::Graphics&) override;
@@ -199,6 +223,7 @@ public:
     std::function<bool()> isOn;
     std::function<void()> onClick;
     float fontPx = 11.0f;
+    juce::Colour lit { kLed };         // its edge and lamp when it is on (REC: red)
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { down = true; repaint(); }
     void mouseUp (const juce::MouseEvent& e) override { down = false; repaint(); if (contains (e.getPosition()) && onClick) onClick(); }

@@ -33,8 +33,11 @@ PatchBay::PatchBay (JingFangProcessor& p, std::function<Knob& (const juce::Strin
                 add (new BatSwitch (proc, s["id"].toString(), (int) s["positions"], (int) s["up"], (int) s["down"], -1), partBox (s["c"], (float) (double) s["d"]));
     if (auto* ks = L["knobs"].getArray())
         for (auto& k : *ks)
-            if (proc.apvts.getParameter (k["id"].toString()) != nullptr)
-                makeKnob (k["id"].toString(), "", partBox (k["c"], (float) (double) k["d"]), this).setPrinted (true);
+            if (const auto id = k["id"].toString(); proc.apvts.getParameter (id) != nullptr)
+            {
+                auto& kn = makeKnob (id, "", partBox (k["c"], (float) (double) k["d"]), this);
+                if (id.startsWith ("mod")) amounts[(size_t) juce::jlimit (0, svl::kNumModSlots - 1, id.substring (3).getIntValue() - 1)] = &kn;
+            }
     layoutDoor();
 }
 
@@ -113,7 +116,15 @@ void PatchBay::tick()
     for (auto& c : owned) if (auto* sc = dynamic_cast<Scope*> (c.get())) sc->tick();
     juce::String st;
     for (int m = 0; m < svl::kNumModSlots; ++m) st << slotValue (m, svl::M_SRC) << ":" << slotValue (m, svl::M_DST) << ":" << proc.apvts.getRawParameterValue (mid (m, "amount"))->load() << ",";
-    if (st != lastState) { lastState = st; repaint(); }
+    if (st == lastState) return;
+    lastState = st;
+    repaint();
+    for (int m = 0; m < svl::kNumModSlots; ++m)
+        if (auto* k = amounts[(size_t) m])
+        {
+            const int s = slotValue (m, svl::M_SRC), d = slotValue (m, svl::M_DST);
+            k->setTooltip (s > 0 && d > 0 ? "how far " + jackName (true, s) + " moves " + jackName (false, d) + "; below 0 the other way" : juce::String());
+        }
 }
 
 void PatchBay::paint (juce::Graphics& g)
@@ -123,9 +134,7 @@ void PatchBay::paint (juce::Graphics& g)
         juce::Graphics::ScopedSaveState ss (g);
         juce::Path clip; clip.addRoundedRectangle (full, 6.0f);
         g.reduceClipRegion (clip);
-        const auto& plate = doorPlate ("patch");
-        if (plate.isValid()) drawScaledCached (g, plate, full);
-        else { g.setColour (juce::Colour (0xff121011)); g.fillRect (full); }
+        drawModernRoom (g, "patch", full);
     }
     g.setColour (juce::Colours::black.withAlpha (0.8f)); g.drawRoundedRectangle (full.reduced (0.5f), 6.0f, 1.2f);
     // the jacks (photoreal), a red ring on the sources (outputs)
@@ -179,6 +188,26 @@ void PatchBay::paintOverChildren (juce::Graphics& g)
         drawCable (g, jack (true, s - 1), jack (false, d - 1), cableColour (m), 0.92f);
     }
     if (dragSrc > 0) drawCable (g, jack (true, dragSrc - 1), dragPos, Pal::cream, 0.75f);
+}
+
+juce::String PatchBay::jackName (bool source, int value)
+{   // as printed over the jack
+    static const char* const src[] = { "", "LFO 1", "LFO 2", "LFO 3", "AMP ENV", "FLT ENV", "VELOCITY", "KEY", "WHEEL", "PRESSURE", "RANDOM" };
+    static const char* const dst[] = { "", "PITCH", "OSC1 PITCH", "OSC2 PITCH", "OSC3 PITCH", "OSC1 LEVEL", "OSC2 LEVEL", "OSC3 LEVEL", "OSC1 PW", "OSC2 PW", "OSC3 PW",
+                                       "CUTOFF", "RESO", "DRIVE", "FM", "PAN", "AMP", "LFO1 RATE", "LFO2 RATE", "LFO3 RATE", "DETUNE" };
+    static_assert (std::size (src) == kNumSrc + 1 && std::size (dst) == kNumDst + 1);
+    return source ? src[juce::jlimit (0, kNumSrc, value)] : dst[juce::jlimit (0, kNumDst, value)];
+}
+
+juce::String PatchBay::hoverText (juce::Point<int> at) const
+{
+    bool src = false;
+    const int j = hitJack (at.toFloat(), src);
+    if (j < 0) return {};
+    if (src) return jackName (true, j + 1) + ": a source; drag a cable from here to a destination";
+    int cables = 0;
+    for (int m = 0; m < svl::kNumModSlots; ++m) if (slotValue (m, svl::M_DST) == j + 1 && slotValue (m, svl::M_SRC) > 0) ++cables;
+    return jackName (false, j + 1) + (cables > 0 ? ": pull the cable out to move it; drop it beside a jack to remove it" : ": a destination; drop a cable here and its source moves this");
 }
 
 void PatchBay::mouseDown (const juce::MouseEvent& e)

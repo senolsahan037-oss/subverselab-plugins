@@ -14,20 +14,20 @@ const juce::String kDot (juce::CharPointer_UTF8 (" \xc2\xb7 "));   // " · "
 
 Role JingFangProcessor::genRole() const
 {
-    const bool arp = exactShared[svl::ARP_ON].load() > 0.5f;
-    const bool mono = (int) exactShared[svl::V_MODE].load() != (int) svl::VoiceMode::poly;
+    const bool arp = exactValue (svl::ARP_ON) > 0.5f;
+    const bool mono = (int) exactValue (svl::V_MODE) != (int) svl::VoiceMode::poly;
     return roleForFamily (loadedMeta.family, arp, mono, 60.0f);
 }
 
 bool JingFangProcessor::genMicroAllowed() const
 {
-    return exactShared[svl::TUNE_MODE].load() > 0.5f && ! labActive();
+    return exactValue (svl::TUNE_MODE) > 0.5f && ! labActive();
 }
 
 Settings JingFangProcessor::genSettings (int unit) const
 {
     Settings st;
-    auto v = [this] (int i) { return exactShared[(size_t) i].load(); };
+    auto v = [this] (int i) { return exactValue (i); };
     if (unit == 0)
     {
         st.density = v (svl::GEN_DENSITY); st.complexity = v (svl::GEN_COMPLEX); st.range = v (svl::GEN_RANGE); st.micro = v (svl::GEN_MICRO);
@@ -37,6 +37,7 @@ Settings JingFangProcessor::genSettings (int unit) const
     else
     {
         st.density = v (svl::GEN_DRUM_DENSITY); st.complexity = v (svl::GEN_DRUM_COMPLEX);
+        st.drumStyle = juce::roundToInt (v (svl::GEN_DRUM_STYLE));
         st.length = juce::jlimit (1, svl::kDrumSteps, juce::roundToInt (v (svl::DRUMS_LEN)));
     }
     return st;
@@ -78,7 +79,7 @@ juce::String JingFangProcessor::genWrites (int unit) const
     juce::String s = kRoleNames[(int) role];
     if (role == Role::arpRhythm) return s;
     if (labActive()) return s + kDot + "LAB";
-    const int fixed = juce::roundToInt (exactShared[svl::GEN_SCALE].load());
+    const int fixed = juce::roundToInt (exactValue (svl::GEN_SCALE));
     int id = fixed;
     if (id == 0 && u.pos >= 0) id = u.hist[(size_t) u.pos].seq.scaleId;
     return id > 0 ? s + kDot + upper (kScaleNames[id]) : s;
@@ -87,7 +88,7 @@ juce::String JingFangProcessor::genWrites (int unit) const
 SeqPattern JingFangProcessor::genCurrentSeq() const
 {
     SeqPattern p;
-    auto v = [this] (int i) { return exactShared[(size_t) i].load(); };
+    auto v = [this] (int i) { return exactValue (i); };
     p.length = juce::jlimit (1, svl::kSeqSteps, juce::roundToInt (v (svl::SEQ_LEN)));
     for (int s = 0; s < svl::kSeqSteps; ++s)
     {
@@ -106,7 +107,7 @@ void JingFangProcessor::genWrite (int unit, const GenEntry& e)
     std::vector<std::pair<int, float>> w;
     if (unit == 0)
     {
-        const bool wasOff = exactShared[svl::SEQ_ON].load() < 0.5f;
+        const bool wasOff = exactValue (svl::SEQ_ON) < 0.5f;
         for (int s = 0; s < svl::kSeqSteps; ++s)
         {
             const auto& x = e.seq.s[(size_t) s];
@@ -128,7 +129,11 @@ void JingFangProcessor::genWrite (int unit, const GenEntry& e)
     else
     {
         for (int t = 0; t < svl::kDrumTracks; ++t)
-            for (int s = 0; s < svl::kDrumSteps; ++s) w.push_back ({ svl::drumStepParam (t, s), (float) e.drum.s[(size_t) t][(size_t) s] });
+            for (int s = 0; s < svl::kDrumSteps; ++s)
+            {
+                w.push_back ({ svl::drumStepParam (t, s), (float) e.drum.s[(size_t) t][(size_t) s] });
+                w.push_back ({ svl::drumRollParam (t, s), (float) e.drum.roll[(size_t) t][(size_t) s] });
+            }
         w.push_back ({ svl::DRUMS_ON, 1.0f });
     }
     armGlide();
@@ -140,8 +145,15 @@ void JingFangProcessor::genWrite (int unit, const GenEntry& e)
         p->beginChangeGesture();
         p->setValueNotifyingHost (n);
         p->endChangeGesture();
-        // the panel and the next roll read exactShared: give it the value now (the audio thread confirms it on its next block)
-        exactShared[(size_t) i].store (svl::clampParam (i, v));
+    }
+    if (unit == 0)
+    {   // SCORE's GENERATE page keeps what was written, whatever is edited afterwards
+        auto ps = exactValues();
+        for (auto& [i, v] : w) ps[i] = svl::clampParam (i, v);     // (the audio thread may have put an older value back for one block)
+        scoreMemory.generatedScale = scoreScale();
+        scoreMemory.generated = svlscore::feed::fromParams (ps, scoreMemory.generatedScale, tempoBpm(), svlscore::feed::Kind::generate);
+        scoreMemory.generatedName = currentName();
+        ++scoreGenerateSerial;
     }
     if (juce::MessageManager::existsAndIsCurrentThread()) glideUntil = (juce::int64) juce::Time::getMillisecondCounter() + 600;
 }
@@ -160,7 +172,7 @@ void JingFangProcessor::genRoll (int unit, int which)
     }
     if (u.lockR && u.lockN && u.r >= 0) return;   // both halves kept: nothing to roll
     const auto st = genSettings (unit);
-    const float m = exactShared[(size_t) (unit == 0 ? svl::GEN_MUTATE : svl::GEN_DRUM_MUTATE)].load();
+    const float m = exactValue (unit == 0 ? svl::GEN_MUTATE : svl::GEN_DRUM_MUTATE);
     auto nextSeed = [this] { return genRandom.nextInt (10000); };
     GenEntry e;
     if (unit == 0)
@@ -195,7 +207,7 @@ void JingFangProcessor::genRoll (int unit, int which)
         DrumPattern now;
         now.length = st.length;
         for (int t = 0; t < svl::kDrumTracks; ++t) for (int s = 0; s < svl::kDrumSteps; ++s)
-            now.s[(size_t) t][(size_t) s] = juce::roundToInt (exactShared[(size_t) svl::drumStepParam (t, s)].load());
+            now.s[(size_t) t][(size_t) s] = juce::roundToInt (exactValue (svl::drumStepParam (t, s)));
         std::vector<DrumPattern> hist;
         for (auto& h : u.hist) hist.push_back (h.drum);
         auto make = [&] (int s) { auto fresh = makeDrums (kit, s, st); return m < 1.0f ? mutate (now, fresh, m, s) : fresh; };
@@ -210,7 +222,7 @@ void JingFangProcessor::genRoll (int unit, int which)
     if ((int) u.hist.size() > kHistory) u.hist.erase (u.hist.begin());
     u.pos = (int) u.hist.size() - 1;
     u.r = e.r; u.n = e.n; u.live = true;
-    for (int i = 0; i < 9; ++i) genKnobsSeen[(size_t) i] = exactShared[(size_t) kGenKnobIds[i]].load();
+    for (int i = 0; i < 9; ++i) genKnobsSeen[(size_t) i] = exactValue (kGenKnobIds[i]);
     genWrite (unit, e);
 }
 
@@ -231,7 +243,7 @@ void JingFangProcessor::genFollowKnobs()
     std::array<bool, 2> moved {};
     for (int i = 0; i < 9; ++i)
     {
-        const float v = exactShared[(size_t) kGenKnobIds[i]].load();
+        const float v = exactValue (kGenKnobIds[i]);
         if (v != genKnobsSeen[(size_t) i])
         {
             genKnobsSeen[(size_t) i] = v;
@@ -275,5 +287,5 @@ void JingFangProcessor::genReadXml (const juce::String& xml)
         u.lockR = juce::String (svl::detail::attr (e, "lockr")) == "1";
         u.lockN = juce::String (svl::detail::attr (e, "lockn")) == "1";
     }
-    for (int i = 0; i < 9; ++i) genKnobsSeen[(size_t) i] = exactShared[(size_t) kGenKnobIds[i]].load();
+    for (int i = 0; i < 9; ++i) genKnobsSeen[(size_t) i] = exactValue (kGenKnobIds[i]);
 }

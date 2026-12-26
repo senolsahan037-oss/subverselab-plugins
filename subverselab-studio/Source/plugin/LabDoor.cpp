@@ -4,7 +4,7 @@ namespace jfui
 {
 namespace
 {
-const juce::Colour kDoor = juce::Colour (0xff121011), kEmber = juce::Colour (0xffD0140A);
+const juce::Colour kEmber = juce::Colour (0xffD0140A);
 using R = juce::Rectangle<int>;
 using RF = juce::Rectangle<float>;
 
@@ -14,7 +14,7 @@ juce::String keyName (int key)
     return juce::String (n[key % 12]) + juce::String (key / 12 - 1);
 }
 juce::String pct (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; }
-juce::String cts (float v) { return juce::String (v, 0) + " ct"; }
+juce::String cts (float v) { return juce::String (juce::roundToInt (v)) + " ct"; }
 } // namespace
 
 //==============================================================================
@@ -45,11 +45,11 @@ LabDoor::LabDoor (JingFangProcessor& p, juce::Rectangle<int> fullBounds) : proc 
         const int ky = (int) D["card_keys"][which][1];
         auto ck = [&] (const juce::String& t, int w, std::function<void()> f, const juce::String& tip)
         { key (t, R (kx, ky, w, 28), std::move (f), tip); kx += w + 8; };
-        ck ("LOAD", 74, [this, which] { loadMenu (which); }, "Load a built-in tuning, or a Scala tuning (.scl) or key map (.kbm)");
-        ck ("LEARN", 80, [this, which] { choose (which, true); }, "Learn a tuning from a recording of a solo line (WAV, AIFF, FLAC)");
-        ck ("EXPORT", 84, [this, which] { exportTuning (which); }, "Save as .scl + .kbm (and the falling values as a second .scl)");
+        ck ("LOAD", 74, [this, which] { loadMenu (which); }, "LOAD: a built-in tuning, a Scala file (.scl) or a key map (.kbm)");
+        ck ("LEARN", 80, [this, which] { choose (which, true); }, "LEARN: finds the tuning in a recording of a solo line");
+        ck ("EXPORT", 84, [this, which] { exportTuning (which); }, "EXPORT: saves the tuning as Scala files (.scl and .kbm)");
         ck ("12 EQUAL", 96, [this, which] { apply ([which] (auto& s) { (which == 0 ? s.a : s.b) = jflab::Tuning(); }); status = "Back to 12 equal."; repaint(); },
-            "Back to the usual 12 equal steps");
+            "12 EQUAL: back to the usual twelve equal steps");
     }
     // ---- bat-lever switches: LAB ON / DIRECTION / ADAPTIVE
     for (auto& sw : *D["lab_switches"].getArray())
@@ -58,9 +58,9 @@ LabDoor::LabDoor (JingFangProcessor& p, juce::Rectangle<int> fullBounds) : proc 
         auto get = [this, what] { const auto& s = proc.labState(); return (what == "on" ? s.on : what == "directional" ? s.directional : s.adaptive) ? 2 : 0; };
         auto set = [this, what] (int pos) { apply ([what, pos] (auto& s) { (what == "on" ? s.on : what == "directional" ? s.directional : s.adaptive) = pos == 2; }); };
         auto* b = static_cast<BatSwitch*> (add (new BatSwitch (get, set, 2), partBox (sw["c"], (float) (double) sw["d"])));
-        b->setTooltip (what == "on" ? "The Lab plays every note (off: the TUNING panel as usual)"
-                     : what == "directional" ? "A step plays its falling value when the melody comes down onto it"
-                                             : "Each new note settles on the simple ratio nearest its tuned pitch");
+        b->setTooltip (what == "on" ? "LAB: decides the pitch of every note; off: the TUNING panel does"
+                     : what == "directional" ? "DIRECTION: a step plays its falling pitch when the melody comes down"
+                                             : "ADAPTIVE: each new note settles on the nearest simple ratio");
     }
     // ---- photoreal knobs: MORPH / WINDOW / HOME PULL (the Lab's own values, not host parameters)
     for (auto& kv : *D["lab_knobs"].getArray())
@@ -73,21 +73,21 @@ LabDoor::LabDoor (JingFangProcessor& p, juce::Rectangle<int> fullBounds) : proc 
             k->lo = 0; k->hi = 1; k->def = 0; k->value = st.morph;
             k->format = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; };
             k->onChange = [this] (float v) { apply ([v] (auto& s) { s.morph = v; }); };
-            k->setTooltip ("Every key moves from tuning A to tuning B");
+            k->setTooltip ("MORPH: moves every key from tuning A to tuning B");
         }
         else if (what == "window")
         {
             k->lo = 0; k->hi = 50; k->def = 20; k->value = st.window;
-            k->format = [] (float v) { return juce::String (v, 0) + " ct"; };
+            k->format = [] (float v) { return juce::String (juce::roundToInt (v)) + " ct"; };
             k->onChange = [this] (float v) { apply ([v] (auto& s) { s.window = v; }); };
-            k->setTooltip ("Adaptive: how far a note may move to reach its ratio");
+            k->setTooltip ("WINDOW: how far ADAPTIVE may move a note");
         }
         else
         {
             k->lo = 0; k->hi = 1; k->def = 0.5f; k->value = st.pull;
             k->format = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; };
             k->onChange = [this] (float v) { apply ([v] (auto& s) { s.pull = v; }); };
-            k->setTooltip ("Adaptive: how strongly new chords return to the tuning's home");
+            k->setTooltip ("HOME PULL: how strongly chords come back to the tuning's own pitch");
         }
     }
     applyLock();
@@ -178,7 +178,7 @@ void LabDoor::loadFile (const juce::File& f, int which)
         std::string err;
         const bool ok = f.hasFileExtension ("scl") ? jflab::scala::readScl (f.loadFileAsString().toStdString(), t, &err)
                                                    : jflab::scala::readKbm (f.loadFileAsString().toStdString(), t, &err);
-        if (ok) { if (f.hasFileExtension ("scl")) t.name = f.getFileNameWithoutExtension().toStdString(); proc.setLabState (st); }
+        if (ok) { if (f.hasFileExtension ("scl")) t.name = f.getFileNameWithoutExtension().toStdString(); proc.labTakenByUser(); proc.setLabState (st); }
         status = ok ? juce::String (slot) + ": " + f.getFileName() + " loaded." : f.getFileName() + ": " + juce::String (err) + ".";
         repaint();
         return;
@@ -209,6 +209,17 @@ void LabDoor::loadBuiltin (int which, int entry)
 void LabDoor::loadMenu (int which)
 {
     if (locked() || learning) return;
+    juce::Component::SafePointer<LabDoor> self (this);
+    loadList (which).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (owned[(size_t) (which * 4)].get()), [self, which] (int r)
+    {
+        if (self == nullptr || r == 0) return;
+        if (r == 1000) self->choose (which, false);
+        else self->loadBuiltin (which, r - 1);
+    });
+}
+
+juce::PopupMenu LabDoor::loadList (int which) const
+{
     juce::PopupMenu m;
     m.addSectionHeader ("Built in (53 commas to the octave)");
     const auto& es = jflab::builtin::entries();
@@ -216,13 +227,17 @@ void LabDoor::loadMenu (int which)
     for (int i = 0; i < (int) es.size(); ++i) m.addItem (1 + i, es[(size_t) i].name, true, current == es[(size_t) i].name);
     m.addSeparator();
     m.addItem (1000, "From a file (.scl / .kbm) ...");
-    juce::Component::SafePointer<LabDoor> self (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (owned[(size_t) (which * 4)].get()), [self, which] (int r)
-    {
-        if (self == nullptr || r == 0) return;
-        if (r == 1000) self->choose (which, false);
-        else self->loadBuiltin (which, r - 1);
-    });
+    graphite (m);
+    return m;
+}
+
+std::unique_ptr<juce::AlertWindow> LabDoor::replaceQuestion()
+{
+    auto w = std::make_unique<juce::AlertWindow> ("Replace the files beside it?", "A .kbm (or _fall.scl) with this name is already there.", juce::MessageBoxIconType::NoIcon, this);
+    graphite (*w);
+    w->addButton ("Replace", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    return w;
 }
 
 void LabDoor::choose (int which, bool learn)
@@ -254,16 +269,27 @@ void LabDoor::exportTuning (int which)
         if (self == nullptr || f == juce::File()) return;
         f = f.withFileExtension ("scl");
         const auto kbm = f.withFileExtension ("kbm"), fall = f.getSiblingFile (f.getFileNameWithoutExtension() + "_fall.scl");
-        if ((kbm.existsAsFile() || (t.directional() && fall.existsAsFile()))
-            && ! juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Replace the files beside it?",
-                                                     "A .kbm (or _fall.scl) with this name is already there.", "Replace", "Cancel", self.getComponent(), nullptr))
-        { self->status = "Not saved."; self->repaint(); return; }
-        bool ok = f.replaceWithText (jflab::scala::writeScl (t)) && f.withFileExtension ("kbm").replaceWithText (jflab::scala::writeKbm (t));
-        if (ok && t.directional())
-            ok = f.getSiblingFile (f.getFileNameWithoutExtension() + "_fall.scl").replaceWithText (jflab::scala::writeScl (t, true));
-        self->status = ok ? "Saved " + f.getFileName() + (t.directional() ? " (+ _fall.scl)" : juce::String()) + " and .kbm." : "Could not save " + f.getFileName() + ".";
-        self->repaint();
+        if (! (kbm.existsAsFile() || (t.directional() && fall.existsAsFile()))) { self->writeTuning (f, t); return; }
+        // asked in a window of the panel's own (22 Dec 2026): JUCE's showOkCancelBox without a callback returns at once in a plug-in, where
+        // modal loops are off, so the files were never replaced, whatever was answered
+        self->asking = self->replaceQuestion();
+        self->asking->enterModalState (true, juce::ModalCallbackFunction::create ([self, f, t] (int r)
+        {
+            if (self == nullptr) return;
+            self->asking.reset();
+            if (r == 1) self->writeTuning (f, t);
+            else { self->status = "Not saved."; self->repaint(); }
+        }), false);
     });
+}
+
+void LabDoor::writeTuning (const juce::File& f, const jflab::Tuning& t)
+{
+    bool ok = f.replaceWithText (jflab::scala::writeScl (t)) && f.withFileExtension ("kbm").replaceWithText (jflab::scala::writeKbm (t));
+    if (ok && t.directional())
+        ok = f.getSiblingFile (f.getFileNameWithoutExtension() + "_fall.scl").replaceWithText (jflab::scala::writeScl (t, true));
+    status = ok ? "Saved " + f.getFileName() + (t.directional() ? " (+ _fall.scl)" : juce::String()) + " and .kbm." : "Could not save " + f.getFileName() + ".";
+    repaint();
 }
 
 //==============================================================================
@@ -274,9 +300,7 @@ void LabDoor::paint (juce::Graphics& g)
         juce::Graphics::ScopedSaveState ss (g);
         juce::Path clip; clip.addRoundedRectangle (b, 6.0f);
         g.reduceClipRegion (clip);
-        const auto& plate = doorPlate ("lab");
-        if (plate.isValid()) drawScaledCached (g, plate, b);
-        else { g.setColour (kDoor); g.fillRect (b); }
+        drawModernRoom (g, "lab", b);
     }
     g.setColour (juce::Colours::black.withAlpha (0.8f)); g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.2f);
     if (locked())
@@ -305,7 +329,7 @@ void LabDoor::drawCard (juce::Graphics& g, juce::Rectangle<float> c, int which)
     const auto& t = which == 0 ? proc.labState().a : proc.labState().b;
     g.setColour (kKeyText);
     g.setFont (heros (15.0f, true));
-    g.drawText (juce::String (t.name), RF (c.getX() + 12.0f, c.getY() + 12.0f, c.getWidth() - 24.0f, 20.0f), juce::Justification::centredLeft, true);
+    g.drawText (juce::String (t.name), RF (c.getX() + 12.0f, c.getY() + 6.0f, c.getWidth() - 24.0f, 20.0f), juce::Justification::centredLeft, true);
     juce::String info;
     info << t.size() << " steps, period " << juce::String (t.period(), 1) << " ct";
     if (t.directional()) info << ", climbing and falling values";
@@ -316,23 +340,23 @@ void LabDoor::drawCard (juce::Graphics& g, juce::Rectangle<float> c, int which)
     }
     g.setColour (kKeyTextDim);
     g.setFont (heros (11.0f, false));
-    g.drawText (info, RF (c.getX() + 12.0f, c.getY() + 34.0f, c.getWidth() - 24.0f, 16.0f), juce::Justification::centredLeft, true);
+    g.drawText (info, RF (c.getX() + 12.0f, c.getY() + 26.0f, c.getWidth() - 24.0f, 16.0f), juce::Justification::centredLeft, true);
     // the degrees as numbers (cents), falling values beneath where they differ
     juce::String row, frow;
     const int n = juce::jmin (t.size() - 1, 16);
     for (int i = 0; i < n; ++i)
     {
-        row << juce::String (t.cents[(size_t) i], 0) << "  ";
-        if (t.directional()) frow << (std::abs (t.fall[(size_t) i] - t.cents[(size_t) i]) >= 0.5 ? juce::String (t.fall[(size_t) i], 0) : juce::String ("-")) << "  ";
+        row << juce::roundToInt (t.cents[(size_t) i]) << "  ";
+        if (t.directional()) frow << (std::abs (t.fall[(size_t) i] - t.cents[(size_t) i]) >= 0.5 ? juce::String (juce::roundToInt (t.fall[(size_t) i])) : juce::String ("-")) << "  ";
     }
     if (t.size() - 1 > n) row << "...";
     g.setColour (kLed.withAlpha (0.9f));
     g.setFont (mono (11.0f));
-    g.drawText (row, RF (c.getX() + 12.0f, c.getY() + 56.0f, c.getWidth() - 24.0f, 16.0f), juce::Justification::centredLeft, true);
+    g.drawText (row, RF (c.getX() + 12.0f, c.getY() + 45.0f, c.getWidth() - 24.0f, 16.0f), juce::Justification::centredLeft, true);
     if (frow.isNotEmpty())
     {
         g.setColour (kEmber.brighter (0.3f));
-        g.drawText (frow, RF (c.getX() + 12.0f, c.getY() + 74.0f, c.getWidth() - 24.0f, 16.0f), juce::Justification::centredLeft, true);
+        g.drawText (frow, RF (c.getX() + 12.0f, c.getY() + 61.0f, c.getWidth() - 24.0f, 16.0f), juce::Justification::centredLeft, true);
     }
 }
 
@@ -389,19 +413,37 @@ void LabDoor::drawIntervals (juce::Graphics& g, juce::Rectangle<float> r)
     const auto iv = jflab::intervals (sounding);
     if (iv.empty())
     {
-        g.drawText (proc.labState().on ? "Hold two or more notes." : "Switch the Lab on and hold two or more notes.", row.removeFromTop (16.0f), juce::Justification::centredLeft, true);
+        const bool on = proc.labState().on;
+        g.drawText (on ? "Hold two or more notes." : "Switch the Lab on,", row.removeFromTop (16.0f), juce::Justification::centredLeft, true);
+        if (! on) g.drawText ("then hold two or more notes.", row.removeFromTop (16.0f), juce::Justification::centredLeft, true);
         return;
     }
-    g.setFont (mono (10.5f));
-    for (const auto& i : iv)
+    // two lines for each, so that all of it can be read (22 Dec 2026: on one line its end, how fast it beats, was cut off): the keys and the
+    // cents between them; the nearest ratio, how far off it is, how fast it beats
+    constexpr float l1 = 14.0f, l2 = 13.0f, gap = 5.0f, more = 15.0f;
+    size_t n = 0;
+    for (; n < iv.size(); ++n)
     {
-        if (row.getHeight() < 15.0f) break;
-        juce::String l;
-        l << keyName (i.lowKey).paddedRight (' ', 4) << "> " << keyName (i.highKey).paddedRight (' ', 4)
-          << juce::String (i.cents, 1).paddedLeft (' ', 7) << " ct  " << (juce::String (i.ratio.p) + "/" + juce::String (i.ratio.q)).paddedRight (' ', 6)
-          << (i.deviation >= 0 ? "+" : "") << juce::String (i.deviation, 1) << "  " << juce::String (i.beatHz, 2) << " Hz";
+        if (row.getHeight() < l1 + l2 + (n + 1 < iv.size() ? gap + more : 0.0f)) break;
+        const auto& i = iv[n];
+        const auto top = row.removeFromTop (l1), under = row.removeFromTop (l2);
+        row.removeFromTop (gap);
+        g.setFont (mono (11.0f));
         g.setColour (std::abs (i.deviation) < 2.0 ? kLed : kKeyText);
-        g.drawText (l, row.removeFromTop (15.0f), juce::Justification::centredLeft, false);
+        g.drawText (keyName (i.lowKey) + " > " + keyName (i.highKey), top, juce::Justification::centredLeft, false);
+        g.drawText (juce::String (i.cents, 1) + " ct", top, juce::Justification::centredRight, false);
+        g.setFont (mono (10.0f));
+        g.setColour (kKeyTextDim);
+        g.drawText (juce::String (i.ratio.p) + "/" + juce::String (i.ratio.q), under, juce::Justification::centredLeft, false);
+        const bool pure = std::abs (i.deviation) < 0.05;
+        g.drawText ((pure ? juce::String ("0.0") : (i.deviation > 0 ? "+" : "") + juce::String (i.deviation, 1)) + " ct", under.withWidth (92.0f), juce::Justification::centredRight, false);
+        g.drawText ("beats " + (i.beatHz < 99.95 ? juce::String (i.beatHz, i.beatHz < 9.995 ? 2 : 1) : juce::String (juce::roundToInt (i.beatHz))) + " Hz", under, juce::Justification::centredRight, false);
+    }
+    if (n < iv.size())
+    {
+        g.setFont (heros (10.0f, false));
+        g.setColour (kKeyTextDim);
+        g.drawText ("and " + juce::String ((int) (iv.size() - n)) + " more", row.removeFromTop (more), juce::Justification::centredLeft, false);
     }
 }
 } // namespace jfui

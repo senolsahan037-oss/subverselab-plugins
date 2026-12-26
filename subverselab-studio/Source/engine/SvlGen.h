@@ -12,6 +12,7 @@
 // different pitches, the second half never a copy of the first.
 #pragma once
 #include "SvlParams.h"
+#include "SvlGrooves.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -65,6 +66,7 @@ struct Settings
     bool microAllowed = false;     // only with the keyboard on MICRO (NORMAL never writes a raised / lowered step)
     int scale = 0;                 // gen.scale; ignored when the Lab gives the scale
     int length = 16;
+    int drumStyle = 0;             // gen.drum_style: 0 auto (seeded pick of the hand-written styles), 1..6 those, 7.. measured grooves
 };
 
 struct Step
@@ -76,11 +78,15 @@ struct Step
              && prob == o.prob && ratchet == o.ratchet && chord == o.chord; }
 };
 struct SeqPattern { int length = 16; std::array<Step, kSeqSteps> s {}; int scaleId = 0; bool operator== (const SeqPattern& o) const { return length == o.length && s == o.s; } };
-struct DrumPattern { int length = 16; std::array<std::array<int, kDrumSteps>, kDrumTracks> s {}; int style = 0; bool operator== (const DrumPattern& o) const { return length == o.length && s == o.s; } };
+// s: 0 off, 1 on, 2 accent, 3 ghost; roll: the drum machine's roll per step (0 off, 1 x2, 2 x3, 3 x4, 4 triplet)
+struct DrumPattern { int length = 16; std::array<std::array<int, kDrumSteps>, kDrumTracks> s {}, roll {}; int style = 0; bool operator== (const DrumPattern& o) const { return length == o.length && s == o.s && roll == o.roll; } };
 
 enum class Drum : int { kick, snare, clap, hat, openHat, tom, perc, shaker, count };
-inline const char* const kDrumStyleNames[] = { "four on the floor", "backbeat", "breakbeat", "half time", "three-three-two", "sparse" };
-constexpr int kNumDrumStyles = 6;
+// DrumPattern.style: 0..5 the hand-written styles, 6.. the measured grooves (kGrooves, our own sample packs)
+inline const char* const kDrumStyleNames[] = { "four on the floor", "backbeat", "breakbeat", "half time", "three-three-two", "sparse",
+    "drill", "trap", "boom bap", "uk garage", "house", "hard techno", "industrial techno" };
+constexpr int kNumHandDrumStyles = 6;
+constexpr int kNumDrumStyles = kNumHandDrumStyles + kNumGrooves;
 
 constexpr float kMinDistance = 0.25f;
 constexpr int kHistory = 16, kMaxTries = 256;   // a roll costs a few microseconds, 256 tries < 1 ms
@@ -519,10 +525,84 @@ inline DrumPattern makeDrums (const std::array<Drum, kDrumTracks>& kit, int rsee
 {
     DrumPattern out; const int len = std::max (1, std::min (kDrumSteps, st.length)); out.length = len;
     Rng r (seedFor (rseed, 0x4452));
-    const std::array<float, kNumDrumStyles> w { { 22, 26, 18, 16, 12, 6 } };
-    const int style = r.pick (w); out.style = style;
+    const std::array<float, kNumHandDrumStyles> w { { 22, 26, 18, 16, 12, 6 } };
+    const int picked = r.pick (w);   // drawn always, so "auto" keeps the patterns it gave before the measured styles existed
+    const int style = st.drumStyle >= 1 && st.drumStyle < 1 + kNumDrumStyles ? st.drumStyle - 1 : picked;
+    out.style = style;
     const float cx = std::max (0.0f, std::min (1.0f, st.complexity)), den = std::max (0.0f, std::min (1.0f, st.density));
     const bool fill = cx > 0.55f && r.chance (0.35 + 0.5 * (cx - 0.55));
+    if (style >= kNumHandDrumStyles)
+    {
+        // a measured groove = whole bars from our packs. The RHYTHM seed picks one bar that has a kick (weighted by how often
+        // the bar occurs); every role it lacks is taken from another bar that has that role (picked per track), so kick, snare
+        // and hats of one beat come from one real bar wherever the packs give them. COMPLEX moves a few steps along the packs'
+        // step map (removes a hit, or adds one where the packs often hit). DENSITY 0.5 = the bar; above, steps are added in the
+        // order of the packs' hit probability; below, hits are removed in the reverse order (the downbeat kick stays). The orders
+        // are fixed per seed, so a step on at a lower density stays on at a higher one.
+        const int gi = style - kNumHandDrumStyles;
+        const Groove& g = kGrooves[gi];
+        const GrooveBars range = kGrooveBarRange[gi];
+        auto pickBar = [&] (Rng& rr, int role) {   // a bar of this genre that has the role, weighted; -1 if none
+            int total = 0;
+            for (int i = 0; i < range.count; ++i) if (kGrooveBars[range.first + i].row[role][0]) total += kGrooveBars[range.first + i].weight;
+            if (total == 0) return -1;
+            int u = rr.below (total);
+            for (int i = 0; i < range.count; ++i)
+            {
+                const GrooveBar& gb = kGrooveBars[range.first + i];
+                if (! gb.row[role][0]) continue;
+                if ((u -= gb.weight) < 0) return range.first + i;
+            }
+            return -1;
+        };
+        Rng br (seedFor (rseed, 0x4241));
+        const int mainBar = pickBar (br, (int) Drum::kick);
+        for (int t = 0; t < kDrumTracks; ++t)
+        {
+            const int role = (int) kit[(size_t) t];
+            const GrooveRole& gr = g.role[role];
+            Rng tr (seedFor (rseed, 0x5452 + (uint64_t) t * 977 + (uint64_t) role * 31));
+            int bi = ! gr.has ? -1 : (mainBar >= 0 && kGrooveBars[mainBar].row[role][0] ? mainBar : pickBar (tr, role));   // a role the packs hardly use stays silent
+            std::array<int, 16> v {}, rl {};
+            if (bi >= 0) for (int q = 0; q < 16; ++q) v[(size_t) q] = kGrooveBars[bi].row[role][q] - '0';
+            if (bi >= 0 && kGrooveBars[bi].roll[role][0]) for (int q = 0; q < 16; ++q) rl[(size_t) q] = kGrooveBars[bi].roll[role][q] - '0';   // the bar's own rolls and ghosts
+            if (bi >= 0 && gr.has)
+            {
+                for (int q = 0; q < 16; ++q)   // COMPLEX
+                {
+                    const bool sure = role == (int) Drum::kick && q == 0;
+                    if (sure || ! tr.chance (0.3 * cx)) continue;
+                    if (v[(size_t) q]) v[(size_t) q] = 0;
+                    else if (gr.prob[q] >= 0.1f) v[(size_t) q] = gr.accent[q] >= 0.5f ? 2 : 1;
+                }
+                // DENSITY: one fixed order per seed (probability, ties broken by the seed)
+                std::array<float, 16> key {};
+                for (int q = 0; q < 16; ++q) key[(size_t) q] = gr.prob[q] + 0.01f * (float) tr.uni();
+                if (den > 0.5f)
+                {
+                    std::vector<int> cand; for (int q = 0; q < 16; ++q) if (! v[(size_t) q] && gr.prob[q] >= 0.05f) cand.push_back (q);
+                    std::sort (cand.begin(), cand.end(), [&] (int x, int y) { return key[(size_t) x] > key[(size_t) y]; });
+                    const int n = (int) std::lround ((den - 0.5f) * 2.0f * (float) cand.size());
+                    for (int i = 0; i < n; ++i) v[(size_t) cand[(size_t) i]] = gr.accent[cand[(size_t) i]] >= 0.5f ? 2 : 1;
+                }
+                else if (den < 0.5f)
+                {
+                    std::vector<int> hit; for (int q = 0; q < 16; ++q) if (v[(size_t) q] && ! (role == (int) Drum::kick && q == 0)) hit.push_back (q);
+                    std::sort (hit.begin(), hit.end(), [&] (int x, int y) { return key[(size_t) x] < key[(size_t) y]; });
+                    const int n = (int) std::lround ((0.5f - den) * 2.0f * (float) hit.size());
+                    for (int i = 0; i < n; ++i) v[(size_t) hit[(size_t) i]] = 0;
+                }
+            }
+            for (int p = 0; p < len; ++p)
+            {
+                int x = v[(size_t) (p & 15)];
+                if (fill && p >= len - 3 && (kit[(size_t) t] == Drum::tom || kit[(size_t) t] == Drum::snare) && bi >= 0 && x == 0) x = 1;
+                out.s[(size_t) t][(size_t) p] = x;
+                out.roll[(size_t) t][(size_t) p] = x ? rl[(size_t) (p & 15)] : 0;   // a step COMPLEX / DENSITY took out loses its roll
+            }
+        }
+        return out;
+    }
     for (int t = 0; t < kDrumTracks; ++t)
     {
         Rng tr (seedFor (rseed, 0x5452 + (uint64_t) t * 977 + (uint64_t) kit[(size_t) t] * 31));
@@ -592,7 +672,8 @@ inline DrumPattern mutate (const DrumPattern& old, const DrumPattern& fresh, flo
     if (m >= 1.0f) return fresh;
     DrumPattern o = old; o.length = fresh.length;
     for (int t = 0; t < kDrumTracks; ++t) for (int p = 0; p < kDrumSteps; ++p)
-        if ((double) (hash2 ((uint64_t) seed, (uint64_t) (t * 64 + p)) >> 11) * (1.0 / 9007199254740992.0) < m) o.s[(size_t) t][(size_t) p] = fresh.s[(size_t) t][(size_t) p];
+        if ((double) (hash2 ((uint64_t) seed, (uint64_t) (t * 64 + p)) >> 11) * (1.0 / 9007199254740992.0) < m)
+        { o.s[(size_t) t][(size_t) p] = fresh.s[(size_t) t][(size_t) p]; o.roll[(size_t) t][(size_t) p] = fresh.roll[(size_t) t][(size_t) p]; }
     return o;
 }
 

@@ -1,15 +1,17 @@
-// A door that rolls down over the modules (SEQ, DRUM), built from its entry in Assets/Panel/doors.json: the Blender plate
-// (door_<name>_2x.png) with the photoreal knobs, bat-lever switches, chicken-head selectors, step keys and step LEDs on it.
+// A door that rolls down over the modules (SEQ, DRUM), built from its entry in Assets/Panel/doors.json: the graphite room
+// (drawModernRoom) with the knobs, bat-lever switches, chicken-head selectors, step keys and step LEDs on it.
 // Owner 18 Oct: the doors are analog like the face ("arayüz analog tarafa uyumlu olmalı"; "iki arayüz birbiriyle tutarlı").
 // Every control is a host parameter; one the engine does not have is left out (its print stays on the plate).
 #pragma once
 #include "Analog.h"
+#include "HoverLine.h"
 #include <map>
 
 namespace jfui
 {
 class SeqGenPanel;
 class DrumGenBlock;
+class DrumEditLane;
 class AnalogDoor : public juce::Component
 {
 public:
@@ -25,16 +27,21 @@ public:
     const juce::String& doorName() const noexcept { return name; }
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
 
     /** a drum track's sound: the window shows the preset it plays, a click lists the drum presets */
-    struct TrackPicker : juce::Component, juce::SettableTooltipClient
+    struct TrackPicker : juce::Component, HoverZones
     {
-        TrackPicker (JingFangProcessor& p, int t) : proc (p), track (t) { setMouseCursor (juce::MouseCursor::PointingHandCursor); setTooltip ("The sound this track plays"); }
+        TrackPicker (JingFangProcessor& p, int t) : proc (p), track (t) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+        juce::String hoverText (juce::Point<int>) const override { return "TRACK " + juce::String (track + 1) + "  " + proc.drumTrackName (track) + ": the sound this track plays; a click lists them"; }
         void paint (juce::Graphics&) override;
         void mouseUp (const juce::MouseEvent&) override;
+        juce::PopupMenu list() const;                      // the drum presets, by family
         JingFangProcessor& proc;
         int track;
         juce::String shown;
+        std::vector<float> wave;                           // 2.0 DRUM room: the sound's peaks behind the name (empty = none)
+        void renderWave();
     };
 
 private:
@@ -58,7 +65,13 @@ private:
     std::map<juce::String, juce::Component*> stepCtl;     // SEQ: every step's knobs / switches by id (the GENERATE panel shows one step's)
     SeqGenPanel* genPanel = nullptr;
     DrumGenBlock* drumGen = nullptr;
+    DrumEditLane* drumLane = nullptr;
+    struct Pad { int track, step; StepKey* key; };
+    std::vector<Pad> pads;                                  // 2.0 DRUM room: the lit pads (roll / note / slide on the cap)
+    int padSig = 0, laneTrackShown = -1;
+    juce::Rectangle<int> columnRect (int step) const;       // the playing column's band behind the pads
 public:
+    DrumEditLane* drumLaneView() const noexcept { return drumLane; }
     SeqGenPanel* genPanelView() const noexcept { return genPanel; }
     DrumGenBlock* drumGenView() const noexcept { return drumGen; }
     void showLaneForTest (int l) { while (shownLane != l && laneKey != nullptr) laneKey->onClick(); }

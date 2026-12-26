@@ -86,9 +86,6 @@ void SignInScreen::paint (juce::Graphics& g)
     // the product name top left (the interface signature)
     g.setColour (Pal::cream);
     drawTracked (g, "JING FANG", nameArea.toFloat().withHeight (40.0f), heros (34.0f, true), 0.2f, juce::Justification::centredLeft);
-    g.setColour (Pal::gold);
-    drawTracked (g, "MICROTONAL SYNTHESIZER", nameArea.toFloat().withTrimmedTop (44.0f).withHeight (18.0f).translated (2.0f, 0.0f), heros (12.0f, true), 0.3f,
-                 juce::Justification::centredLeft);
 
     // the card
     const auto c = card.toFloat();

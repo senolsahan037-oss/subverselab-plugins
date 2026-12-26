@@ -1,20 +1,24 @@
 // SVL engine parameters: one flat table, natural units. The plug-in (milestone 5) maps these one-to-one onto host parameters;
 // the preset XML stores them by id. Plain C++17, no JUCE.
 #pragma once
+#include "SvlWindProfiles.h"
+#include "SvlBowProfiles.h"
+#include "SvlPluckProfiles.h"
 #include <array>
 #include <cstring>
 #include <string>
 
 namespace svl {
 
-enum class OscType : int { off, saw, square, triangle, sine, noiseWhite, noisePink, string, count };
+enum class OscType : int { off, saw, square, triangle, sine, noiseWhite, noisePink, string, wind, bowed, plucked, count };
 enum class FilterMode : int { lp, bp, hp, notch, count };
 enum class VoiceMode : int { poly, mono, legato, count };
 
-inline const char* const kOscTypeNames[] = { "off", "saw", "square", "triangle", "sine", "noise_white", "noise_pink", "string" };
+inline const char* const kOscTypeNames[] = { "off", "saw", "square", "triangle", "sine", "noise_white", "noise_pink", "string", "wind", "bowed", "plucked" };
 inline const char* const kFilterModeNames[] = { "lp", "bp", "hp", "notch" };
 inline const char* const kVoiceModeNames[] = { "poly", "mono", "legato" };
 inline const char* const kOffOnNames[] = { "off", "on" };
+inline const char* const kBendModeNames[] = { "semitones", "step" };
 inline const char* const kFmTargetNames[] = { "osc1", "osc3", "both" };
 inline const char* const kEchoTimeNames[] = { "1/16", "1/8", "1/8D", "1/4", "1/4D", "1/2" };
 inline const char* const kModFxNames[] = { "off", "chorus", "flanger", "phaser" };
@@ -27,9 +31,13 @@ inline const char* const kArpModeNames[] = { "up", "down", "updown", "downup", "
 inline const char* const kStepRateNames[] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
 inline const float kStepRateBeats[] = { 1.0f, 0.5f, 1.0f / 3, 0.25f, 1.0f / 6, 0.125f };
 inline const char* const kSeqModeNames[] = { "hold", "free" };
-inline const char* const kDrumStepNames[] = { "off", "on", "accent" };
+inline const char* const kDrumStepNames[] = { "off", "on", "accent", "ghost" };   // ghost appended (engine training: our packs' ghost hits)
+inline const char* const kDrumRollNames[] = { "off", "x2", "x3", "x4", "triplet" };   // hits inside a step: 1/2, 1/3, 1/4 step apart; triplet = 3 hits 2/3 step apart
 inline const char* const kDrumModeNames[] = { "hold", "free" };
 // arp.chord: every held key is expanded to this shape (intervals in keys, so they resolve through the tuning table)
+inline const char* const kGenDrumStyleNames[] = { "auto", "four on the floor", "backbeat", "breakbeat", "half time", "three-three-two", "sparse",
+    "drill", "trap", "boom bap", "uk garage", "house", "hard techno", "industrial techno" };
+constexpr int kNumGenDrumStyles = 14;
 inline const char* const kGenScaleNames[] = { "auto", "minor", "dorian", "phrygian", "major", "mixolydian", "harmonic minor", "minor pentatonic", "major pentatonic" };
 inline const char* const kArpChordNames[] = { "off", "oct", "5th", "maj", "min", "sus2", "sus4", "maj7", "min7", "dom7", "add9", "min9" };
 inline const int kArpChordShapes[12][5] = { { 0 }, { 0, 12 }, { 0, 7 }, { 0, 4, 7 }, { 0, 3, 7 }, { 0, 2, 7 }, { 0, 5, 7 }, { 0, 4, 7, 11 },
@@ -84,10 +92,39 @@ enum Param : int
     SEQ_CHORD_BASE, SEQ_CHORD_END = SEQ_CHORD_BASE + 16 * 3 - 1,
     GEN_DENSITY, GEN_COMPLEX, GEN_MUTATE, GEN_RANGE, GEN_MICRO, GEN_SCALE,
     GEN_DRUM_DENSITY, GEN_DRUM_COMPLEX, GEN_DRUM_MUTATE,
+    // FARABI wind voice (osc type "wind", SvlWind.h): per oscillator a measured profile, breath, chiff, flutter. Appended:
+    // earlier indices keep their numbers; a preset without them has them at their defaults
+    WIND_BASE, WIND_END = WIND_BASE + 3 * 4 - 1,
+    // FARABI bowed voice (osc type "bowed"): the same four fields with the bowed profiles. Appended
+    BOW_BASE, BOW_END = BOW_BASE + 3 * 4 - 1,
+    // GENERATE drum style (engine training, notes/engine_training/PLAN.md): auto = the old seeded pick among the hand-written
+    // styles; then the six hand-written styles; then the genres measured on our own sample packs (SvlGrooves.h). Appended
+    GEN_DRUM_STYLE,
+    // drum machine per step (engine training): a roll, a pitch offset (808 lines, toms) and a slide (the note glides from the
+    // track's sounding note, no retrigger: drill 808s). Appended
+    DRUM_ROLL_BASE, DRUM_ROLL_END = DRUM_ROLL_BASE + 8 * 16 - 1,
+    DRUM_NOTE_BASE, DRUM_NOTE_END = DRUM_NOTE_BASE + 8 * 16 - 1,
+    DRUM_SLIDE_BASE, DRUM_SLIDE_END = DRUM_SLIDE_BASE + 8 * 16 - 1,
+    // wires (engine training step 4): a noise layer with its own band (high-pass + low-pass, 12 dB/oct each) and its own decay,
+    // added after the main filter like the click: a snare's wires next to a body the main filter keeps dark. level 0 = off. Appended
+    WIRES_LEVEL, WIRES_HP, WIRES_LP, WIRES_DECAY,
+    // pitch bend (2.0, owner 8 Dec): "step" bends a held note to the pitch of the key above / below in the tuning now playing
+    // (whatever that interval is), "semitones" to voice.bend_range. Appended
+    V_BEND_MODE,
+    // FARABI plucked voice (osc type "plucked", SvlPluck.h; owner 13 Dec: bağlama, ud): per oscillator the measured profile, pick
+    // noise, course detune, decay and body. Appended: earlier indices keep their numbers
+    PLUCK_BASE, PLUCK_END = PLUCK_BASE + 3 * 5 - 1,
     kNumParams
 };
 
 constexpr int oscParam (int osc, OscField f) { return OSC_BASE + osc * kOscFields + f; }
+enum WindField : int { W_PROFILE, W_BREATH, W_CHIFF, W_FLUTTER, kWindFields };
+constexpr int windParam (int osc, WindField f) { return WIND_BASE + osc * kWindFields + f; }
+constexpr int bowParam (int osc, WindField f) { return BOW_BASE + osc * kWindFields + f; }
+static_assert (WIND_END - WIND_BASE + 1 == kNumOsc * kWindFields, "wind block size");
+enum PluckField : int { PL_PROFILE, PL_PICK, PL_COURSE, PL_DECAY, PL_BODY, kPluckFields };
+constexpr int pluckParam (int osc, PluckField f) { return PLUCK_BASE + osc * kPluckFields + f; }
+static_assert (PLUCK_END - PLUCK_BASE + 1 == kNumOsc * kPluckFields, "pluck block size");
 
 constexpr int kNumLfo = 3, kNumModSlots = 16;
 enum LfoField : int { L_SHAPE, L_RATE, L_SYNC, L_RETRIG, L_FADE, kLfoFields };
@@ -105,6 +142,9 @@ constexpr int kDrumTracks = 8, kDrumSteps = 16;
 enum DrumTrackField : int { DT_LEVEL, DT_PAN, DT_TUNE, DT_DECAY, DT_MUTE, kDrumTrackFields };
 constexpr int drumTrackParam (int track, DrumTrackField f) { return DRUM_TRACK_BASE + track * kDrumTrackFields + f; }
 constexpr int drumStepParam (int track, int step) { return DRUM_STEP_BASE + track * kDrumSteps + step; }
+constexpr int drumRollParam (int track, int step) { return DRUM_ROLL_BASE + track * kDrumSteps + step; }
+constexpr int drumNoteParam (int track, int step) { return DRUM_NOTE_BASE + track * kDrumSteps + step; }
+constexpr int drumSlideParam (int track, int step) { return DRUM_SLIDE_BASE + track * kDrumSteps + step; }
 
 enum class LfoShape : int { sine, triangle, saw, square, sampleHold, count };
 // tempo divisions for lfo sync (in beats); index 0 = free (Hz)
@@ -295,7 +335,7 @@ inline const std::array<ParamDef, kNumParams>& paramDefs()
             F (drumTrackParam (t, DT_DECAY), p + "decay", 0.25f, 4, 1, "x");   // scales the sound's amp decay / release, osc decays, note length
             E (drumTrackParam (t, DT_MUTE), p + "mute", kOffOnNames, 2, 0);
             for (int st = 0; st < kDrumSteps; ++st)
-                E (drumStepParam (t, st), p + "s" + std::to_string (st + 1), kDrumStepNames, 3, 0);
+                E (drumStepParam (t, st), p + "s" + std::to_string (st + 1), kDrumStepNames, 4, 0);
         }
         E (SEQ_SOURCE, "daw.seq", kSourceNames, 2, 0);        // midi: the arp and the seq are off, the DAW's notes play the voices
         E (DRUMS_SOURCE, "daw.drums", kSourceNames, 2, 0);    // midi: the pattern is silent, notes 36..43 hit tracks 1..8
@@ -341,6 +381,45 @@ inline const std::array<ParamDef, kNumParams>& paramDefs()
         F (GEN_DRUM_DENSITY, "gen.drum_density", 0, 1, 0.5f, "");
         F (GEN_DRUM_COMPLEX, "gen.drum_complexity", 0, 1, 0.4f, "");
         F (GEN_DRUM_MUTATE, "gen.drum_mutate", 0, 1, 1, "");
+        for (int o = 0; o < kNumOsc; ++o)
+        {
+            const std::string p = "osc" + std::to_string (o + 1) + ".";
+            E (windParam (o, W_PROFILE), p + "wind_profile", kWindProfileNames, kNumWindProfiles, 0);
+            F (windParam (o, W_BREATH), p + "wind_breath", 0, 4, 1, "x");        // 1 = the measured noise share of the profile
+            F (windParam (o, W_CHIFF), p + "wind_chiff", 0, 1, 0.5f, "");        // breath burst at the note start
+            F (windParam (o, W_FLUTTER), p + "wind_flutter", 0, 20, 3, "ct");    // random pitch wander; 0 = exact pitch
+        }
+        for (int o = 0; o < kNumOsc; ++o)
+        {
+            const std::string p = "osc" + std::to_string (o + 1) + ".";
+            E (bowParam (o, W_PROFILE), p + "bow_profile", kBowProfileNames, kNumBowProfiles, 0);
+            F (bowParam (o, W_BREATH), p + "bow_noise", 0, 4, 1, "x");          // 1 = the measured bow noise of the profile
+            F (bowParam (o, W_CHIFF), p + "bow_scratch", 0, 1, 0.5f, "");       // bow noise burst at the note start
+            F (bowParam (o, W_FLUTTER), p + "bow_flutter", 0, 20, 2, "ct");     // random pitch wander; 0 = exact pitch
+        }
+        E (GEN_DRUM_STYLE, "gen.drum_style", kGenDrumStyleNames, kNumGenDrumStyles, 0);
+        for (int t = 0; t < kDrumTracks; ++t)
+            for (int st = 0; st < kDrumSteps; ++st)
+            {
+                const std::string q = "drums.t" + std::to_string (t + 1) + ".s" + std::to_string (st + 1) + ".";
+                E (drumRollParam (t, st), q + "roll", kDrumRollNames, 5, 0);
+                F (drumNoteParam (t, st), q + "note", -24, 24, 0, "st");
+                E (drumSlideParam (t, st), q + "slide", kOffOnNames, 2, 0);
+            }
+        F (WIRES_LEVEL, "wires.level", 0, 4, 0, "");         // 1 = a full-scale noise burst; up to 4 against a loud body
+        F (WIRES_HP, "wires.hp", 200, 16000, 2000, "Hz");
+        F (WIRES_LP, "wires.lp", 1000, 20000, 12000, "Hz");
+        F (WIRES_DECAY, "wires.decay", 0.005f, 2, 0.15f, "s");      // to -60 dB
+        E (V_BEND_MODE, "voice.bend_mode", kBendModeNames, 2, 1);
+        for (int o = 0; o < kNumOsc; ++o)
+        {
+            const std::string p = "osc" + std::to_string (o + 1) + ".";
+            E (pluckParam (o, PL_PROFILE), p + "pluck_profile", kPluckProfileNames, kNumPluckProfiles, 0);
+            F (pluckParam (o, PL_PICK), p + "pluck_pick", 0, 4, 1, "x");        // 1 = the measured pick (tezene / mızrap) noise
+            F (pluckParam (o, PL_COURSE), p + "pluck_course", 0, 4, 1, "x");    // 1 = the measured detune between a course's strings; 0 = one string
+            F (pluckParam (o, PL_DECAY), p + "pluck_decay", 0.1f, 4, 1, "x");   // x the measured T60 of every partial
+            F (pluckParam (o, PL_BODY), p + "pluck_body", 0, 2, 1, "x");        // 1 = the measured body curve, 0 = none
+        }
         return d;
     }();
     return defs;

@@ -209,9 +209,9 @@ int main (int argc, char** argv)
     {
         const juce::StringArray want { "Init", "Keys", "Pads", "Leads", "Bass", "Plucks", "Arps", "Sequences", "Maqam", "Drums", "FX" };
         int orphans = 0, backwards = 0;
-        for (const auto& e : p.presets()) if (e.factory && JingFangProcessor::categoryOf (e.family) == "Yours") ++orphans;
+        for (const auto& e : p.presets()) if (e.factory && JingFangProcessor::categoryOf (e.group) == "Yours") ++orphans;
         for (size_t i = 1; i < p.presets().size(); ++i)
-            backwards += want.indexOf (JingFangProcessor::categoryOf (p.presets()[i].family)) < want.indexOf (JingFangProcessor::categoryOf (p.presets()[i - 1].family));
+            backwards += want.indexOf (JingFangProcessor::categoryOf (p.presets()[i].group)) < want.indexOf (JingFangProcessor::categoryOf (p.presets()[i - 1].group));
         check (p.categories() == want && orphans == 0 && backwards == 0,
                "preset list: " + p.categories().joinIntoString (", ") + "; factory presets outside a category " + juce::String (orphans)
                    + ", out of order " + juce::String (backwards));

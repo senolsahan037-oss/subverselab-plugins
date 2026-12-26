@@ -1,7 +1,7 @@
 #pragma once
 // A grant is what the server signs about this computer's rights. JING FANG takes only "owned" grants (no trial). Copied from
 // AHENK (subverselab-fazilsay/Source/Licensing/Grant.h, 7 Nov 2026) under the jf namespace. Contract:
-// 01_AI_Tools/subverselab-plugin-common/docs/TRIAL_AND_SIGNIN.md ("Signed grants").
+// 01_Products/subverselab-plugin-common/docs/TRIAL_AND_SIGNIN.md ("Signed grants").
 // Wire form {"payload":"<compact JSON>","sig":"<hex>"}; sig = m^d mod n with m = SHA-256(payload) as a big-endian integer.
 // Verified here with juce::RSAKey ("e,n" in hex): applyToValue (sig) must give m back. A file edited by hand fails.
 #include <JuceHeader.h>

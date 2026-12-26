@@ -6,7 +6,7 @@ namespace jfui
 namespace
 {
 const juce::Colour kRowWhite (0xff1b2020), kRowBlack (0xff151919), kLine (0xff242a2a), kLineC (0xff3c4644), kBeat (0xff34403e), kBar (0xff4e5a58);
-const juce::Colour kPlate (0xff1d1c1b), kGlass (0xff101313);
+const juce::Colour kGlass (0xff101313);
 juce::String stepId (int s, const char* f) { return "seq.s" + juce::String (s + 1) + "." + f; }
 juce::String keyName (int rel) { return juce::MidiMessage::getMidiNoteName (60 + rel, true, true, 4); }
 }
@@ -14,8 +14,23 @@ juce::String keyName (int rel) { return juce::MidiMessage::getMidiNoteName (60 +
 //==============================================================================
 PianoRoll::PianoRoll (JingFangProcessor& p, std::function<int()> current) : proc (p), stepNow (std::move (current))
 {
-    setTooltip ("Click a note: select its step (drag up or down: its note). Click an empty place: that step plays that key. Double-click a note: "
-                "the step off. Shift-click above a note: add or remove a chord note there. Drag in VEL: how hard it plays. Wheel: scroll the keys.");
+}
+
+juce::String PianoRoll::hoverText (juce::Point<int> at) const
+{
+    const auto p = at.toFloat();
+    if (p.x < grid().getX()) return "KEYS: the wheel scrolls them";
+    const int s = stepAt (p.x);
+    const juce::String step = "STEP " + juce::String (s + 1);
+    if (s >= len) return step + ": after the end of the pattern (STEPS)";
+    if (velLane().contains (p)) return step + " VEL  " + juce::String (juce::roundToInt (v (stepId (s, "vel")) * 100.0f)) + " %: drag up or down";
+    if (! grid().contains (p)) return step + ": a click selects it";
+    const int k = keyAt (p.y), note = juce::roundToInt (v (stepId (s, "note")));
+    if (v (stepId (s, "on")) < 0.5f) return step + ": a click puts " + keyName (k) + " here";
+    if (k == note) return step + "  " + keyName (k) + ": drag moves it, a double-click takes it out";
+    for (int c = 1; c <= 3; ++c)
+        if (const int rel = juce::roundToInt (v (stepId (s, ("c" + juce::String (c)).toRawUTF8()))); rel > 0 && note + rel == k) return step + "  " + keyName (k) + ": a chord note; Shift + click takes it out";
+    return step + ": a click moves its note to " + keyName (k) + (k > note && k <= note + 24 ? "; Shift + click adds it to the chord" : "");
 }
 
 float PianoRoll::v (const juce::String& id) const
@@ -265,8 +280,7 @@ SeqGenPanel::SeqGenPanel (JingFangProcessor& p, KnobMaker makeKnob, std::functio
     auto add = [this] (juce::Component* c, juce::Rectangle<int> b) { owned.emplace_back (c); addAndMakeVisible (c); c->setBounds (b); return c; };
     if (proc.apvts.getParameter ("seq.direction") != nullptr)
     {
-        auto* dir = static_cast<TypeStepper*> (add (new TypeStepper (proc, "seq.direction"), { 8, 40, 108, 22 }));
-        dir->setTooltip ("The order the steps play: forward, reverse, bounce (there and back) or random (the same random every time round)");
+        add (new TypeStepper (proc, "seq.direction"), { 8, 40, 108, 22 });
     }
     auto key = [&] (const char* text, juce::Rectangle<int> r, const char* tip, std::function<void()> f)
     {
@@ -274,30 +288,20 @@ SeqGenPanel::SeqGenPanel (JingFangProcessor& p, KnobMaker makeKnob, std::functio
         k->fontPx = 10.5f; k->setTooltip (tip); k->onClick = std::move (f);
         return k;
     };
-    key ("ROLL", { 124, 8, 84, 28 }, "A new pattern for this sound: new rhythm and new notes. It never repeats one of your last 16 rolls.", [this] { proc.genRoll (0, 0); });
-    key ("RHYTHM", { 214, 8, 84, 28 }, "A new rhythm, the same notes (the NOTES seed stays)", [this] { proc.genRoll (0, 1); });
-    key ("NOTES", { 304, 8, 84, 28 }, "New notes, the same rhythm (the RHYTHM seed stays)", [this] { proc.genRoll (0, 2); });
-    struct GenKnob { const char* id; const char* tip; };
-    const GenKnob ks[] = { { "gen.density", "DENSITY: how many steps play. Turning it after a roll adds or removes notes of the same pattern" },
-                           { "gen.complexity", "COMPLEX: off-beats, leaps, ratchets, chance and slides" },
-                           { "gen.mutate", "MUTATE: how much of the pattern the next roll changes (1 = all of it, 0.2 = about 3 of 16 steps)" },
-                           { "gen.range", "RANGE: how many keys the line may span" },
-                           { "gen.micro", "MICRO: how often the raised / lowered notes come (keyboard on MICRO only; NORMAL writes whole keys)" } };
+    key ("ROLL", { 124, 8, 84, 28 }, "ROLL: a new pattern for this sound; at MUTATE 100 % unlike your last 16", [this] { proc.genRoll (0, 0); });
+    key ("RHYTHM", { 214, 8, 84, 28 }, "RHYTHM: a new rhythm; the notes stay", [this] { proc.genRoll (0, 1); });
+    key ("NOTES", { 304, 8, 84, 28 }, "NOTES: new notes; the rhythm stays", [this] { proc.genRoll (0, 2); });
+    const char* const ks[] = { "gen.density", "gen.complexity", "gen.mutate", "gen.range", "gen.micro" };
     for (int i = 0; i < 5; ++i)
     {
-        if (proc.apvts.getParameter (ks[i].id) == nullptr) continue;
-        auto& kn = makeKnob (ks[i].id, "", juce::Rectangle<int> (34, 34).withCentre ({ 430 + i * 58, 24 }), this);
-        kn.setPrinted (true); kn.setTooltip (ks[i].tip);
+        if (proc.apvts.getParameter (ks[i]) == nullptr) continue;
+        auto& kn = makeKnob (ks[i], "", juce::Rectangle<int> (34, 34).withCentre ({ 430 + i * 58, 24 }), this);
         if (i == 4) microKnob = &kn;
     }
-    if (proc.apvts.getParameter ("gen.scale") != nullptr)
-    {
-        auto* sc = static_cast<TypeStepper*> (add (new TypeStepper (proc, "gen.scale"), { 998, 6, 140, 24 }));
-        sc->setTooltip ("The scale: auto (each roll picks one) or a fixed one. With the Tuning Lab on, the Lab's own degrees are used.");
-    }
-    auto* prev = key ("", { 998, 36, 68, 24 }, "The roll before", [this] { proc.genHistory (0, -1); });
+    if (proc.apvts.getParameter ("gen.scale") != nullptr) add (new TypeStepper (proc, "gen.scale"), { 998, 6, 140, 24 });
+    auto* prev = key ("", { 998, 36, 68, 24 }, "BACK: the roll before", [this] { proc.genHistory (0, -1); });
     prev->arrow = -1;
-    auto* next = key ("", { 1070, 36, 68, 24 }, "The next roll (after stepping back)", [this] { proc.genHistory (0, +1); });
+    auto* next = key ("", { 1070, 36, 68, 24 }, "FORWARD: the next roll", [this] { proc.genHistory (0, +1); });
     next->arrow = 1;
     addAndMakeVisible (pianoRoll);
     pianoRoll.setBounds (8, 76, 984, 319);
@@ -343,7 +347,7 @@ void SeqGenPanel::tick()
     {
         microShown = microOk;
         microKnob->setEnabled (microOk); microKnob->setAlpha (microOk ? 1.0f : 0.3f);
-        microKnob->setTooltip (microOk ? "MICRO: how often the raised / lowered notes come" : "MICRO works with the keyboard on MICRO; NORMAL writes whole keys only");
+        microKnob->setTooltip (microOk ? "" : "works with the keyboard on MICRO and the Lab off; otherwise it writes whole keys");
         repaint (juce::Rectangle<int> (640, 40, 60, 30));
     }
     const auto& u = proc.genUnit (0);
@@ -356,11 +360,12 @@ void SeqGenPanel::tick()
 void SeqGenPanel::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff201f1e), 0.0f, 0.0f, juce::Colour (0xff171615), 0.0f, b.getHeight(), false));
-    g.fillRoundedRectangle (b, 5.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (b.reduced (0.5f), 5.0f, 1.0f);
-    g.setColour (Pal::gold); g.setFont (heros (11.0f, true));
-    drawTracked (g, "GENERATE", juce::Rectangle<float> (10.0f, 8.0f, 110.0f, 22.0f), heros (11.0f, true), 0.12f, juce::Justification::centredLeft);
+    // the door's graphite module; the title like the other modules
+    g.setColour (Modern::panel); g.fillRoundedRectangle (b, 8.0f);
+    g.setColour (Modern::line); g.drawRoundedRectangle (b.reduced (0.5f), 8.0f, 1.0f);
+    g.setColour (Pal::cream);
+    drawTracked (g, "GENERATE", juce::Rectangle<float> (14.0f, 8.0f, 110.0f, 22.0f), heros (12.0f, true), 0.16f, juce::Justification::centredLeft);
+    g.setColour (kLed.withAlpha (0.8f)); g.fillRect (14.0f, 30.0f, 22.0f, 2.0f);
     g.setColour (kKeyTextDim); g.setFont (heros (9.0f, false));
     const char* under[] = { "all new", "keeps the notes", "keeps the rhythm" };
     for (int i = 0; i < 3; ++i) g.drawText (under[i], juce::Rectangle<float> (124.0f + i * 90.0f, 40.0f, 84.0f, 22.0f), juce::Justification::centred, false);
@@ -402,6 +407,22 @@ void SeqGenPanel::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+juce::PopupMenu DrumGenBlock::styleList() const
+{
+    juce::PopupMenu m;
+    auto* p = proc.apvts.getParameter ("gen.drum_style");
+    const int now = p != nullptr ? juce::roundToInt (p->convertFrom0to1 (p->getValue())) : 0;
+    for (int i = 0; i < svl::kNumGenDrumStyles; ++i)
+    {
+        if (i == 7) m.addSectionHeader ("GENRES (TEMPO + SWING)");
+        juce::String n (svl::kGenDrumStyleNames[i]);
+        if (i >= 7) n << "   " << juce::String (juce::roundToInt (svl::gen::kGrooves[i - 7].bpm)) << " BPM";
+        m.addItem (i + 1, n.toUpperCase(), true, i == now);
+    }
+    graphite (m);
+    return m;
+}
+
 DrumGenBlock::DrumGenBlock (JingFangProcessor& p, SeqGenPanel::KnobMaker makeKnob) : proc (p)
 {
     // one line above the step keys: ROLL < >  DENSITY o  COMPLEX o  MUTATE o   what it wrote and the seed
@@ -411,24 +432,50 @@ DrumGenBlock::DrumGenBlock (JingFangProcessor& p, SeqGenPanel::KnobMaker makeKno
         owned.emplace_back (k); addAndMakeVisible (k); k->setBounds (r); k->fontPx = 10.0f; k->setTooltip (tip); k->onClick = std::move (f);
         return k;
     };
-    roll = key ("ROLL", { 0, 1, 64, 22 }, "A new beat for this kit (never one of your last 16)", [this] { proc.genRoll (1, 0); });
-    key ("", { 70, 1, 30, 22 }, "The beat before", [this] { proc.genHistory (1, -1); })->arrow = -1;
-    key ("", { 104, 1, 30, 22 }, "The next beat (after stepping back)", [this] { proc.genHistory (1, +1); })->arrow = 1;
+    style = key ("", { 424, 1, 128, 22 }, "STYLE: the kind of beat ROLL writes; a genre also sets swing, and tempo when no host sets it",
+                 [this]
+                 {
+                     juce::Component::SafePointer<DrumGenBlock> self (this);
+                     styleList().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (style), [self] (int r) { if (self != nullptr && r > 0) self->pickStyle (r - 1); });
+                 });
+    style->setVisible (proc.apvts.getParameter ("gen.drum_style") != nullptr);
+    roll = key ("ROLL", { 0, 1, 64, 22 }, "ROLL: a new beat for this kit; at MUTATE 100 % unlike your last 16", [this] { proc.genRoll (1, 0); });
+    key ("", { 70, 1, 30, 22 }, "BACK: the beat before", [this] { proc.genHistory (1, -1); })->arrow = -1;
+    key ("", { 104, 1, 30, 22 }, "FORWARD: the next beat", [this] { proc.genHistory (1, +1); })->arrow = 1;
     const char* ids[] = { "gen.drum_density", "gen.drum_complexity", "gen.drum_mutate" };
-    const char* tips[] = { "DENSITY: how many hits (turning it after a roll adds or removes hits of the same beat)", "COMPLEX: ghost notes, busier hats, a fill at the end",
-                           "MUTATE: how much of the beat the next roll changes (1 = all of it)" };
     for (int i = 0; i < 3; ++i)
     {
         if (proc.apvts.getParameter (ids[i]) == nullptr) continue;
-        auto& kn = makeKnob (ids[i], "", juce::Rectangle<int> (22, 22).withCentre ({ 214 + i * 92, 12 }), this);
-        kn.setPrinted (true); kn.setTooltip (tips[i]);
+        makeKnob (ids[i], "", juce::Rectangle<int> (22, 22).withCentre ({ 214 + i * 92, 12 }), this);
     }
+}
+
+void DrumGenBlock::pickStyle (int i)
+{
+    auto* p = proc.apvts.getParameter ("gen.drum_style");
+    if (p == nullptr) return;
+    i = juce::jlimit (0, svl::kNumGenDrumStyles - 1, i);
+    setParamGesture (p, (float) i);
+    if (i >= 7)
+    {   // the genre's own tempo and swing, as measured on the pack loops (SvlGrooves.h)
+        const auto& gr = svl::gen::kGrooves[i - 7];
+        if (! proc.tempoFromHost()) proc.setUserBpm (gr.bpm);
+        setParamGesture (proc.apvts.getParameter ("drums.swing"), gr.swing);
+    }
+    tick();
 }
 
 void DrumGenBlock::tick()
 {
+    if (auto* p = proc.apvts.getParameter ("gen.drum_style"); p != nullptr && style != nullptr)
+        if (const int st = juce::roundToInt (p->convertFrom0to1 (p->getValue())); st != shownStyle)
+        {
+            shownStyle = st;
+            style->text = "STYLE  " + juce::String (svl::kGenDrumStyleNames[juce::jlimit (0, svl::kNumGenDrumStyles - 1, st)]).toUpperCase();
+            style->repaint();
+        }
     const auto& u = proc.genUnit (1);
-    const auto t = proc.genWrites (1) + (u.r >= 0 ? "     SEED " + juce::String (u.r).paddedLeft ('0', 4)
+    const auto t = proc.genWrites (1) + (u.r >= 0 ? (style != nullptr && style->isVisible() ? "   SEED " : "     SEED ") + juce::String (u.r).paddedLeft ('0', 4)
                                                     + (u.hist.size() > 1 ? "   " + juce::String (u.pos + 1) + "/" + juce::String ((int) u.hist.size()) : juce::String()) : juce::String());
     if (t != shown) { shown = t; repaint(); }
 }
@@ -438,12 +485,202 @@ void DrumGenBlock::paint (juce::Graphics& g)
     g.setFont (heros (9.0f, true)); g.setColour (kKeyText);
     const char* n[] = { "DENSITY", "COMPLEX", "MUTATE" };
     for (int i = 0; i < 3; ++i) g.drawText (n[i], juce::Rectangle<float> (140.0f + i * 92.0f, 0.0f, 60.0f, 24.0f), juce::Justification::centredRight, false);
-    const juce::Rectangle<float> lcd (420.0f, 1.0f, (float) getWidth() - 422.0f, 22.0f);
+    const juce::Rectangle<float> lcd (style != nullptr && style->isVisible() ? 560.0f : 420.0f, 1.0f, (float) getWidth() - (style != nullptr && style->isVisible() ? 562.0f : 422.0f), 22.0f);
     g.setColour (juce::Colour (0xff06120f)); g.fillRoundedRectangle (lcd, 3.0f);
     g.setColour (juce::Colour (0xff3c3a37)); g.drawRoundedRectangle (lcd, 3.0f, 1.0f);
-    g.setColour (Pal::gold); g.setFont (heros (8.5f, true));
-    g.drawText ("WRITES", lcd.reduced (8.0f, 0.0f), juce::Justification::centredLeft, false);
-    g.setColour (kLed); g.setFont (mono (11.0f));
-    g.drawText (shown, lcd.reduced (8.0f, 0.0f).withTrimmedLeft (52.0f), juce::Justification::centredLeft, true);
+    const bool narrow = style != nullptr && style->isVisible();   // the STYLE key took the label's room
+    if (! narrow)
+    {
+        g.setColour (Pal::gold); g.setFont (heros (8.5f, true));
+        g.drawText ("WRITES", lcd.reduced (8.0f, 0.0f), juce::Justification::centredLeft, false);
+    }
+    g.setColour (kLed); g.setFont (mono (narrow ? 10.5f : 11.0f));
+    g.drawText (shown, lcd.reduced (8.0f, 0.0f).withTrimmedLeft (narrow ? 0.0f : 52.0f), juce::Justification::centredLeft, true);
+}
+//==============================================================================
+namespace
+{
+const char* const kLaneNames[] = { "VEL", "ROLL", "NOTE", "SLIDE" };
+juce::String drumStepId (int t, int st, int lane)
+{
+    juce::String id = "drums.t" + juce::String (t + 1) + ".s" + juce::String (st + 1);
+    if (lane == DrumEditLane::roll) id << ".roll";
+    else if (lane == DrumEditLane::note) id << ".note";
+    else if (lane == DrumEditLane::slide) id << ".slide";
+    return id;
+}
+int plainOf (juce::RangedAudioParameter* p) { return p == nullptr ? 0 : juce::roundToInt (p->convertFrom0to1 (p->getValue())); }
+}
+
+DrumEditLane::DrumEditLane (JingFangProcessor& p) : proc (p)
+{
+    for (int l = 0; l < 4; ++l)
+    {
+        auto* k = new PanelKey (kLaneNames[l]);
+        owned.emplace_back (k); addAndMakeVisible (k);
+        k->setBounds (14 + l * 64, 8, 58, 22); k->fontPx = 10.0f;
+        k->isOn = [this, l] { return ln == l; };
+        k->onClick = [this, l] { setLane (l); };
+        static const char* tips[] = { "VEL: this lane sets each step off, on or accented", "ROLL: this lane sets 2, 3 or 4 hits inside a step, or a triplet",
+                                      "NOTE: this lane moves each step's pitch, for 808 lines and toms", "SLIDE: this lane lets a step glide to its pitch, with no new hit" };
+        k->setTooltip (tips[l]);
+        tabs[(size_t) l] = k;
+    }
+    for (int d : { -1, 1 })
+    {
+        auto* k = new PanelKey ("");
+        owned.emplace_back (k); addAndMakeVisible (k);
+        k->arrow = d; k->setBounds (d < 0 ? 14 : 240, 38, 30, 22);
+        k->setTooltip (d < 0 ? "TRACK: the one above" : "TRACK: the one below");
+        k->onClick = [this, d] { setTrack ((trk + d + JingFangProcessor::kDrumTracks) % JingFangProcessor::kDrumTracks); };
+    }
+}
+
+void DrumEditLane::setTrack (int t) { t = juce::jlimit (0, JingFangProcessor::kDrumTracks - 1, t); if (t != trk) { trk = t; repaint(); } }
+void DrumEditLane::setLane (int l) { ln = juce::jlimit (0, 3, l); for (auto* k : tabs) k->repaint(); repaint(); }
+
+juce::RangedAudioParameter* DrumEditLane::cellParam (int st) const { return proc.apvts.getParameter (drumStepId (trk, st, ln)); }
+
+juce::Rectangle<float> DrumEditLane::cellRect (int st) const
+{
+    return juce::Rectangle<float> (44.0f, (float) getHeight() - 12.0f).withCentre ({ (float) kCellLeft + kCellPitch * (float) st, (float) getHeight() * 0.5f });
+}
+
+int DrumEditLane::stepAt (float x) const
+{
+    const int st = juce::roundToInt ((x - (float) kCellLeft) / kCellPitch);
+    return st >= 0 && st < 16 && std::abs (x - ((float) kCellLeft + kCellPitch * (float) st)) <= kCellPitch * 0.5f ? st : -1;
+}
+
+void DrumEditLane::setFromY (int st, float y, bool first)
+{
+    auto* p = cellParam (st);
+    if (p == nullptr) return;
+    const auto c = cellRect (st);
+    const float fr = juce::jlimit (0.0f, 1.0f, (c.getBottom() - y) / c.getHeight());
+    int v = 0;
+    switch (ln)
+    {
+        case vel:   v = fr < 0.2f ? 0 : (fr < 0.62f ? 1 : 2); break;
+        case roll:  v = juce::jlimit (0, 4, (int) (fr * 5.0f)); break;
+        case note:  v = first ? plainOf (p) : juce::jlimit (-24, 24, dragFrom + juce::roundToInt ((dragY - y) / 4.0f)); break;   // 4 px a semitone
+        default:    v = first ? 1 - plainOf (p) : paintValue; break;                                                            // SLIDE toggles, a drag paints it
+    }
+    if (first) { paintValue = v; if (ln == note) { dragFrom = v; dragY = y; } }
+    if (plainOf (p) != v) setParamGesture (p, (float) v);
+    if (ln == vel && v > 0)
+        if (auto* on = proc.apvts.getParameter ("drums.on"); on != nullptr && on->getValue() < 0.5f) setParamGesture (on, 1.0f);
+    repaint();
+}
+
+juce::String DrumEditLane::hoverText (juce::Point<int> at) const
+{
+    const int st = stepAt ((float) at.x);
+    auto* p = st >= 0 && cellRect (st).contains (at.toFloat()) ? cellParam (st) : nullptr;
+    if (p == nullptr) return "TRACK " + juce::String (trk + 1) + ": a press on a step above picks another track";
+    auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p);
+    return "TRACK " + juce::String (trk + 1) + " STEP " + juce::String (st + 1) + " " + kLaneNames[ln] + "  " + (choice != nullptr ? choice->getCurrentChoiceName().toUpperCase() : p->getCurrentValueAsText())
+         + ": drag up or down, or across the steps to paint";
+}
+
+void DrumEditLane::mouseDown (const juce::MouseEvent& e)
+{
+    dragStep = stepAt (e.position.x);
+    if (dragStep >= 0) setFromY (dragStep, e.position.y, true);
+}
+
+void DrumEditLane::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragStep < 0) return;
+    const int st = stepAt (e.position.x);
+    if (st < 0) return;
+    for (int i = dragStep; i != st; i += st > dragStep ? 1 : -1)   // a fast drag skips cells: paint the ones it passed
+        if (i != dragStep) setFromY (i, e.position.y, false);
+    dragStep = st;
+    setFromY (st, e.position.y, false);
+}
+
+void DrumEditLane::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const int st = stepAt (e.position.x);
+    if (auto* p = st >= 0 ? cellParam (st) : nullptr)
+    {
+        p->beginChangeGesture(); p->setValueNotifyingHost (p->getDefaultValue()); p->endChangeGesture();
+        repaint();
+    }
+}
+
+void DrumEditLane::tick (int playingStep)
+{
+    int sig = trk * 7 + ln;
+    for (int st = 0; st < 16; ++st) sig = sig * 31 + plainOf (cellParam (st)) + 24;
+    if (auto* lp = proc.apvts.getParameter ("drums.length")) sig = sig * 31 + plainOf (lp);
+    if (sig != lastSig || playingStep != playing) { lastSig = sig; playing = playingStep; repaint(); }
+}
+
+void DrumEditLane::paint (juce::Graphics& g)
+{
+    // the track's name between the arrows, a hint under the tabs
+    g.setColour (kLed); g.setFont (heros (11.0f, true));
+    g.drawFittedText (juce::String (trk + 1) + "  " + proc.drumTrackName (trk), juce::Rectangle<int> (50, 38, 186, 22), juce::Justification::centred, 1);
+    g.setColour (Modern::labelDim); g.setFont (heros (8.5f, true));
+    g.drawText ("DRAG UP / DOWN  -  DOUBLE-CLICK RESETS", juce::Rectangle<float> (14.0f, 64.0f, 260.0f, 14.0f), juce::Justification::centredLeft, false);
+    auto* lenP = proc.apvts.getParameter ("drums.length");
+    const int len = lenP != nullptr ? plainOf (lenP) : 16;
+    for (int st = 0; st < 16; ++st)
+    {
+        const auto c = cellRect (st);
+        const float a = st < len ? 1.0f : 0.35f;
+        g.setColour (Modern::well.withMultipliedAlpha (a)); g.fillRoundedRectangle (c, 4.0f);
+        g.setColour ((st == playing ? Modern::lineHi.brighter (0.4f) : Modern::line).withMultipliedAlpha (a)); g.drawRoundedRectangle (c.reduced (0.5f), 4.0f, 1.0f);
+        auto* p = cellParam (st);
+        if (p == nullptr) continue;
+        const int v = plainOf (p);
+        const auto in = c.reduced (5.0f, 6.0f).withTrimmedBottom (10.0f);
+        juce::String label;
+        g.setColour (kLed.withMultipliedAlpha (a));
+        switch (ln)
+        {
+            case vel:
+                if (v > 0)
+                {
+                    g.setColour ((v == 2 ? juce::Colour (0xffe0241a) : kLed).withMultipliedAlpha (a));
+                    g.fillRoundedRectangle (in.withTrimmedTop (in.getHeight() * (v == 2 ? 0.0f : 0.45f)), 2.0f);
+                }
+                label = v == 0 ? "-" : (v == 1 ? "ON" : "ACC");
+                break;
+            case roll:
+                if (v > 0)
+                {
+                    g.fillRoundedRectangle (in.withTrimmedTop (in.getHeight() * (1.0f - (float) v / 4.0f)), 2.0f);
+                    label = juce::String (v == 4 ? "3T" : svl::kDrumRollNames[v]).toUpperCase();
+                }
+                else label = "-";
+                break;
+            case note:
+            {
+                const float mid = in.getCentreY(), h = in.getHeight() * 0.5f * (float) std::abs (v) / 24.0f;
+                g.setColour (Modern::lineHi.withMultipliedAlpha (a)); g.fillRect (in.getX(), mid - 0.5f, in.getWidth(), 1.0f);
+                g.setColour (kLed.withMultipliedAlpha (a));
+                if (v != 0) g.fillRoundedRectangle (in.getX() + 4.0f, v > 0 ? mid - h : mid, in.getWidth() - 8.0f, juce::jmax (2.0f, h), 2.0f);
+                label = v == 0 ? juce::String ("0") : (v > 0 ? "+" : "") + juce::String (v);
+                break;
+            }
+            default:
+                if (v > 0)
+                {   // a link arrow: this step glides from the one before
+                    g.fillRoundedRectangle (in.withTrimmedTop (in.getHeight() * 0.45f), 2.0f);
+                    juce::Path ar; const float y = in.getY() + in.getHeight() * 0.22f;
+                    ar.startNewSubPath (in.getX() + 4.0f, y); ar.lineTo (in.getRight() - 6.0f, y);
+                    ar.addTriangle (in.getRight() - 9.0f, y - 3.5f, in.getRight() - 9.0f, y + 3.5f, in.getRight() - 3.0f, y);
+                    g.strokePath (ar, juce::PathStrokeType (1.6f)); g.fillPath (ar);
+                }
+                label = v > 0 ? "ON" : "-";
+                break;
+        }
+        g.setColour ((v != 0 ? Pal::cream : Modern::labelDim).withMultipliedAlpha (a));
+        g.setFont (heros (8.5f, true));
+        g.drawText (label, c.withTop (c.getBottom() - 14.0f), juce::Justification::centred, false);
+    }
 }
 } // namespace jfui

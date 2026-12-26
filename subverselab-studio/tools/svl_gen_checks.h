@@ -42,6 +42,56 @@ static void selftest (R& Rp)
         for (int s = 0; s < 1000; ++s) same &= makeDrums (kDefaultKit, s, st) == makeDrums (kDefaultKit, s, st);
         Rp.check (same, "the same seeds and settings give the same steps (4 seq roles + drums x 1000 seeds)");
     }
+    // 1b. measured grooves (our own sample packs, SvlGrooves.h): at DENSITY 0.5 / COMPLEX 0 every row a beat plays is a row
+    // of a real bar of that genre in the packs; the step maps over 2000 beats follow the packs' step maps; roles the packs
+    // hardly use stay silent
+    {
+        char b[480]; bool allOk = true; std::string worst; float worstR = 1; int notReal = 0, silentPlays = 0, rows = 0, ghosts = 0, rollSteps = 0;
+        for (int gi = 0; gi < kNumGrooves; ++gi)
+        {
+            Settings g = st; g.drumStyle = 1 + kNumHandDrumStyles + gi; g.complexity = 0.0f; g.density = 0.5f;
+            double cnt[8][16] = {}; const int N = 2000;
+            for (int s = 0; s < N; ++s)
+            {
+                const auto p = makeDrums (kDefaultKit, s, g);
+                allOk &= p.style == kNumHandDrumStyles + gi;
+                for (int t = 0; t < 8; ++t)
+                {
+                    std::string row, rl; bool any = false, anyRoll = false;
+                    for (int q = 0; q < 16; ++q)
+                    {
+                        row += (char) ('0' + p.s[(size_t) t][(size_t) q]); any |= p.s[(size_t) t][(size_t) q] != 0; if (p.s[(size_t) t][(size_t) q]) cnt[t][q] += 1;
+                        rl += (char) ('0' + p.roll[(size_t) t][(size_t) q]); anyRoll |= p.roll[(size_t) t][(size_t) q] != 0;
+                        ghosts += p.s[(size_t) t][(size_t) q] == 3; rollSteps += p.roll[(size_t) t][(size_t) q] != 0;
+                    }
+                    if (! anyRoll) rl.clear();
+                    if (! any) continue;
+                    if (! kGrooves[gi].role[t].has) { ++silentPlays; continue; }
+                    ++rows; bool found = false;
+                    for (int i = 0; i < kGrooveBarRange[gi].count && ! found; ++i)   // the steps and their rolls are one real bar's
+                        found = row == kGrooveBars[kGrooveBarRange[gi].first + i].row[t] && rl == kGrooveBars[kGrooveBarRange[gi].first + i].roll[t];
+                    notReal += ! found;
+                }
+            }
+            for (int t = 0; t < 8; ++t)
+            {
+                const GrooveRole& gr = kGrooves[gi].role[t];
+                if (! gr.has) continue;
+                double mx = 0, my = 0; for (int q = 0; q < 16; ++q) { mx += cnt[t][q] / N; my += gr.prob[q]; } mx /= 16; my /= 16;
+                double sxy = 0, sxx = 0, syy = 0;
+                for (int q = 0; q < 16; ++q) { const double x = cnt[t][q] / N - mx, y = gr.prob[q] - my; sxy += x * y; sxx += x * x; syy += y * y; }
+                const float rr = (sxx > 0 && syy > 0) ? (float) (sxy / std::sqrt (sxx * syy)) : 1.0f;
+                if (rr < worstR) { worstR = rr; worst = std::string (kGrooves[gi].name) + " / " + std::to_string (t); }
+            }
+        }
+        allOk &= notReal == 0 && silentPlays == 0 && worstR >= 0.75f && ghosts > 0 && rollSteps > 0;
+        std::snprintf (b, sizeof b, "measured grooves x %d (DENSITY 0.5, COMPLEX 0, 2000 beats each): %d rows played (%d ghost steps, %d roll steps), %d not a real bar of the packs (steps + rolls), %d from silent roles; step maps follow the packs (smallest r %.2f at %s, want >= 0.75)",
+                       kNumGrooves, rows, ghosts, rollSteps, notReal, silentPlays, worstR, worst.c_str());
+        Rp.check (allOk, b);
+        int measuredInAuto = 0; for (int s = 0; s < 2000; ++s) measuredInAuto += makeDrums (kDefaultKit, s, st).style >= kNumHandDrumStyles;
+        std::snprintf (b, sizeof b, "drum style auto picks only the hand-written styles (measured picked %d of 2000)", measuredInAuto);
+        Rp.check (measuredInAuto == 0, b);
+    }
     // 2. NORMAL never writes a raised / lowered step; MICRO does
     {
         Settings n = st; n.micro = 1.0f; n.microAllowed = false;

@@ -65,6 +65,7 @@ public:
     CameraPanel (Camera&, std::function<std::vector<Place>()> places, std::function<std::pair<juce::String, juce::Rectangle<int>>()> openDoor);
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -75,6 +76,10 @@ public:
     void tick();                                                     // repaints when the view moved
 
     std::function<void()> onClose;                                   // the x key
+    std::function<void()> onRec;                                     // the REC key: start / stop a recording
+    std::function<bool()> isRecording;
+    std::function<juce::String()> recStatus;                         // the line under REC: the running time, the saved file or the error
+    std::function<void()> onReveal;                                  // a click on that line after a recording: show the file
     juce::Rectangle<int> mapBounds() const noexcept { return map; }
     /** a panel point -> where it sits on the map, and back */
     juce::Point<float> toMap (juce::Point<float> panelPt) const;
@@ -85,6 +90,7 @@ public:
     PanelKey& closeKey() noexcept { return closeBtn; }
     PanelKey& inKey() noexcept { return inBtn; }
     PanelKey& outKey() noexcept { return outBtn; }
+    PanelKey& recKey() noexcept { return recBtn; }
     int hoveredPlace() const noexcept { return hovered; }
 
 private:
@@ -93,7 +99,8 @@ private:
     std::function<std::vector<Place>()> placesNow;
     std::function<std::pair<juce::String, juce::Rectangle<int>>()> doorNow;
     juce::Rectangle<int> map, title;
-    PanelKey wholeBtn { "WHOLE" }, followBtn { "FOLLOW" }, outBtn { "-" }, inBtn { "+" }, closeBtn { "x" };
+    PanelKey wholeBtn { "WHOLE" }, followBtn { "FOLLOW" }, outBtn { "-" }, inBtn { "+" }, closeBtn { "x" }, recBtn { "REC" };
+    juce::Rectangle<int> statusLine;
     juce::ComponentDragger dragger;
     juce::ComponentBoundsConstrainer keepInside;
     bool draggingFrame = false, draggingPanel = false, moved = false;

@@ -130,6 +130,22 @@ std::pair<int, int> Keyboard3::hit (juce::Point<float> p) const
     return { -1, -1 };
 }
 
+juce::String Keyboard3::hoverText (juce::Point<int> at) const
+{
+    static const char* const rows[] = { "LOW ROW", "MIDDLE ROW", "HIGH ROW" };
+    static const char* const names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const auto p = at.toFloat();
+    for (int pc = 0; pc < 12; ++pc)
+        if (stripCell (pc).contains (p))
+            return juce::String (names[pc]) + "  " + rows[juce::jlimit (0, 2, rowOf (pc))] + (micro() ? ": where every " + juce::String (names[pc]) + " plays; a click moves it one row on" : juce::String (": where it plays in MICRO; a click moves it one row on"));
+    const auto [row, key] = hit (p);
+    if (key < 0) return {};
+    const juce::String name = juce::String (names[key % 12]) + juce::String (key / 12 - 1) + "  " + rows[row];
+    if (row == 1) return name + (micro() ? ": the key as it is; a right-click moves its row" : ": the key as it is");
+    const int steps = juce::roundToInt (proc.exactValue (row == 2 ? svl::ROW_UP : svl::ROW_DOWN));
+    return name + ": " + juce::String (steps) + (steps == 1 ? " grid step (" : " grid steps (") + juce::String ((float) steps * stepCents(), 1) + " ct) " + (row == 2 ? "above" : "below") + " the key";
+}
+
 void Keyboard3::press (int row, int key, bool moveRow)
 {
     release();
@@ -212,6 +228,7 @@ bool Keyboard3::keyPressed (const juce::KeyPress& k)
                 const int note = base + off;
                 if (note > 127) return true;
                 heldKeys[c] = { note, -1 };
+                if (k.getModifiers().isShiftDown() && onShiftNote) onShiftNote();
                 proc.uiNoteOn (note, -1, 100.0f / 127.0f);
                 return true;
             }
@@ -224,6 +241,7 @@ bool Keyboard3::keyPressed (const juce::KeyPress& k)
                 const int note = base + kWhitePc[i] + (k.getModifiers().isShiftDown() && i != 2 && i != 6 ? 1 : 0);
                 if (note > 127) return true;
                 heldKeys[c] = { note, row };
+                if (k.getModifiers().isShiftDown() && onShiftNote) onShiftNote();
                 proc.uiNoteOn (note, row, 100.0f / 127.0f);
                 return true;
             }
@@ -284,6 +302,8 @@ void Keyboard3::pollSounding (juce::uint32 now)
             if (proc.keySounding (row, k)) until = was ? juce::jmax (until, nowMs + 1) : nowMs + 45;
             if (was != (until > nowMs)) changed = true;
         }
+    // a short click on a beat or a sequence waits for its step (2.0): its key glows until it sounds
+    if (const int w = proc.waitingKey(); w != waiting) { waiting = w; changed = true; }
     if (changed) repaint (juce::Rectangle<int> (0, (int) kStripH, getWidth(), getHeight() - (int) kStripH));
     const double t = juce::Time::getMillisecondCounterHiRes();
     for (int k = kLo; k <= kHi; ++k)
@@ -307,11 +327,8 @@ void Keyboard3::paint (juce::Graphics& g)
     const double paintStart = juce::Time::getMillisecondCounterHiRes();
     struct PaintTimer { DelayStats& st; double t0; ~PaintTimer() { const double d = juce::Time::getMillisecondCounterHiRes() - t0; st.paintSum += d; st.paintMax = juce::jmax (st.paintMax, d); ++st.paints; } } paintTimer { delayStats, paintStart };
     const bool mic = micro();
-    const float step = stepCents();
-    const float upC = proc.exactValue (svl::ROW_UP) * step, downC = proc.exactValue (svl::ROW_DOWN) * step;
-    auto cents = [] (float c) { return juce::String (c, std::abs (c - std::round (c)) < 0.05f ? 0 : 1); };
 
-    // row-state strip: pitch class + arrow + cents of the row it sits on
+    // row-state strip: pitch class + arrow of the row it sits on
     for (int pc = 0; pc < 12; ++pc)
     {
         const auto r = stripCell (pc).reduced (2.0f, 2.0f);
@@ -325,40 +342,31 @@ void Keyboard3::paint (juce::Graphics& g)
         const juce::String name (kPcNames[pc]);
         if (moved)
         {
-            const float tw = 48.0f, x0 = r.getCentreX() - tw * 0.5f;
-            g.drawText (name, juce::Rectangle<float> (x0, r.getY(), 16.0f, r.getHeight()), juce::Justification::centredRight, false);
-            drawArrow (g, { x0 + 24.0f, r.getCentreY() }, 8.0f, row == 2, Pal::gold);
-            g.setFont (heros (10.0f));
-            g.setColour (fg);
-            g.drawText (cents (row == 2 ? upC : downC), juce::Rectangle<float> (x0 + 31.0f, r.getY(), 30.0f, r.getHeight()), juce::Justification::centredLeft, false);
+            // the name and the row's arrow, no cent figure (owner 8 Dec)
+            const float tw = 30.0f, x0 = r.getCentreX() - tw * 0.5f;
+            g.drawText (name, juce::Rectangle<float> (x0, r.getY(), 18.0f, r.getHeight()), juce::Justification::centredRight, false);
+            drawArrow (g, { x0 + 25.0f, r.getCentreY() }, 8.0f, row == 2, Pal::gold);
         }
         else g.drawText (name, r, juce::Justification::centred, false);
     }
 
     // housing
     const auto all = juce::Rectangle<float> (0.0f, kStripH + 0.0f, (float) getWidth(), (float) getHeight() - kStripH);
-    g.setColour (juce::Colour (0xff0B0D0E)); g.fillRoundedRectangle (all, 5.0f);
+    g.setColour (juce::Colour (0xff141313)); g.fillRoundedRectangle (all, 5.0f);
 
     const int ksLo = juce::roundToInt (proc.exactValue (svl::KSW_LOW));
     const bool ksOn = mic && proc.exactValue (svl::KSW_MODE) > 0.5f;
     for (int row = 2; row >= 0; --row)
     {
         const auto m = manualRect (row);
-        // label column: the row and how far it is
-        const auto lab = juce::Rectangle<float> (0.0f, m.getY(), kLabelW, m.getHeight());
-        if (row == 1) { g.setColour (Pal::cream.withAlpha (0.7f)); g.fillRect (juce::Rectangle<float> (12.0f, 2.0f).withCentre (lab.getCentre().translated (0.0f, -6.0f))); }
-        else drawArrow (g, lab.getCentre().translated (0.0f, -6.0f), 10.0f, row == 2, Pal::gold);
-        g.setColour (Pal::cream.withAlpha (0.75f));
-        g.setFont (heros (8.6f));
-        g.drawText (row == 1 ? juce::String ("0") : cents (row == 2 ? upC : downC), lab.withTrimmedTop (lab.getHeight() * 0.5f).withHeight (14.0f),
-                    juce::Justification::centred, false);
+        // the left column holds the pitch bend strip (owner 8 Dec: no row arrows, no cent figures there)
 
         auto paintKey = [&] (int k)
         {
             const auto r = keyRect (row, k).reduced (0.6f, 0.0f);
             const bool black = isBlack (k);
             const bool active = mic ? rowOf (k % 12) == row : row == 1;
-            const bool held = proc.keyLit (row, k), sounds = shownSounding (row, k), on = held || sounds;
+            const bool held = proc.keyLit (row, k), sounds = shownSounding (row, k), on = held || sounds, waits = active && ! on && k == waiting;
             juce::Colour face = black ? juce::Colour (0xff121415) : juce::Colour (0xffF4F0E6);
             if (held) face = kLed;                                         // the key you hold
             else if (sounds) face = kLed.withMultipliedBrightness (0.62f); // a note the arp / sequencer / chord plays
@@ -371,7 +379,7 @@ void Keyboard3::paint (juce::Graphics& g)
             if (! black) { g.setColour (Pal::ground.withAlpha (0.55f)); g.drawVerticalLine ((int) r.getRight(), r.getY(), r.getBottom()); }
             if (! active)
             {
-                g.setColour (Pal::ground.withAlpha (black ? 0.35f : (mic ? 0.55f : 0.32f)));
+                g.setColour (juce::Colour (0xff1d1c1b).withAlpha (black ? 0.35f : (mic ? 0.62f : 0.56f)));
                 g.fillRoundedRectangle (r.withTrimmedTop (-2.0f), 2.0f);
             }
             else if (mic && row != 1)
@@ -379,6 +387,12 @@ void Keyboard3::paint (juce::Graphics& g)
                 g.setColour (Pal::gold);
                 g.fillRect (r.withTop (r.getBottom() - (black ? 3.0f : 4.0f)).reduced (black ? 1.0f : 2.0f, 0.0f));
                 drawArrow (g, { r.getCentreX(), r.getBottom() - (black ? 9.0f : 11.0f) }, black ? 6.0f : 7.0f, row == 2, black ? Pal::cream : Pal::ink);
+            }
+            if (waits)
+            {   // clicked, not yet heard: the green light around the key and a breath of it on the face
+                const auto w = r.withTrimmedTop (-2.0f);
+                g.setColour (kLed.withAlpha (black ? 0.30f : 0.22f)); g.fillRoundedRectangle (w, 2.0f);
+                g.setColour (kLed.withMultipliedBrightness (black ? 1.0f : 0.8f)); g.drawRoundedRectangle (w.reduced (1.0f), 2.0f, 2.0f);
             }
             if (row == 1 && ksOn && k >= ksLo && k < ksLo + 24)
             {   // keyswitch keys: first octave = to low, second = to high; they never sound
@@ -395,5 +409,156 @@ void Keyboard3::paint (juce::Graphics& g)
         for (int k = kLo; k <= kHi; ++k) if (! isBlack (k)) paintKey (k);
         for (int k = kLo; k <= kHi; ++k) if (isBlack (k)) paintKey (k);
     }
+}
+//==============================================================================
+BendStrip::BendStrip (JingFangProcessor& p) : proc (p)
+{
+}
+
+juce::String BendStrip::hoverText (juce::Point<int> at) const
+{
+    if (modeRect().contains (at.toFloat())) return stepMode() ? "BENDER  STEP: bends to the next key; a click: by BEND's semitones" : "BENDER  SEMI: bends by BEND's semitones; a click: to the next key";
+    return "BENDER: left and right bend the held notes, forward adds vibrato";
+}
+
+bool BendStrip::stepMode() const { return proc.exactValue (svl::V_BEND_MODE) > 0.5f; }
+
+juce::Rectangle<float> BendStrip::modeRect() const { return getLocalBounds().toFloat().removeFromBottom (14.0f); }
+
+// The lever is one picture for every position it can be in: 31 from left to right (15 = the middle) by 7 forward, a unit modelled after Roland's own lever
+// (no brand) and rendered by tools/panel_v5/bender/bender3d.py. bender.pack (pack.py beside it) holds them as small picture files behind a table;
+// only those that were on the screen lately are unpacked.
+namespace
+{
+constexpr float kUnitW = 74.0f, kUnitH = 96.0f;                    // the unit's picture on the panel
+constexpr float kArcY = 64.0f, kArcR = 49.0f, kArcDeg = 30.0f;     // the arc over it: its centre, radius and end
+constexpr float kLampY = 75.0f;                                    // VIB and its lamp, on the shield in front of the lever
+
+const juce::Image& benderPicture (float bend, float forward)
+{
+    const auto* pack = reinterpret_cast<const char*> (BinaryData::bender_pack);
+    const auto word = [pack] (int byte) { return (int) juce::ByteOrder::littleEndianInt (pack + byte); };
+    const int bends = word (4), forwards = word (8);               // after the four letters "BNDR"
+    const int b = juce::jlimit (0, bends - 1, juce::roundToInt ((bend + 1.0f) * 0.5f * (float) (bends - 1)));
+    const int f = juce::jlimit (0, forwards - 1, juce::roundToInt (forward * (float) (forwards - 1)));
+    const int n = f * bends + b;
+    static std::map<int, juce::Image> seen;                        // message thread only
+    if (const auto it = seen.find (n); it != seen.end()) return it->second;
+    if (seen.size() > 32) seen.clear();
+    const int from = word (12 + 4 * n), to = word (16 + 4 * n);
+    return seen[n] = juce::ImageFileFormat::loadFrom (pack + from, (size_t) (to - from));
+}
+} // namespace
+juce::Rectangle<float> BendStrip::leverRect() const { return { 0.0f, 0.0f, kUnitW, kUnitH }; }
+juce::Point<float> BendStrip::pivot() const { return { kUnitW * 0.5f, kArcY }; }
+float BendStrip::travel() const { return 21.0f; }
+float BendStrip::reach() const { return 22.0f; }
+
+void BendStrip::send (float bend, float vib)
+{
+    uiVal = juce::jlimit (-1.0f, 1.0f, bend);
+    vib = juce::jlimit (0.0f, 1.0f, vib);
+    if (uiVal != shown || vib != vibShown) { shown = uiVal; vibShown = vib; repaint(); }
+    proc.uiSetBend (uiVal);
+    proc.uiSetVibrato (vibShown);
+}
+
+void BendStrip::setKeys (bool up, bool down, bool forward)
+{
+    if (! up) shiftBlocked = false;
+    keyUp = up && ! shiftBlocked; keyDown = down; keyFwd = forward;
+    if (! isTimerRunning()) startTimerHz (60);
+}
+
+void BendStrip::step (float ms)
+{
+    if (dragging) { stopTimer(); return; }
+    const float target = (keyUp ? 1.0f : 0.0f) - (keyDown ? 1.0f : 0.0f), vTarget = keyFwd ? 1.0f : 0.0f;
+    // to full in 150 ms, back to the centre in 100 ms (a hand on a lever, not a jump)
+    auto glide = [ms] (float v, float to) { const float r = ms / (to == 0.0f ? 100.0f : 150.0f); return v < to ? juce::jmin (to, v + r) : juce::jmax (to, v - r); };
+    const float b = glide (uiVal, target), v = glide (vibShown, vTarget);
+    send (b, v);
+    if (b == 0.0f && v == 0.0f && target == 0.0f && vTarget == 0.0f) stopTimer();
+}
+
+void BendStrip::advanceForTest (int ms) { for (int t = 0; t < ms; t += 16) step (16.0f); }
+
+void BendStrip::tick()
+{
+    const float m = proc.midiBendValue();
+    if (m != lastMidi)
+    {   // the MIDI wheel moved: show it (the wheel already reached the engine)
+        lastMidi = m;
+        if (! dragging && ! isTimerRunning()) { shown = m; uiVal = m; repaint(); }
+    }
+}
+
+void BendStrip::mouseDown (const juce::MouseEvent& e)
+{
+    if (modeRect().contains (e.position)) { modeClick = true; return; }
+    dragging = true; stopTimer();
+    dragStart = e.position; dragBend0 = uiVal; dragVib0 = vibShown;
+}
+
+void BendStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! dragging) return;
+    const auto d = e.position - dragStart;
+    send (dragBend0 + d.x / travel(), dragVib0 - d.y / reach());
+}
+
+void BendStrip::mouseUp (const juce::MouseEvent& e)
+{
+    if (modeClick)
+    {
+        modeClick = false;
+        if (modeRect().contains (e.position))
+            if (auto* prm = proc.apvts.getParameter ("voice.bend_mode"))
+            {
+                prm->beginChangeGesture(); prm->setValueNotifyingHost (stepMode() ? 0.0f : 1.0f); prm->endChangeGesture();
+                repaint();
+            }
+        return;
+    }
+    dragging = false;
+    startTimerHz (60);   // the spring
+}
+
+void BendStrip::paint (juce::Graphics& g)
+{
+    // the lever's unit is set into the panel and seen from above, like the knobs and keys around it (owner 22 Dec: "doğru düzgün
+    // bir kol yap buna", then "gövdesi siyah kafası yeşil olsun"). The light is the knobs': an arc over the lever from the centre to where it leans, and a
+    // VIB lamp on the shield in front of it.
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (benderPicture (shown, vibShown), leverRect(), juce::RectanglePlacement::stretchToFit);
+    }
+    const auto pv = pivot();
+    {   // the arc
+        const float maxA = juce::degreesToRadians (kArcDeg), ang = shown * maxA;
+        juce::Path track; track.addCentredArc (pv.x, pv.y, kArcR, kArcR, 0.0f, -maxA, maxA, true);
+        g.setColour (juce::Colour (0xff1d2a22)); g.strokePath (track, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (std::abs (shown) > 0.002f)
+        {
+            juce::Path lit; lit.addCentredArc (pv.x, pv.y, kArcR, kArcR, 0.0f, juce::jmin (0.0f, ang), juce::jmax (0.0f, ang), true);
+            g.setColour (kLed.withAlpha (0.22f)); g.strokePath (lit, juce::PathStrokeType (10.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (kLed); g.strokePath (lit, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        g.setColour (Pal::cream.withAlpha (0.55f));
+        g.fillRect (juce::Rectangle<float> (1.0f, 4.0f).withCentre ({ pv.x, pv.y - kArcR - 5.0f }));
+        drawArrow (g, pv.getPointOnCircumference (kArcR + 1.0f, -maxA - 0.14f), 4.5f, false, Pal::gold);
+        drawArrow (g, pv.getPointOnCircumference (kArcR + 1.0f, maxA + 0.14f), 4.5f, true, Pal::gold);
+    }
+    // the vibrato lamp
+    const auto lamp = juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ pv.x + 8.0f, kLampY });
+    if (vibShown > 0.002f) { g.setColour (kLed.withAlpha (0.3f * vibShown)); g.fillEllipse (lamp.expanded (4.0f)); }
+    g.setColour (vibShown > 0.002f ? kLed.withAlpha (0.35f + 0.65f * vibShown) : juce::Colour (0xff1d2a22)); g.fillEllipse (lamp);
+    g.setColour (Pal::cream.withAlpha (0.6f)); g.setFont (heros (7.0f, true));
+    g.drawText ("VIB", juce::Rectangle<float> (24.0f, 8.0f).withCentre ({ lamp.getCentreX() - 19.0f, lamp.getCentreY() }), juce::Justification::centredRight, false);
+    // the mode label (click: STEP / SEMI)
+    g.setColour (Pal::cream.withAlpha (0.8f));
+    g.setFont (heros (8.4f, true));
+    g.drawText (stepMode() ? "STEP" : "SEMI", modeRect(), juce::Justification::centred, false);
 }
 } // namespace jfui

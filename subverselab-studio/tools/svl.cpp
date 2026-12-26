@@ -671,6 +671,99 @@ static int selftest (const std::string& outDir)
         }
         R.line ("%s", lineKs.c_str());
         R.check (worstKs < 5, "string pitch within 5 cents (keys 40..88)");
+
+        // FARABI wind and bowed voices: every measured profile, flutter 0, whole keys and 53-step fractions; then the extremes
+        double worstW = 0; bool finiteW = true, sameW = true;
+        for (int kind = 0; kind < 2; ++kind)
+        for (int pr = 0; pr < (kind ? svl::kNumBowProfiles : svl::kNumWindProfiles); ++pr)
+        {
+            auto WP = [&] (svl::WindField f) { return kind ? svl::bowParam (0, f) : svl::windParam (0, f); };
+            svl::ParamSet w = initParams();
+            w[svl::oscParam (0, svl::O_TYPE)] = (float) (kind ? svl::OscType::bowed : svl::OscType::wind); w[svl::FLT_CUTOFF] = 20000; w[svl::AENV_S] = 1;
+            w[WP (svl::W_PROFILE)] = (float) pr; w[WP (svl::W_FLUTTER)] = 0;
+            std::string line = std::string (kind ? "  bowed " : "  wind ") + (kind ? svl::kBowProfileNames[pr] : svl::kWindProfileNames[pr]) + ":";
+            for (float k : { 48.0f, 57.0f + 13.0f * 12.0f / 53.0f, 64.0f, 69.0f + 22.0f * 12.0f / 53.0f, 81.0f })
+            {
+                const double expect = svl::pitchToHz (k), f = toneAt (w, k, expect, 0.3);
+                char b[64]; std::snprintf (b, sizeof b, " %.3f: %+.3f ct", (double) k, cents (f, expect)); line += b;
+                worstW = std::max (worstW, std::fabs (cents (f, expect)));
+            }
+            R.line ("%s", line.c_str());
+            // breath 4, chiff 1, flutter 20, a high and a low note: finite; block 7 and block 512 bit-identical
+            w[WP (svl::W_BREATH)] = 4; w[WP (svl::W_CHIFF)] = 1; w[WP (svl::W_FLUTTER)] = 20;
+            RenderOpts o1; o1.tail = 0.3; RenderOpts o2 = o1; o2.block = 7;
+            const std::vector<Note> nn = { { 30, 127, 0.0, 0.6 }, { 108, 127, 0.1, 0.6 }, { 69.4528f, 90, 0.3, 0.5 } };
+            auto a = render (w, nn, o1), b = render (w, nn, o2);
+            for (float v : a.l) finiteW &= std::isfinite (v);
+            sameW &= a.l.size() == b.l.size() && std::memcmp (a.l.data(), b.l.data(), a.l.size() * sizeof (float)) == 0;
+        }
+        R.check (worstW < 0.5, "wind + bowed pitch within 0.5 cent (every profile, keys and 53-step fractions, flutter 0)");
+        R.check (finiteW, "wind + bowed at noise 4 / burst 1 / flutter 20, keys 30 and 108: every sample finite");
+        R.check (sameW, "wind + bowed: block 7 and block 512 render bit-identical");
+
+        // FARABI plucked voice (bağlama, ud): partial 1 sits on the pitch; one string (course 0) and the measured course
+        // (main string on the pitch, the others beating around it); whole keys and 53-step fractions
+        double worstP1 = 0, worstPc = 0; bool finiteP = true, sameP = true, decays = true;
+        for (int pr = 0; pr < svl::kNumPluckProfiles; ++pr)
+        {
+            svl::ParamSet w = initParams();
+            w[svl::oscParam (0, svl::O_TYPE)] = (float) svl::OscType::plucked; w[svl::FLT_CUTOFF] = 20000; w[svl::AENV_S] = 1;
+            w[svl::pluckParam (0, svl::PL_PROFILE)] = (float) pr; w[svl::pluckParam (0, svl::PL_PICK)] = 0;
+            std::string line = std::string ("  plucked ") + svl::kPluckProfileNames[pr] + ":";
+            for (int course = 0; course < 2; ++course)
+            {
+                w[svl::pluckParam (0, svl::PL_COURSE)] = (float) course;
+                line += course ? " | course 1:" : " course 0:";
+                for (float k : { 45.0f, 57.0f + 13.0f * 12.0f / 53.0f, 60.0f + 8.0f * 12.0f / 53.0f, 69.0f + 22.0f * 12.0f / 53.0f, 76.0f })
+                {
+                    // one string: FFT peak. A course is a beating pair (or triple) a few cents apart that no 0.7 s FFT
+                    // resolves: its merged peak reads the beat phase, not the pitch. So the course is read the way the ear
+                    // averages it: the phase of partial 1 (boxcar over 20 periods) advanced across whole beat periods.
+                    const double expect = svl::pitchToHz (k);
+                    double f = 0;
+                    if (course == 0) f = toneAt (w, k, expect, 0.3);
+                    else
+                    {
+                        const double beatHz = expect * (std::exp2 (svl::kPluckProfiles[pr].courseCt / 1200.0) - 1.0);
+                        const double span = std::ceil (1.0 * beatHz) / beatHz;                 // whole beats, at least 1 s
+                        RenderOpts o; o.tail = 0.0;
+                        auto s = render (w, { { k, 100, 0.0, 0.5 + span + 0.2 } }, o);
+                        auto phaseAt = [&] (double t)
+                        {
+                            const size_t a = (size_t) std::lround (t * SR), n = (size_t) std::lround (20.0 * SR / expect);
+                            double re = 0, im = 0;
+                            for (size_t i = 0; i < n; ++i) { const double ph = 2 * svl::kPi * expect * (double) (a + i) / SR; re += s.l[a + i] * std::cos (ph); im -= s.l[a + i] * std::sin (ph); }
+                            return std::atan2 (im, re);
+                        };
+                        double dph = phaseAt (0.3 + span) - phaseAt (0.3);
+                        dph = std::remainder (dph, 2 * svl::kPi);
+                        f = expect + dph / (2 * svl::kPi * span);
+                    }
+                    char b[64]; std::snprintf (b, sizeof b, " %.3f: %+.3f ct", (double) k, cents (f, expect)); line += b;
+                    (course ? worstPc : worstP1) = std::max (course ? worstPc : worstP1, std::fabs (cents (f, expect)));
+                }
+            }
+            R.line ("%s", line.c_str());
+            {   // a held note decays by itself (the string rings down): the last 0.2 s of a 3 s note under the first 0.2 s
+                RenderOpts o; o.tail = 0.0;
+                auto s = render (w, { { 57.0f, 100, 0.0, 3.0 } }, o);
+                auto rms = [&] (size_t a, size_t n) { double e = 0; for (size_t i = a; i < a + n && i < s.l.size(); ++i) e += (double) s.l[i] * s.l[i]; return std::sqrt (e / (double) n); };
+                const size_t n = (size_t) (0.2 * SR);
+                decays &= rms ((size_t) (2.7 * SR), n) < 0.5 * rms ((size_t) (0.02 * SR), n);
+            }
+            w[svl::pluckParam (0, svl::PL_PICK)] = 4; w[svl::pluckParam (0, svl::PL_COURSE)] = 4;
+            w[svl::pluckParam (0, svl::PL_DECAY)] = 4; w[svl::pluckParam (0, svl::PL_BODY)] = 2;
+            RenderOpts o1; o1.tail = 0.3; RenderOpts o2 = o1; o2.block = 7;
+            const std::vector<Note> nn = { { 30, 127, 0.0, 0.6 }, { 108, 127, 0.1, 0.6 }, { 69.4528f, 90, 0.3, 0.5 }, { 69.4528f, 90, 0.5, 0.5 } };
+            auto a = render (w, nn, o1), b = render (w, nn, o2);
+            for (float v : a.l) finiteP &= std::isfinite (v) && std::fabs (v) < 8.0f;
+            sameP &= a.l.size() == b.l.size() && std::memcmp (a.l.data(), b.l.data(), a.l.size() * sizeof (float)) == 0;
+        }
+        R.check (worstP1 < 0.5, "plucked pitch within 0.5 cent with one string (every profile, keys and 53-step fractions)");
+        R.check (worstPc < 1.0, "plucked pitch within 1 cent with the measured course (main string on the pitch; read over whole beat periods)");
+        R.check (decays, "plucked: a held note rings down (last 0.2 s of 3 s under half the first)");
+        R.check (finiteP, "plucked at pick 4 / course 4 / decay 4 / body 2, keys 30 and 108, re-pluck: every sample finite and < 8");
+        R.check (sameP, "plucked: block 7 and block 512 render bit-identical");
     }
 
     // 8b. tuning map: normal / micro, every grid, keyswitches, reference
@@ -1694,6 +1787,88 @@ static int selftest (const std::string& outDir)
                     " kick to -60 dB: %ld samples, decay x2: %ld", pn, pa, pm, hl, hr, d6, t1, t2);
             R.check (pa > pn + 1 && pm < -200 && hr < hl - 60 && std::fabs (d6 + 6) < 0.05 && t2 > t1 * 3 / 2, "accent, mute, pan, level and decay as set");
         }
+        // 3d. wires layer (engine training step 4): level 0 = off (the other wires settings change nothing, no random draws);
+        //     on, it adds energy above its high-pass and leaves the low end alone; its own decay sets how fast it goes
+        {
+            svl::ParamSet sn = presetParams ("presets/Drums - Snare/Boom Bap Snare.xml");
+            sn[svl::findParam ("fx.reverb.mix")] = 0;   // dry: the reverb would smear the wires' own decay
+            RenderOpts ro; ro.tail = 0.4;
+            const std::vector<Note> hit { { 60, 100, 0.0, 0.05 } };
+            auto rd = [&] (const svl::ParamSet& p) { return render (p, hit, ro).l; };
+            const Buf off = rd (sn);
+            svl::ParamSet moved = sn; moved[svl::WIRES_HP] = 7000; moved[svl::WIRES_LP] = 3000; moved[svl::WIRES_DECAY] = 1.5f;
+            const Buf off2 = rd (moved);
+            long same = 0; for (size_t i = 0; i < off.size() && i < off2.size(); ++i) same += off[i] != off2[i];
+            svl::ParamSet on = sn; on[svl::WIRES_LEVEL] = 1.0f; on[svl::WIRES_HP] = 4000; on[svl::WIRES_LP] = 9000; on[svl::WIRES_DECAY] = 0.1f;
+            const Buf w = rd (on);
+            auto energy = [] (const Buf& x, int mode, size_t a, size_t b)   // mode 0: low (64-sample box, < ~700 Hz), 1: high (2nd difference)
+            {
+                double e = 0, acc = 0;
+                for (size_t i = 2; i < b && i < x.size(); ++i)
+                {
+                    acc += x[i] - (i >= 64 ? x[i - 64] : 0.0f);
+                    const double v = mode == 0 ? acc / 64 : (double) x[i] - 2 * x[i - 1] + x[i - 2];
+                    if (i >= a) e += v * v;
+                }
+                return 10 * std::log10 (e + 1e-30);
+            };
+            const size_t n = 6615;   // first 150 ms
+            const double hiUp = energy (w, 1, 0, n) - energy (off, 1, 0, n), loDiff = std::fabs (energy (w, 0, 0, n) - energy (off, 0, 0, n));
+            auto tailDrop = [&] (float decay)
+            {
+                svl::ParamSet q = on; q[svl::WIRES_DECAY] = decay;
+                const Buf a = rd (q); Buf d (a.size()); for (size_t i = 0; i < a.size() && i < off.size(); ++i) d[i] = a[i] - off[i];
+                return energy (d, 1, 441, 1323) - energy (d, 1, 4410, 5292);   // 10-30 ms against 100-120 ms
+            };
+            const double dropShort = tailDrop (0.05f), dropLong = tailDrop (0.5f);
+            R.line ("  wires: level 0 with other settings moved: %ld samples differ; on: highs %+.1f dB, lows %.2f dB apart; wires decay 0.05 / 0.5 s: %.1f / %.1f dB down by 100 ms",
+                    same, hiUp, loDiff, dropShort, dropLong);
+            R.check (same == 0 && hiUp > 6.0 && loDiff < 1.0 && dropShort > dropLong + 15.0,
+                     "wires layer: off at level 0, adds only highs, follows its own decay");
+        }
+        // 3c. engine training: ghost hits, rolls, per-step notes, slides (no retrigger), all block-size independent
+        {
+            auto peakOf = [] (const Buf& x, long from, long to) { float m = 0; for (long i = from; i < to && i < (long) x.size(); ++i) m = std::max (m, std::fabs (x[(size_t) i])); return 20 * std::log10 (m + 1e-30); };
+            svl::ParamSet g = drumParams (3); g[svl::drumStepParam (1, 0)] = 1; g[svl::drumStepParam (1, 4)] = 3;   // snare normal, ghost
+            auto a = run (g, SR, 512);
+            const double pn = peakOf (a.l, 0, 5000), pg = peakOf (a.l, 22050, 27000);
+            const double step = SR * 60.0 / 120 / 4;   // a 16th at 120 BPM
+            auto rollGaps = [&] (int roll, int& count, double& worst)
+            {   // at 40 BPM (a 16th = 16538 samples), so the tight hat's hits do not overlap and every one is an onset
+                svl::ParamSet r = drumParams (3); r[svl::drumStepParam (3, 0)] = 1; r[svl::drumRollParam (3, 0)] = (float) roll;   // tight hat
+                const double st40 = SR * 60.0 / 40 / 4;
+                auto o = onsets (run (r, (long) (2 * st40 + 2000), 1, 40).l);
+                const double stepNow = st40;
+                static const double gap[5] = { 1, 0.5, 1.0 / 3, 0.25, 2.0 / 3 };
+                count = (int) o.size(); worst = 0;
+                for (size_t k = 1; k < o.size(); ++k) worst = std::max (worst, std::fabs ((double) (o[k] - o[0]) - (double) k * std::llround (gap[roll] * stepNow)));
+            };
+            int n2, n3, n4, nt; double w2, w3, w4, wt;
+            rollGaps (1, n2, w2); rollGaps (2, n3, w3); rollGaps (3, n4, w4); rollGaps (4, nt, wt);
+            // pitch: zero crossings of the low tom (track 6) 20..60 ms after its hit; note +12 doubles them
+            auto zc = [] (const Buf& x, long from, long to) { int c = 0; for (long i = from + 1; i < to; ++i) c += (x[(size_t) i - 1] < 0) != (x[(size_t) i] < 0); return c; };
+            svl::ParamSet t0 = drumParams (3); t0[svl::drumStepParam (5, 0)] = 1;
+            const int z0 = zc (run (t0, SR / 4, 512).l, 882, 2646);
+            t0[svl::drumNoteParam (5, 0)] = 12;
+            const int z12 = zc (run (t0, SR / 4, 512).l, 882, 2646);
+            // slide: tom on step 1, step 3 slides +7 (no new onset), against the same with a plain hit on step 3
+            svl::ParamSet sl = drumParams (3); sl[svl::drumTrackParam (5, svl::DT_DECAY)] = 4;
+            sl[svl::drumStepParam (5, 0)] = 1; sl[svl::drumStepParam (5, 2)] = 1; sl[svl::drumNoteParam (5, 2)] = 7; sl[svl::drumSlideParam (5, 2)] = 1;
+            const auto s512 = run (sl, SR / 2, 512), s1 = run (sl, SR / 2, 1);
+            long diff = 0; for (size_t i = 0; i < s512.l.size(); ++i) diff += s512.l[i] != s1.l[i];
+            const long at3 = (long) std::ceil (2 * step);
+            const double z1 = zc (s512.l, at3 - 1800, at3), z2 = zc (s512.l, at3 + 4000, at3 + 5800);
+            svl::ParamSet pl = sl; pl[svl::drumSlideParam (5, 2)] = 0;
+            const auto p512 = run (pl, SR / 2, 512);
+            // a retrigger restarts the envelope: the peak in the 20 ms after step 3 jumps over the 5 ms before it; a slide does not
+            const double jumpS = peakOf (s512.l, at3, at3 + 882) - peakOf (s512.l, at3 - 220, at3), jumpP = peakOf (p512.l, at3, at3 + 882) - peakOf (p512.l, at3 - 220, at3);
+            R.line ("  ghost %.1f dB under the normal hit; rolls x2 / x3 / x4 / triplet: %d / %d / %d / %d hits, worst %.0f / %.0f / %.0f / %.0f samples off;"
+                    " tom zero crossings note 0 / +12: %d / %d; step 3 level jump slide %+.1f dB / plain hit %+.1f dB, crossings before / after the slide %.0f / %.0f (+7 st = x%.2f), blocks 512 vs 1: %ld differ",
+                    pn - pg, n2, n3, n4, nt, w2, w3, w4, wt, z0, z12, jumpS, jumpP, z1, z2, std::pow (2.0, 7.0 / 12), diff);
+            R.check (std::fabs (pn - pg - 6.0) < 2.0 && n2 == 2 && n3 == 3 && n4 == 4 && nt == 3 && std::max ({ w2, w3, w4, wt }) <= 1 && std::abs (z12 - 2 * z0) <= 2 + z0 / 10
+                     && jumpS < 1.0 && jumpP > 3.0 && z2 > z1 * 1.3 && diff == 0,
+                     "ghost hits quieter, rolls on their sub-grid, step notes move the pitch, a slide glides without a retrigger, block-size independent");
+        }
         // 3b. drums.mode hold: nothing without a key; the first key starts at step 1 and does not play the synth; the pattern
         //     stops with the last key; a key back within a bar keeps the bar position
         {
@@ -2111,6 +2286,7 @@ int main (int argc, char** argv)
         if (a.count ("--tempo")) o.tempo = std::stod (a["--tempo"]);
         if (a.count ("--length")) o.minLen = std::stod (a["--length"]);   // FX tails: render on until silent
         svl::Engine e;
+        if (a.count ("--every-press")) e.setEveryPress (std::stoi (a["--every-press"]) != 0);   // 1: as the plug-in plays (a short press waits for its step)
         if (pr.params[svl::DRUMS_ON] > 0.5f) applyKit (e, pr);
         auto s = render (pr.params, notes, o, &e);
         const long clipped = writeWav24 (a["--out"], s, o.sr);

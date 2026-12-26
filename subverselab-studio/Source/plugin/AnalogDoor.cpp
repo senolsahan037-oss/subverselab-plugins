@@ -7,6 +7,7 @@ namespace jfui
 namespace
 {
 /** a sequencer step's own parameter ("seq.s7.note"), not a unit setting such as "seq.swing" */
+int plainIndexOf (juce::RangedAudioParameter* p) { return p == nullptr ? 0 : juce::roundToInt (p->convertFrom0to1 (p->getValue())); }
 bool isStepId (const juce::String& id) { return id.startsWith ("seq.s") && id.length() > 5 && juce::CharacterFunctions::isDigit (id[5]); }
 /** the CLIP key: drag it onto a DAW track = the pattern as a clip (and arms the PATTERN / MIDI switch, RU-8 rule 3);
     a click without a drag saves the clip to Music/JING FANG/MIDI */
@@ -48,7 +49,6 @@ AnalogDoor::AnalogDoor (JingFangProcessor& p, KnobMaker makeKnob, juce::Rectangl
         const auto id = k["id"].toString();
         if (! has (id)) continue;
         auto& kn = makeKnob (id, "", partBox (k["c"], (float) (double) k["d"]), this);
-        kn.setPrinted (true);
         ++knobCount;
         if (name == "seq" && isStepId (id)) stepCtl[id] = &kn;
         if (name == "seq" && id.endsWith (".vel"))
@@ -60,7 +60,6 @@ AnalogDoor::AnalogDoor (JingFangProcessor& p, KnobMaker makeKnob, juce::Rectangl
                 const auto lid = pre + (l == 1 ? "prob" : "ratchet");
                 if (! has (lid)) continue;
                 auto& lk = makeKnob (lid, "", kn.getBounds(), this);
-                lk.setPrinted (true);
                 lk.setVisible (false);
                 lanes[(size_t) l].push_back (&lk);
                 stepCtl[lid] = &lk;
@@ -97,6 +96,15 @@ AnalogDoor::AnalogDoor (JingFangProcessor& p, KnobMaker makeKnob, juce::Rectangl
         }
         const auto tail = id.fromLastOccurrenceOf (".s", false, false);
         keys.push_back ({ tail.getIntValue() - 1, k });
+        if (name == "drum" && has (id + ".roll"))
+        {   // 2.0 DRUM room: a lit pad; a press picks its track for the edit lane
+            k->rollP = proc.apvts.getParameter (id + ".roll");
+            k->noteP = proc.apvts.getParameter (id + ".note");
+            k->slideP = proc.apvts.getParameter (id + ".slide");
+            const int t = id.fromFirstOccurrenceOf ("drums.t", false, false).getIntValue() - 1;
+            pads.push_back ({ t, tail.getIntValue() - 1, k });
+            k->onPress = [this, t] { if (drumLane != nullptr) drumLane->setTrack (t); };
+        }
     }
     if (! keys.empty() || name == "seq")
         for (auto& l : list ("leds"))
@@ -109,7 +117,7 @@ AnalogDoor::AnalogDoor (JingFangProcessor& p, KnobMaker makeKnob, juce::Rectangl
     {
         const auto& r = k["rect"];
         auto* key = static_cast<PanelKey*> (add (new PanelKey (k["label"].toString()), { (int) r[0], (int) r[1], (int) r[2], (int) r[3] }));
-        key->fontPx = 10.0f;
+        key->fontPx = (int) r[3] > 40 ? 15.0f : 10.0f;              // 2.0 DRUM room: the big PLAY
         key->setTooltip (k["tip"].toString());
         if (k.hasProperty ("source"))
         {   // PATTERN / MIDI (daw.seq / daw.drums): the label says which plays; a dragged clip shows ARMED until its first note
@@ -138,7 +146,7 @@ AnalogDoor::AnalogDoor (JingFangProcessor& p, KnobMaker makeKnob, juce::Rectangl
             ck->onClick = [this, unit, ck]
             {
                 const auto f = jfclip::saveToMusic (proc, unit);
-                ck->setTooltip (f == juce::File() ? juce::String ("The clip could not be saved") : "Saved: " + f.getFullPathName());
+                ck->setTooltip (f == juce::File() ? juce::String ("CLIP: it could not be saved") : "CLIP: saved as " + f.getFileName());
             };
             continue;
         }
@@ -168,8 +176,7 @@ AnalogDoor::AnalogDoor (JingFangProcessor& p, KnobMaker makeKnob, juce::Rectangl
                 key->repaint();
             };
             if (! proc.isStandalone())
-                key->setTooltip (key->getTooltip().replace ("on its own clock (no key needed)",
-                                                            "as a preview while your host is stopped (no key needed); while the host plays, its notes drive it and PLAY follows the host"));
+                key->setTooltip ("PLAY: a preview while your host is stopped; a playing host drives it");
             playKeys.push_back (key);
             continue;
         }
@@ -196,7 +203,7 @@ AnalogDoor::AnalogDoor (JingFangProcessor& p, KnobMaker makeKnob, juce::Rectangl
         auto* k = static_cast<ValueKnob*> (add (new ValueKnob(), partBox (t["c"], (float) (double) t["d"])));
         k->lo = 40; k->hi = 240; k->def = 120; k->value = proc.userTempo();
         k->onChange = [this] (float v) { proc.setUserBpm (std::round (v)); };
-        k->setTooltip ("Tempo in BPM (the host's tempo when it has one). Double-click: 120");
+        k->setTooltip ("TEMPO: beats per minute; the host's own when it has one");
         tempoKnobs.push_back ({ k, juce::Point<float> ((float) (double) t["c"][0], (float) (double) t["c"][1] + (float) (double) t["d"] * 0.5f + 11.0f) });
     }
     for (auto& pk : list ("pickers"))
@@ -223,6 +230,14 @@ AnalogDoor::AnalogDoor (JingFangProcessor& p, KnobMaker makeKnob, juce::Rectangl
         auto* dg = new DrumGenBlock (proc, makeKnob);
         add (dg, { 342, 113, 804, 24 });
         drumGen = dg;
+    }
+    if (! pads.empty())
+    {   // 2.0 DRUM room: the edit lane in the space the closer rows freed (doors.json drum module 2 ends at 567)
+        auto* lane = new DrumEditLane (proc);
+        add (lane, { 8, 474, 1146, 88 });
+        drumLane = lane;
+        for (auto& c : owned)
+            if (auto* tp = dynamic_cast<TrackPicker*> (c.get())) tp->renderWave();
     }
     layoutDoor();
 }
@@ -280,14 +295,101 @@ void AnalogDoor::tick()
     // ---- 7: the track windows follow the kit (preset arrows, the DRUMS slot, a host restore)
     for (auto& c : owned)
         if (auto* tp = dynamic_cast<TrackPicker*> (c.get()))
-            if (const auto n = proc.drumTrackName (tp->track); n != tp->shown) { tp->shown = n; tp->repaint(); }
+            if (const auto n = proc.drumTrackName (tp->track); n != tp->shown) { tp->shown = n; if (drumLane != nullptr) tp->renderWave(); tp->repaint(); if (drumLane != nullptr) drumLane->repaint(); }
     if (genPanel != nullptr) genPanel->tick();
     if (drumGen != nullptr) drumGen->tick();
     const int s = stepNow ? stepNow() : -1;
+    if (! pads.empty())
+    {   // the pads redraw when a step's state, roll, pitch or slide changes (a roll of GENERATE, the lane, a preset)
+        int sig = 0;
+        for (auto& pd : pads)
+            sig = sig * 31 + pd.key->state() * 125 + plainIndexOf (pd.key->rollP) * 25 + plainIndexOf (pd.key->noteP) + 24 + plainIndexOf (pd.key->slideP) * 7;
+        if (sig != padSig) { padSig = sig; for (auto& pd : pads) pd.key->repaint(); repaint(); }
+        if (drumLane != nullptr)
+        {
+            drumLane->tick (s);
+            if (drumLane->track() != laneTrackShown) { laneTrackShown = drumLane->track(); repaint(); }
+        }
+    }
     if (s == lastStep) return;
+    if (! pads.empty()) { repaint (columnRect (lastStep)); repaint (columnRect (s)); }
     lastStep = s;
     for (auto& [i, l] : leds) { const bool lit = i == s; if (l->lit != lit) { l->lit = lit; l->repaint(); } }
     for (auto& [i, k] : keys) { const bool on = i == s; if (k->playing != on) { k->playing = on; k->repaint(); } }
+}
+
+//==============================================================================
+void roomGround (juce::Graphics& g, juce::Rectangle<float> b)
+{
+    juce::Path plate; plate.addRoundedRectangle (b, 6.0f);
+    g.setColour (Modern::bg); g.fillPath (plate);
+}
+
+void roomFrame (juce::Graphics& g, juce::Rectangle<float> b)
+{
+    g.setColour (juce::Colours::black.withAlpha (0.8f)); g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.2f);
+}
+
+void roomModule (juce::Graphics& g, juce::Rectangle<float> mr, const juce::String& title, bool rule)
+{
+    g.setColour (Modern::panel); g.fillRoundedRectangle (mr, 8.0f);
+    g.setColour (Modern::line); g.drawRoundedRectangle (mr.reduced (0.5f), 8.0f, 1.0f);
+    if (title.isNotEmpty()) roomPrint (g, title, mr.getX() + 14.0f, mr.getY() + 16.0f, RoomPrint::title, 12.5f, juce::Justification::left);
+    if (rule) { g.setColour (kLed.withAlpha (0.8f)); g.fillRect (mr.getX() + 14.0f, mr.getY() + 30.0f, 22.0f, 2.0f); }   // the room's one accent
+}
+
+void roomWell (juce::Graphics& g, juce::Rectangle<float> wr)
+{
+    g.setColour (Modern::well); g.fillRoundedRectangle (wr, 6.0f);
+    g.setColour (Modern::line); g.drawRoundedRectangle (wr.reduced (0.5f), 6.0f, 1.0f);
+}
+
+void roomPrint (juce::Graphics& g, const juce::String& text, float x, float y, RoomPrint kind, float size, juce::Justification j)
+{   // a module's title is the big spaced cream one; heads (columns, step numbers) are cream at label size, the rest are dim labels
+    const bool title = kind == RoomPrint::title;
+    g.setColour (title ? Pal::cream : (kind == RoomPrint::head ? Pal::cream.withAlpha (0.88f) : Modern::label.withAlpha (0.8f)));
+    g.setFont (heros (title ? size * 0.96f : size * 0.80f, true).withExtraKerningFactor (title ? 0.16f : 0.04f));
+    g.drawSingleLineText (text, juce::roundToInt (x), juce::roundToInt (y) + 4, j);
+}
+
+void drawModernRoom (juce::Graphics& g, const juce::String& name, juce::Rectangle<float> b)
+{   // JING FANG 2.0 room: warm graphite, flat modules with hairline borders, flat screens, the plate's printing drawn in code
+    const auto& D = doorsLayout()[juce::Identifier (name)];
+    auto rectOf = [] (const juce::var& r) { return juce::Rectangle<float> ((float) (double) r[0], (float) (double) r[1], (float) (double) r[2], (float) (double) r[3]); };
+    g.setColour (Modern::bg); g.fillRect (b);
+    if (auto* mods = D["modules"].getArray())
+        for (auto& m : *mods)
+        {
+            const auto mr = rectOf (m["rect"]);
+            bool rule = m["title"].toString().isNotEmpty();
+            // the thin green rule under the title is left out where a screen starts right under it
+            if (auto* ws = D["windows"].getArray(); ws != nullptr && rule)
+                for (auto& w : *ws)
+                    if (juce::Rectangle<float> (mr.getX() + 14.0f, mr.getY() + 30.0f, 22.0f, 2.0f).intersects (rectOf (w).translated (0.0f, -2.0f))) rule = false;
+            roomModule (g, mr, {}, rule);
+        }
+    if (auto* ws = D["windows"].getArray()) for (auto& w : *ws) roomWell (g, rectOf (w));
+    if (auto* rs = D["round_windows"].getArray())
+        for (auto& rw : *rs)
+        {
+            const float r = (float) (double) rw["r"];
+            const auto c = juce::Point<float> ((float) (double) rw["c"][0], (float) (double) rw["c"][1]);
+            g.setColour (Modern::well); g.fillEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (c));
+            g.setColour (Modern::line); g.drawEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (c).reduced (0.5f), 1.0f);
+        }
+    if (auto* pr = D["prints"].getArray())
+        for (auto& p : *pr)
+        {   // a module title is a print whose text names a module, or one marked as a title (DESTINATIONS, the second title of its module)
+            const bool gold = p["ink"].toString() == "gold", second = (bool) p["title"];
+            bool title = second;
+            if (gold)
+                if (auto* mods = D["modules"].getArray())
+                    for (auto& m : *mods) if (m["title"].toString() == p["text"].toString()) title = true;
+            if (second) { g.setColour (kLed.withAlpha (0.8f)); g.fillRect ((float) (double) p["x"], (float) (double) p["y"] + 14.0f, 22.0f, 2.0f); }
+            const auto al = p["align"].toString();
+            roomPrint (g, p["text"].toString(), (float) (double) p["x"], (float) (double) p["y"], title ? RoomPrint::title : (gold ? RoomPrint::head : RoomPrint::label),
+                       (float) (double) p["size"], al == "CENTER" ? juce::Justification::horizontallyCentred : (al == "RIGHT" ? juce::Justification::right : juce::Justification::left));
+        }
 }
 
 void AnalogDoor::paint (juce::Graphics& g)
@@ -296,12 +398,11 @@ void AnalogDoor::paint (juce::Graphics& g)
     juce::Path clip; clip.addRoundedRectangle (b, 6.0f);
     g.saveState();
     g.reduceClipRegion (clip);
-    const auto& plate = doorPlate (name);
-    if (plate.isValid())
-    {
-        drawScaledCached (g, plate, b);
+    drawModernRoom (g, name, b);       // every room (owner 8 Dec: one language across the device)
+    if (! pads.empty() && lastStep >= 0)
+    {   // the playing column lit from the first row to the last
+        g.setColour (kLed.withAlpha (0.07f)); g.fillRoundedRectangle (columnRect (lastStep).toFloat(), 5.0f);
     }
-    else { g.setColour (juce::Colour (0xff121011)); g.fillRect (b); }
     g.restoreState();
     g.setColour (juce::Colours::black.withAlpha (0.8f)); g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.2f);
     for (auto& [k, at] : tempoKnobs)
@@ -320,10 +421,91 @@ void AnalogDoor::paint (juce::Graphics& g)
     }
 }
 
+juce::Rectangle<int> AnalogDoor::columnRect (int step) const
+{
+    juce::Rectangle<int> r;
+    for (auto& pd : pads) if (pd.step == step) r = r.isEmpty() ? pd.key->getBounds() : r.getUnion (pd.key->getBounds());
+    return r.expanded (2, 4);
+}
+
+void AnalogDoor::paintOverChildren (juce::Graphics& g)
+{
+    if (pads.empty()) return;
+    // a slide is a link into its step from the one before (the note glides there without a new hit)
+    g.setColour (kLed.withAlpha (0.9f));
+    for (auto& pd : pads)
+    {
+        if (pd.step == 0 || pd.key->slideP == nullptr || pd.key->slideP->getValue() < 0.5f) continue;
+        for (auto& q : pads)
+            if (q.track == pd.track && q.step == pd.step - 1)
+            {
+                const auto a = q.key->getBounds().toFloat(), c = pd.key->getBounds().toFloat();
+                const float y = c.getCentreY(), x0 = a.getRight() - a.getWidth() * 0.18f, x1 = c.getX() + c.getWidth() * 0.18f;
+                g.fillRoundedRectangle (x0, y - 1.5f, x1 - x0, 3.0f, 1.5f);
+                juce::Path ar; ar.addTriangle (x1 - 6.0f, y - 4.0f, x1 - 6.0f, y + 4.0f, x1 + 1.0f, y);
+                g.fillPath (ar);
+            }
+    }
+    if (drumLane != nullptr)
+        for (auto& c : owned)
+            if (auto* tp = dynamic_cast<TrackPicker*> (c.get()); tp != nullptr && tp->track == drumLane->track())
+            {   // the track the edit lane shows: a green mark beside its window
+                const auto r = tp->getBounds().toFloat();
+                g.setColour (kLed); g.fillRoundedRectangle (r.getX() - 8.0f, r.getY() + 5.0f, 3.0f, r.getHeight() - 10.0f, 1.5f);
+            }
+}
+
 //==============================================================================
+void AnalogDoor::TrackPicker::renderWave()
+{
+    // the sound once, offline: note 60 at velocity 0.7 held for its family's gate, as the drum machine plays it; 64 peak bins
+    wave.clear();
+    const auto full = proc.drumTrackName (track, true);
+    for (int i : proc.drumPresetIndices())
+    {
+        const auto& pe = proc.presetEntry (i);
+        if (pe.family + "/" + pe.name != full) continue;
+        svl::Preset d;
+        if (! svl::presetFromXml (pe.xml.toStdString(), d)) return;
+        constexpr double sr = 22050.0;
+        auto e = std::make_unique<svl::Engine>();
+        e->prepareTrack (sr);
+        e->setParams (d.params, true);
+        const int total = (int) (sr * 0.6), gate = (int) (sr * svl::drumGateSeconds (d.meta.family));
+        std::vector<float> l ((size_t) total), r ((size_t) total);
+        e->noteOn (60, 0.7f, 0);
+        for (int at = 0; at < total; at += 256)
+        {
+            const int n = juce::jmin (256, total - at);
+            if (at <= gate && gate < at + n) e->noteOff (60, gate - at);
+            e->process (l.data() + at, r.data() + at, n);
+        }
+        constexpr int bins = 64;
+        wave.assign (bins, 0.0f);
+        float mx = 1.0e-6f;
+        for (int b = 0; b < bins; ++b)
+        {
+            for (int k = b * total / bins; k < (b + 1) * total / bins; ++k) wave[(size_t) b] = std::fmax (wave[(size_t) b], std::fabs (l[(size_t) k]) + std::fabs (r[(size_t) k]));
+            mx = std::fmax (mx, wave[(size_t) b]);
+        }
+        for (auto& w : wave) w /= mx;
+        return;
+    }
+}
+
 void AnalogDoor::TrackPicker::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
+    if (! wave.empty())
+    {   // the sound's shape, faint, behind the name
+        juce::Path p;
+        const float x0 = 4.0f, w = b.getWidth() - 22.0f, mid = b.getCentreY(), h = b.getHeight() * 0.42f;
+        p.startNewSubPath (x0, mid);
+        for (size_t i = 0; i < wave.size(); ++i) p.lineTo (x0 + w * (float) i / (float) (wave.size() - 1), mid - h * wave[i]);
+        for (size_t i = wave.size(); i-- > 0;) p.lineTo (x0 + w * (float) i / (float) (wave.size() - 1), mid + h * wave[i]);
+        p.closeSubPath();
+        g.setColour (kLed.withAlpha (0.16f)); g.fillPath (p);
+    }
     const auto n = proc.drumTrackName (track);
     g.setColour (n.isEmpty() ? kKeyTextDim : kLed);
     g.setFont (heros (10.5f, true));
@@ -336,6 +518,13 @@ void AnalogDoor::TrackPicker::paint (juce::Graphics& g)
 void AnalogDoor::TrackPicker::mouseUp (const juce::MouseEvent& e)
 {
     if (! contains (e.getPosition())) return;
+    juce::Component::SafePointer<TrackPicker> self (this);
+    list().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                          [self] (int r) { if (self != nullptr && r > 0) { self->proc.setDrumTrack (self->track, r - 1); self->repaint(); } });
+}
+
+juce::PopupMenu AnalogDoor::TrackPicker::list() const
+{
     juce::PopupMenu menu;
     const auto idx = proc.drumPresetIndices();
     juce::String fam;
@@ -347,8 +536,7 @@ void AnalogDoor::TrackPicker::mouseUp (const juce::MouseEvent& e)
         sub.addItem (i + 1, pe.name, true, pe.family + "/" + pe.name == proc.drumTrackName (track, true));
     }
     if (fam.isNotEmpty()) menu.addSubMenu (fam.fromFirstOccurrenceOf ("Drums - ", false, false), sub);
-    juce::Component::SafePointer<TrackPicker> self (this);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
-                        [self] (int r) { if (self != nullptr && r > 0) { self->proc.setDrumTrack (self->track, r - 1); self->repaint(); } });
+    graphite (menu);
+    return menu;
 }
 } // namespace jfui

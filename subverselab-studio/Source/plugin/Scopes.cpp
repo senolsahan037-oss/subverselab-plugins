@@ -13,14 +13,19 @@ float curveShape (float p, float c)   // the engine's envelope curve (SvlDsp.h)
     return (std::exp (kk * p) - 1.0f) / (std::exp (kk) - 1.0f);
 }
 
-void glass (juce::Graphics& g, juce::Rectangle<float> r)
+} // namespace
+
+void scopeGlass (juce::Graphics& g, juce::Rectangle<float> r, bool grid)
 {
     g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r.translated (0.0f, 1.0f).expanded (1.0f), 4.0f);
     juce::ColourGradient gl (juce::Colour (0xff0A1F12), r.getX(), r.getY(), juce::Colour (0xff020804), r.getX(), r.getBottom(), false);   // dark green-tinted glass
     g.setGradientFill (gl); g.fillRoundedRectangle (r, 3.5f);
-    g.setColour (kLed.withAlpha (0.07f));
-    for (int i = 1; i < 8; ++i) g.drawVerticalLine (juce::roundToInt (r.getX() + r.getWidth() * (float) i / 8.0f), r.getY() + 2.0f, r.getBottom() - 2.0f);
-    g.drawHorizontalLine (juce::roundToInt (r.getCentreY()), r.getX() + 2.0f, r.getRight() - 2.0f);
+    if (grid)
+    {
+        g.setColour (kLed.withAlpha (0.07f));
+        for (int i = 1; i < 8; ++i) g.drawVerticalLine (juce::roundToInt (r.getX() + r.getWidth() * (float) i / 8.0f), r.getY() + 2.0f, r.getBottom() - 2.0f);
+        g.drawHorizontalLine (juce::roundToInt (r.getCentreY()), r.getX() + 2.0f, r.getRight() - 2.0f);
+    }
     // depth (owner 17 Oct: "ekran derinliği yok"): the glass sits in a well — inner shadow from the top and the sides,
     // a lit lip along the bottom edge, a faint reflection over the upper half
     {
@@ -39,14 +44,13 @@ void glass (juce::Graphics& g, juce::Rectangle<float> r)
     g.setColour (juce::Colours::white.withAlpha (0.16f)); g.drawHorizontalLine (juce::roundToInt (r.getBottom() + 1.5f), r.getX() + 3.0f, r.getRight() - 3.0f);
 }
 
-void trace (juce::Graphics& g, const juce::Path& p, juce::Colour)
+void scopeTrace (juce::Graphics& g, const juce::Path& p)
 {
     const juce::Colour c = kLed;   // v3: every screen draws in the panel's green
     g.setColour (c.withAlpha (0.10f)); g.strokePath (p, juce::PathStrokeType (7.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));   // glow
     g.setColour (c.withAlpha (0.25f)); g.strokePath (p, juce::PathStrokeType (3.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.setColour (c); g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
-} // namespace
 
 float Scope::val (const juce::String& id) const
 {
@@ -68,7 +72,7 @@ void Scope::tick()
 void Scope::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced (1.0f);
-    glass (g, r);
+    scopeGlass (g, r);
     juce::Graphics::ScopedSaveState ss (g);
     g.reduceClipRegion (r.reduced (1.5f).toNearestInt());
     drawTrace (g, r.reduced (6.0f, 4.0f));
@@ -131,7 +135,7 @@ void OscScope::drawTrace (juce::Graphics& g, juce::Rectangle<float> a)
             const auto pt = juce::Point<float> (xAt (i), cy - y * amp * 0.85f);
             i == 0 ? path.startNewSubPath (pt) : path.lineTo (pt);
         }
-        trace (g, path, Pal::cream);
+        scopeTrace (g, path);
         return;
     }
     if (type == (int) svl::OscType::string)
@@ -146,7 +150,7 @@ void OscScope::drawTrace (juce::Graphics& g, juce::Rectangle<float> a)
             const auto pt = juce::Point<float> (xAt (i), cy - y * env * amp * 0.8f);
             i == 0 ? path.startNewSubPath (pt) : path.lineTo (pt);
         }
-        trace (g, path, Pal::cream);
+        scopeTrace (g, path);
         return;
     }
     // unison copies, faint behind the main trace
@@ -188,7 +192,7 @@ void OscScope::drawTrace (juce::Graphics& g, juce::Rectangle<float> a)
         const auto pt = juce::Point<float> (xAt (i), cy - shape (type, ph, pw) * amp);
         i == 0 ? path.startNewSubPath (pt) : path.lineTo (pt);
     }
-    trace (g, path, fmHere ? Pal::red.brighter (0.4f) : Pal::cream);
+    scopeTrace (g, path);
 }
 
 //==============================================================================
@@ -217,7 +221,7 @@ void EnvScope::drawTrace (juce::Graphics& g, juce::Rectangle<float> a)
     juce::Path fill (p);
     fill.lineTo (x4, Y (0)); fill.closeSubPath();
     g.setColour (kLed.withAlpha (0.12f)); g.fillPath (fill);
-    trace (g, p, Pal::gold);
+    scopeTrace (g, p);
     g.setColour (Pal::dim.withAlpha (0.45f));
     for (float x : { x1, x2, x3 }) g.drawVerticalLine (juce::roundToInt (x), a.getY(), a.getBottom());
     if (liveNow)
@@ -269,7 +273,7 @@ void FilterScope::drawTrace (juce::Graphics& g, juce::Rectangle<float> a)
     g.drawHorizontalLine (juce::roundToInt (juce::jmap (0.0f, dbBot, dbTop, a.getBottom(), a.getY())), a.getX(), a.getRight());
     juce::Path fill (p); fill.lineTo (a.getRight(), a.getBottom()); fill.lineTo (a.getX(), a.getBottom()); fill.closeSubPath();
     g.setColour (kLed.withAlpha (0.12f)); g.fillPath (fill);
-    trace (g, p, Pal::red.brighter (0.45f));
+    scopeTrace (g, p);
 }
 
 //==============================================================================
@@ -298,7 +302,7 @@ void PitchScope::drawTrace (juce::Graphics& g, juce::Rectangle<float> a)
         g.setColour (Pal::cream.withAlpha (0.25f + 0.5f * click));
         g.fillRect (juce::Rectangle<float> (a.getX(), a.getY() + a.getHeight() * (0.5f - 0.45f * click), cw, a.getHeight() * 0.9f * click));
     }
-    trace (g, p, Pal::gold);
+    scopeTrace (g, p);
 }
 
 //==============================================================================
@@ -337,6 +341,6 @@ void LfoScope::drawTrace (juce::Graphics& g, juce::Rectangle<float> a)
         const float x = a.getX() + a.getWidth() * t, yy = a.getCentreY() - y * a.getHeight() * 0.45f;
         i == 0 ? p.startNewSubPath (x, yy) : p.lineTo (x, yy);
     }
-    trace (g, p, Pal::red.brighter (0.4f));
+    scopeTrace (g, p);
 }
 } // namespace jfui

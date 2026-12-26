@@ -43,26 +43,26 @@
    {
     "id": "arp.octaves",
     "c": [
-     580,
+     573,
      86
     ],
-    "d": 46
+    "d": 40
    },
    {
     "id": "arp.gate",
     "c": [
-     630,
+     622,
      86
     ],
-    "d": 46
+    "d": 40
    },
    {
     "id": "arp.swing",
     "c": [
-     680,
+     671,
      86
     ],
-    "d": 46
+    "d": 40
    },
    {
     "id": "seq.length",
@@ -1388,7 +1388,7 @@
      "free": 1,
      "hold": 0
     },
-    "tip": "Play the sequence on its own clock (no key needed); again: stop"
+    "tip": "PLAY: runs the pattern without a key; again: stop"
    },
    {
     "label": "PATTERN",
@@ -1402,7 +1402,7 @@
      "param": "daw.seq",
      "unit": 0
     },
-    "tip": "PATTERN: the arp and the sequence play. MIDI: only the notes from your DAW play (a dragged clip switches here by itself)"
+    "tip": "SOURCE: PATTERN plays the steps, MIDI only the notes your DAW sends"
    },
    {
     "label": "CLIP",
@@ -1413,7 +1413,7 @@
      24
     ],
     "clip": 0,
-    "tip": "Drag onto a DAW track: the sequence as a MIDI clip. Click: save it to Music/JING FANG/MIDI"
+    "tip": "CLIP: drag the pattern onto a DAW track as MIDI; a click saves it"
    },
    {
     "label": "CLEAR",
@@ -1537,7 +1537,7 @@
      "seq.s16.slide",
      "seq.s16.accent"
     ],
-    "tip": "Every step back to its default (right-click a step key: that step off)"
+    "tip": "CLEAR: empties the pattern"
    }
   ],
   "prints": [
@@ -1799,24 +1799,24 @@
    },
    {
     "text": "OCT",
-    "x": 580,
-    "y": 118.0,
+    "x": 573,
+    "y": 117,
     "size": 11.2,
     "ink": "ivory",
     "align": "CENTER"
    },
    {
     "text": "GATE",
-    "x": 630,
-    "y": 118.0,
+    "x": 622,
+    "y": 117,
     "size": 11.2,
     "ink": "ivory",
     "align": "CENTER"
    },
    {
     "text": "SWING",
-    "x": 680,
-    "y": 118.0,
+    "x": 671,
+    "y": 117,
     "size": 11.2,
     "ink": "ivory",
     "align": "CENTER"
@@ -2182,21 +2182,21 @@
   "windows": [
    [
     24,
-    34,
+    44,
     528,
-    92
+    82
    ],
    [
     24,
-    212,
+    222,
     528,
-    92
+    82
    ],
    [
     928,
-    34,
+    44,
     212,
-    519
+    509
    ],
    [
     592,
@@ -2379,15 +2379,15 @@
   "cards": [
    [
     24,
-    34,
+    44,
     528,
-    92
+    82
    ],
    [
     24,
-    212,
+    222,
     528,
-    92
+    82
    ]
   ],
   "card_keys": [
@@ -2402,9 +2402,9 @@
   ],
   "sounds": [
    928,
-   34,
+   44,
    212,
-   519
+   509
   ],
   "status": [
    592,
@@ -4267,7 +4267,7 @@
      "param": "daw.drums",
      "unit": 1
     },
-    "tip": "PATTERN: the beat plays. MIDI: only your DAW's notes 36..43 hit tracks 1..8 (a dragged clip switches here by itself)"
+    "tip": "SOURCE: PATTERN plays the beat, MIDI only the notes your DAW sends"
    },
    {
     "label": "CLIP",
@@ -4278,7 +4278,7 @@
      24
     ],
     "clip": 1,
-    "tip": "Drag onto a DAW track: the beat as a MIDI clip (tracks 1..8 = notes 36..43). Click: save it to Music/JING FANG/MIDI"
+    "tip": "CLIP: drag the beat onto a DAW track as MIDI; a click saves it"
    },
    {
     "label": "PLAY",
@@ -4294,7 +4294,7 @@
      "free": 1,
      "hold": 0
     },
-    "tip": "Play the beat on its own clock (no key needed); again: stop"
+    "tip": "PLAY: runs the beat without a key; again: stop"
    },
    {
     "label": "CLEAR",
@@ -4434,7 +4434,7 @@
      "drums.t8.s15",
      "drums.t8.s16"
     ],
-    "tip": "Every step of every track off (right-click a step key: that step off)"
+    "tip": "CLEAR: switches every step of every track off"
    }
   ],
   "prints": [
@@ -5144,7 +5144,7 @@
     "id": "lfo1.retrigger",
     "c": [
      304,
-     26
+     32
     ],
     "d": 30,
     "positions": 2,
@@ -5155,7 +5155,7 @@
     "id": "lfo2.retrigger",
     "c": [
      304,
-     214
+     220
     ],
     "d": 30,
     "positions": 2,
@@ -5166,7 +5166,7 @@
     "id": "lfo3.retrigger",
     "c": [
      304,
-     402
+     408
     ],
     "d": 30,
     "positions": 2,
@@ -5198,7 +5198,7 @@
    {
     "text": "RETRIG",
     "x": 266,
-    "y": 21,
+    "y": 27,
     "size": 9.1,
     "ink": "ivory",
     "align": "CENTER"
@@ -5206,7 +5206,7 @@
    {
     "text": "FREE",
     "x": 266,
-    "y": 33,
+    "y": 39,
     "size": 9.1,
     "ink": "ivory",
     "align": "CENTER"
@@ -5246,7 +5246,7 @@
    {
     "text": "RETRIG",
     "x": 266,
-    "y": 209,
+    "y": 215,
     "size": 9.1,
     "ink": "ivory",
     "align": "CENTER"
@@ -5254,7 +5254,7 @@
    {
     "text": "FREE",
     "x": 266,
-    "y": 221,
+    "y": 227,
     "size": 9.1,
     "ink": "ivory",
     "align": "CENTER"
@@ -5294,7 +5294,7 @@
    {
     "text": "RETRIG",
     "x": 266,
-    "y": 397,
+    "y": 403,
     "size": 9.1,
     "ink": "ivory",
     "align": "CENTER"
@@ -5302,7 +5302,7 @@
    {
     "text": "FREE",
     "x": 266,
-    "y": 409,
+    "y": 415,
     "size": 9.1,
     "ink": "ivory",
     "align": "CENTER"
@@ -5335,9 +5335,10 @@
     "text": "DESTINATIONS",
     "x": 360,
     "y": 140,
-    "size": 14.7,
+    "size": 12.5,
     "ink": "gold",
-    "align": "LEFT"
+    "align": "LEFT",
+    "title": true
    },
    {
     "text": "LFO 1",

@@ -81,7 +81,7 @@ public:
         const double sw = seqOn ? p[SEQ_SWING] : p[ARP_SWING];
         if (len != stepLen || sw != swing) { stepLen = len; swing = sw; if (running) nextStep = firstStepAtOrAfter (beat()); }
         if (! latch) numLatched = 0;
-        if (wasActive && ! active()) { endAll(); running = false; }
+        if (wasActive && ! active()) { endAll(); running = false; dropWaiting(); }
         rebuild = true;
     }
 
@@ -109,10 +109,20 @@ public:
         else if (was && seqOn && seqFree && ! arpOn) { endAll(); running = false; }   // host stopped: a free sequence stops
     }
 
+    // Every press is heard (2.0, 22 Dec 2026, the same rule as FARABI's). A short key tap used to land on a rest of the pattern and
+    // stay silent. Off by default, so `svl render` and the presets sound as before; the plug-in switches it on in prepareToPlay.
+    //  - own clock, all keys up for a moment: the pattern starts at its first step that sounds, at once
+    //  - on a grid (the host plays, the drum machine runs, a quick repeat): a key let go before its step stays in until a step
+    //    has sounded with it; a step's probability never swallows the first hit of a press
+    void setEveryPress (bool b) { everyPress = b; }
+    /** the key that was pressed and has not sounded yet (the panel lets it glow); -1 = none */
+    int waitingKey() const { if (everyPress && active() && ! latch) for (int i = numHeld; --i >= 0;) if (! held[(size_t) i].heard) return held[(size_t) i].key; return -1; }
+
     // ---- keys (only while active())
     void keyOn (int id, int key, float pitch, float vel)
     {
         removeHeld (id);
+        if (everyPress && ! arpOn) dropWaiting();   // a sequence follows the last key: it takes over from one that was let go and still waits
         const bool fresh = numHeld == 0;
         if (numHeld < kMaxKeys) held[(size_t) numHeld++] = { id, key, pitch, vel, pressCount++ };
         if (latch)
@@ -123,7 +133,13 @@ public:
         rebuild = true;
         if (! running) startRunning();
     }
-    void keyOff (int id) { removeHeld (id); rebuild = true; }
+    void keyOff (int id)
+    {
+        if (everyPress && active() && ! latch && (! seqOn || anyStepOn()))   // a pattern with every step off has nothing to wait for
+            for (int i = 0; i < numHeld; ++i)
+                if (held[(size_t) i].id == id && ! held[(size_t) i].heard) { held[(size_t) i].up = true; held[(size_t) i].wait = 0; held[(size_t) i].upAt = now; return; }
+        removeHeld (id); rebuild = true;
+    }
     // PLAY while a host is stopped: a free sequence runs on the own clock until the host starts (then the host's grid) or stops
     void setPreview (bool on) { preview = on && hasHost && ! hostPlaying; if (! preview && running && seqFree && hasHost && ! hostPlaying) { endAll(); running = false; } }
     bool previewing() const { return preview; }
@@ -172,21 +188,24 @@ public:
 
     void advance (int n)
     {
-        clk += n;
+        clk += n; now += n;
         for (int i = 0; i < numOffs; ++i) offs[(size_t) i].left -= n;
     }
 
     // ---- inspection (tests, the panel)
     int currentStep() const { return running ? stepIndex (nextStep - 1) : -1; }
     bool isRunning() const { return running; }
+    /** the notes it makes come from the sequence alone (PLAY), not from the player's keys: SCORE never writes them (owner 20 Dec 2026) */
+    bool playsByItself() const { return seqOn && seqFree && ! (arpOn && setSize() > 0); }
     // the beat the own clock is at (a running unit's grid); the drum machine locks its start to it (owner 21 Oct: two PLAYs ran out of step)
     double beatNow() const { return beat(); }
     void setPeer (bool running, double beatOfPeer) { peerRunning = running; peerBeat = beatOfPeer; }
     int soundingNotes() const { return numOffs; }
+    uint32_t notesMade() const { return nextId; }   // how many notes the arp / seq has played since the start (tests)
 
 private:
     static constexpr int kMaxKeys = 32, kMaxList = kMaxKeys * 5 * 4, kMaxOffs = 160, kMaxQ = 96;
-    struct Key { int id = -1, key = -1; float pitch = 0, vel = 1; int64_t order = 0; };
+    struct Key { int id = -1, key = -1; float pitch = 0, vel = 1; int64_t order = 0; bool heard = false, up = false; int wait = 0; int64_t upAt = 0; };   // the last four: setEveryPress
     struct Step { bool on = true; int note = 0, row = 1; float vel = 0.8f, gate = 0.6f; bool slide = false, accent = false; float prob = 1; int ratchet = 1;
                  std::array<int, 3> chord {}; int numChord = 0; };   // chord: keys above the step's note (GENERATE), played with it
     // the step a grid position k plays (direction lane); random and the probability are hashes of k, so they never depend on
@@ -260,7 +279,7 @@ private:
             setBeat (peerBeat);
             nextStep = firstStepAtOrAfter (peerBeat);
         }
-        else if (stoppedBeat > -1.0e300 && beat() - stoppedBeat < 4.0)
+        else if (stoppedBeat > -1.0e300 && beat() - stoppedBeat < (everyPress ? std::min (stepLen, 0.2 * tempo / 60.0) : 4.0))
         {   // own clock, restarted within a bar of the last stop: keep the pattern's place in the bar (short, detached keys
             // still reach the off-beat steps), the step that began a moment ago plays late at once
             const double b = beat();
@@ -268,9 +287,48 @@ private:
             const double catchBeats = std::min (0.04 * tempo / 60.0, 0.25 * stepLen);
             nextStep = (k > 0 && b - onsetBeat (k - 1) < catchBeats) ? k - 1 : k;
         }
-        else { setBeat (0); nextStep = 0; }
+        else { nextStep = everyPress ? firstSoundingStep() : 0; setBeat (onsetBeat (nextStep)); }
         stoppedBeat = -1.0e301;
     }
+
+    bool anyStepOn() const { for (int s = 0; s < seqLen; ++s) if (steps[(size_t) s].on) return true; return false; }
+    // setEveryPress: the first step from the top that is on (a pattern that begins with a rest is heard at once)
+    int64_t firstSoundingStep() const
+    {
+        if (! seqOn) return 0;
+        for (int64_t k = 0; k < 4 * kSeqSteps; ++k) if (steps[(size_t) stepIndex (k)].on) return k;
+        return 0;
+    }
+    bool anyWaiting() const { if (everyPress && ! latch) for (int i = 0; i < numHeld; ++i) if (! held[(size_t) i].heard) return true; return false; }
+    // a step sounded with this key (all = every key in, a chord step): it has been heard, and goes if it was let go meanwhile
+    void heardKey (int id, bool all = false)
+    {
+        if (! everyPress) return;
+        int j = 0; const int was = numHeld;
+        for (int i = 0; i < was; ++i)
+        {
+            Key k = held[(size_t) i];
+            if (all || k.id == id) { k.heard = true; if (k.up) continue; }
+            held[(size_t) j++] = k;
+        }
+        numHeld = j; if (j != was) rebuild = true;
+    }
+    // a key let go before its step waits half a second at most, the newest of them until the next step that sounds: a tapped chord is
+    // heard whole, a fast run leaves no queue of notes behind the fingers. A pattern that never sounds gives up after a few rounds
+    void ageWaiting()
+    {
+        if (! everyPress) return;
+        const int limit = 2 * std::max (seqOn ? 2 * seqLen : 1, numList) + 4; int j = 0, newest = -1; const int was = numHeld;
+        for (int i = 0; i < was; ++i) if (held[(size_t) i].up) newest = i;
+        for (int i = 0; i < was; ++i)
+        {
+            Key k = held[(size_t) i];
+            if (k.up && ((i != newest && (double) (now - k.upAt) > 0.5 * sr) || ++k.wait > limit)) continue;
+            held[(size_t) j++] = k;
+        }
+        numHeld = j; if (j != was) rebuild = true;
+    }
+    void dropWaiting() { int j = 0; const int was = numHeld; for (int i = 0; i < was; ++i) if (! held[(size_t) i].up) held[(size_t) j++] = held[(size_t) i]; numHeld = j; if (j != was) rebuild = true; }
 
     void endAll() { for (int i = 0; i < numOffs; ++i) offs[(size_t) i].left = 0; numSubs = 0; }
 
@@ -339,6 +397,9 @@ private:
     {
         if (rebuild) buildList();
         if (numList == 0) return false;
+        if (everyPress && ! latch)      // a key tapped while others are held: it takes the next step, the walk goes on after it
+            for (int h = 0; h < numHeld; ++h)
+                if (held[(size_t) h].up && ! held[(size_t) h].heard) { out = held[(size_t) h]; octave = 0; return true; }
         int i;
         if (arpMode == 4) { rng = rng * 1664525u + 1013904223u; i = (int) ((rng >> 8) % (uint32_t) numList); }
         else i = (int) (arpPos++ % numList);
@@ -380,10 +441,11 @@ private:
         const int64_t k = nextStep++;
         const double dur = onsetBeat (k + 1) - onsetBeat (k);
         curDur = dur;
+        ageWaiting();
         if (seqOn)
         {
             const Step& st = steps[(size_t) stepIndex (k)];
-            if (! st.on || ! stepPlays (k, st.prob)) { slidePending = false; return; }
+            if (! st.on || ! (stepPlays (k, st.prob) || anyWaiting())) { slidePending = false; return; }
             const float addRow = st.row == 0 ? -rowDown : (st.row == 2 ? rowUp : 0.0f);
             const float velS = st.vel + (st.accent ? 0.25f : 0.0f);
             // RATCHET: r hits inside the step, each a gate's share of 1 / r of it (never tied, no slide)
@@ -402,6 +464,7 @@ private:
                 if (numSorted == 0) return;
                 const int o = (int) (chordCycle++ % arpOct);
                 for (int i = 0; i < numSorted; ++i) hit (exp[(size_t) sorted[(size_t) i]], st.note, addRow + 12.0f * (float) o, velS, false);
+                heardKey (-1, true);
                 return;
             }
             Key base; int oct = 0;
@@ -411,6 +474,7 @@ private:
             // a step with chord notes plays them with its note, the same row and velocity (a chord never slides)
             hit (base, st.note, addRow + 12.0f * (float) oct, velS, st.numChord > 0 ? false : st.slide);
             for (int c = 0; c < st.numChord; ++c) hit (base, st.note + st.chord[(size_t) c], addRow + 12.0f * (float) oct, velS, false);
+            heardKey (base.id);
             return;
         }
         if (arpMode == 5)
@@ -418,10 +482,11 @@ private:
             if (rebuild) buildList();
             const int o = (int) (chordCycle++ % arpOct);
             for (int i = 0; i < numSorted; ++i) { const Key& kk = exp[(size_t) sorted[(size_t) i]]; emitOn (kk, 0, 12.0f * (float) o, kk.vel, arpGate * dur, false); }
+            heardKey (-1, true);
             return;
         }
         Key key; int oct;
-        if (nextArp (key, oct)) emitOn (key, 0, 12.0f * (float) oct, key.vel, arpGate * dur, false);
+        if (nextArp (key, oct)) { emitOn (key, 0, 12.0f * (float) oct, key.vel, arpGate * dur, false); heardKey (key.id); }
     }
 
     double sr = 44100, tempo = 120, spb = 44100 * 0.5;
@@ -448,6 +513,7 @@ private:
     std::array<GenNote, kMaxQ> q {}; int qHead = 0, numQ = 0;
     int lastOnId = -1; uint32_t nextId = 0, rng = 0x5eed1234u;
     bool slidePending = false; double curDur = 0.25;
+    bool everyPress = false; int64_t now = 0;   // now: samples this unit has run, whatever the host's clock does
 };
 
 } // namespace svl
