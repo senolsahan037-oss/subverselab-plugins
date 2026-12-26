@@ -42,11 +42,15 @@ jobs:
           path: JING-FANG-windows.zip
 
       # The panel as Windows draws it, so the lettering can be checked without a Windows machine.
+      # pwsh, not bash: Git Bash turns a crash and a missing DLL into the same 127; $LASTEXITCODE keeps the NTSTATUS.
       - name: Panel snapshots
         continue-on-error: true
+        shell: pwsh
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/JING-FANG-windows-panel"
-          ./build/ui_snapshot_artefacts/Release/ui_snapshot.exe "$GITHUB_WORKSPACE/JING-FANG-windows-panel"
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE/JING-FANG-windows-panel" | Out-Null
+          & .\build\ui_snapshot_artefacts\Release\ui_snapshot.exe "$env:GITHUB_WORKSPACE/JING-FANG-windows-panel"
+          $c = $LASTEXITCODE; "ui_snapshot exit {0} (0x{1:X8})" -f $c, $c
+          exit $c
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -58,6 +62,16 @@ jobs:
       # After the uploads: the engine selftest (plain C++ svl tool). A failure makes the run red but the zip is already there.
       - name: svl selftest
         if: always()
+        shell: pwsh
         run: |
           cmake --build build --config Release --target svl --parallel
-          ./build/Release/svl.exe --selftest --out-dir ../jf-selftest
+          & .\build\Release\svl.exe --selftest --out-dir ..\jf-selftest
+          $c = $LASTEXITCODE; "svl exit {0} (0x{1:X8})" -f $c, $c
+          exit $c
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: JING-FANG-windows-selftest
+          path: jf-selftest/
