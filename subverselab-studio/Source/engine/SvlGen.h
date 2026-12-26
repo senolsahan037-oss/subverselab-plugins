@@ -377,7 +377,12 @@ inline SeqPattern makeSeq (Role role, const Scale& scIn, int rseed, int nseed, c
         {
             const char ch = form[sg % 4];
             const int L = (std::toupper (ch) - 'A') & 3;
-            if (! made[(size_t) L]) { motif[(size_t) L] = makeMotif (startChord (L == 0 ? nr.below (3) : (L == 1 ? 1 + nr.below (2) : 2 + L)), nr.chance (0.5) ? 1 : -1); made[(size_t) L] = true; }
+            if (! made[(size_t) L])
+            {   // one draw after the other: inside one call the compiler chooses the order (Windows drew the direction first and rolled other tunes; FARABI, 26 Dec)
+                const int startDeg = startChord (L == 0 ? nr.below (3) : (L == 1 ? 1 + nr.below (2) : 2 + L));
+                const int dir = nr.chance (0.5) ? 1 : -1;
+                motif[(size_t) L] = makeMotif (startDeg, dir); made[(size_t) L] = true;
+            }
             auto m = motif[(size_t) L];
             if (ch >= 'a' && ch <= 'z') { m[3] += nr.chance (0.5) ? 1 : -1; if (nr.chance (0.5)) m[2] += nr.chance (0.5) ? 1 : -2; }   // a variant: a new ending
             for (int i = 0; i < 4; ++i) { const int p = sg * 4 + i; if (p < len) degAt[(size_t) p] = m[(size_t) i]; }
