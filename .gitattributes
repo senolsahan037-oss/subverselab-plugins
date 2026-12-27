@@ -1,0 +1,3 @@
+# Inputs the checks compare line by line: the Windows checkout keeps them as on the Mac (score_check read CRLF, CI 27 Dec)
+subverselab-studio/tests/fixtures/** text eol=lf
+subverselab-studio/notes/** text eol=lf
