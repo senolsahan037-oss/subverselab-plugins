@@ -51,11 +51,14 @@ struct TestPlayHead : juce::AudioPlayHead
     juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); return i; }
 };
 
+// TOLERANCE: every new instance draws its own seed; the checks pin one, so the plug-in and the raw engine run the same parts.
+static constexpr uint32_t kTestSeed = 0x5eed2712u;
+
 struct PluginRun { Audio out; std::vector<float> grBlock; int latency = 0; double maxGr = 0.0; };
 
 // Renders `in` (1 or 2 channels) through the real processor. key: stereo sidechain, enabled only when scEnabled.
 static PluginRun runPlugin (const Audio& in, const Audio* key, bool scEnabled, int block, int prepBlock,
-                            const Settings& st, double bpm /* <= 0: no playhead */, bool bypassed = false)
+                            const Settings& st, double bpm /* <= 0: no playhead */, bool bypassed = false, bool from103 = false)
 {
     TutkalAudioProcessor proc;
     const int mainCh = (int) in.size();
@@ -67,6 +70,16 @@ static PluginRun runPlugin (const Audio& in, const Audio* key, bool scEnabled, i
     proc.setRateAndBufferSizeDetails (48000.0, prepBlock);
     proc.prepareToPlay (48000.0, prepBlock);
     for (auto& kv : st) setParam (proc.apvts, kv.first, kv.second);
+    proc.setToleranceSeed (kTestSeed);
+    if (from103)                        // through a project as 1.0.3 saved it: no "engine", no new parameters
+    {
+        juce::MemoryBlock mb; proc.getStateInformation (mb);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        xml->removeAttribute ("engine"); xml->removeAttribute ("tolerance");
+        for (const char* id : { "autoGain", "pumpClock" }) if (auto* c = xml->getChildByAttribute ("id", id)) xml->removeChildElement (c, true);
+        juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        proc.setStateInformation (old.getData(), (int) old.getSize());
+    }
     TestPlayHead ph; ph.bpm = bpm;
     if (bpm > 0.0) proc.setPlayHead (&ph);
 
@@ -96,8 +109,10 @@ static PluginRun runPlugin (const Audio& in, const Audio* key, bool scEnabled, i
 }
 
 // The raw engine, block by block, same Params, no plug-in layer.
-static PluginRun runRaw (const Audio& in, const Audio* keyIn, int block, const tutkal::Params& p)
+static PluginRun runRaw (const Audio& in, const Audio* keyIn, int block, tutkal::Params p, int gen = 2)
 {
+    p.gen = gen;                        // a new instance runs the second GLUE; 1 is the sound of 1.0.3
+    p.tolSeed = gen >= 2 ? kTestSeed : 0u;   // a 1.0.3 project has matched parts
     tutkal::Engine e; e.prepare (48000.0);
     PluginRun r; r.latency = tutkal::Engine::latency();
     r.out = in;
@@ -210,7 +225,7 @@ int main (int argc, char** argv)
     for (int i = 1; i < argc; ++i)
         if (juce::String (argv[i]).startsWith ("--controlproof")) return runControlProof (argc, argv);
     juce::File dir = argc > 1 ? juce::File (argv[1])
-                              : juce::File::getCurrentWorkingDirectory().getChildFile ("../prototypes/DINLE/10_TUTKAL_v3/_session");
+                              : juce::File::getCurrentWorkingDirectory().getChildFile ("build/_session");
     if (! dir.isDirectory()) { std::printf ("session dir not found: %s\n", dir.getFullPathName().toRawUTF8()); return 2; }
     auto drum = readWav (dir.getChildFile ("DRY_drumbus.wav"));
     auto vocal = readWav (dir.getChildFile ("DRY_vocal_in_backing.wav"));
@@ -293,6 +308,36 @@ int main (int argc, char** argv)
         auto r = runRaw (drum, nullptr, 512, p);
         check (allFinite (c.out) && maxDiff (c.out, r.out) < 1e-5, "CORE + DRIVE 50 % + SC HPF 100 Hz equals raw", juce::String::formatted ("maxAbsDiff=%.3e", maxDiff (c.out, r.out)));
     }
+    // 4b. A project saved by 1.0.3 keeps its sound, sample for sample; a new instance has the second GLUE.
+    for (bool autoRel : { true, false })
+    {
+        tutkal::Params p; p.voicing = tutkal::kGlue; p.thresholdDb = -28.0f; p.ratio = 4.0f; p.attackMs = 10.0f; p.releaseMs = 300.0f; p.autoRelease = autoRel;
+        const Settings st { { "voicing", 0 }, { "threshold", -28.0f }, { "ratio", 4.0f }, { "attack", 10.0f }, { "release", 300.0f }, { "autoRelease", autoRel ? 1.0f : 0.0f } };
+        const auto old = runPlugin (drum, nullptr, false, 512, 512, st, -1.0, false, true), now = runPlugin (drum, nullptr, false, 512, 512, st, -1.0);
+        const auto raw1 = runRaw (drum, nullptr, 512, p, 1), raw2 = runRaw (drum, nullptr, 512, p, 2);
+        check (maxDiff (old.out, raw1.out) < 1e-6 && maxDiff (now.out, raw2.out) < 1e-6 && maxDiff (raw1.out, raw2.out) > 1e-3,
+               juce::String ("1.0.3 project keeps the old GLUE, new instance has the new one, ") + (autoRel ? "AUTO" : "manual"),
+               juce::String::formatted ("old project vs 1.0.3 %.1e, new vs new %.1e, old vs new %.3f", maxDiff (old.out, raw1.out), maxDiff (now.out, raw2.out), maxDiff (raw1.out, raw2.out)));
+    }
+    // 4c. TOLERANCE (owner 27 Dec 2026): always on, its own parts per instance, kept in the project, the loudness does not move.
+    {
+        TutkalAudioProcessor a, b;
+        check (a.toleranceSeed() != 0 && b.toleranceSeed() != 0 && a.toleranceSeed() != b.toleranceSeed(), "TOLERANCE: two new instances, two sets of parts",
+               juce::String::formatted ("seeds %08x %08x", (unsigned) a.toleranceSeed(), (unsigned) b.toleranceSeed()));
+        juce::MemoryBlock mb; a.getStateInformation (mb); b.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (b.toleranceSeed() == a.toleranceSeed(), "TOLERANCE: the project keeps the parts", juce::String::formatted ("saved %08x loaded %08x", (unsigned) a.toleranceSeed(), (unsigned) b.toleranceSeed()));
+        tutkal::Params p; p.voicing = tutkal::kGlue; p.thresholdDb = -32.0f; p.ratio = 8.0f; p.attackMs = 5.0f; p.autoRelease = true; p.drive = 0.5f; p.autoGain = true; p.gen = 2;
+        auto run = [&] (uint32_t seed) { tutkal::Engine e; e.prepare (48000.0); p.tolSeed = seed; Audio o = drum; const int n = (int) o[0].size();
+                                         for (int pos = 0; pos < n; pos += 512) { float* io[2] { o[0].data() + pos, o[1].data() + pos }; e.process (io, 2, nullptr, 0, juce::jmin (512, n - pos), p); } return o; };
+        const auto m = run (0), t = run (kTestSeed);
+        auto ms = [] (const std::vector<float>& v) { double s = 0; for (float x : v) s += (double) x * x; return s / (double) v.size(); };
+        const double lvl = 10.0 * std::log10 ((ms (t[0]) + ms (t[1])) / (ms (m[0]) + ms (m[1])));
+        std::vector<float> dl (m[0].size()), dr (m[0].size());
+        for (size_t i = 0; i < dl.size(); ++i) { dl[i] = t[0][i] - m[0][i]; dr[i] = t[1][i] - m[1][i]; }
+        const double dL = 10.0 * std::log10 (ms (dl) / ms (m[0])), dR = 10.0 * std::log10 (ms (dr) / ms (m[1]));
+        check (std::abs (lvl) < 0.05 && dL > -60.0 && dR > -60.0, "TOLERANCE: the parts are heard, the loudness stays (|level| < 0.05 dB)",
+               juce::String::formatted ("level %+.3f dB, left changed %.1f dB, right %.1f dB", lvl, dL, dR));
+    }
     // 5. A host block (10000) larger than the prepared block (256): chunked inside, same result.
     {
         tutkal::Params p; p.voicing = tutkal::kGlue; p.thresholdDb = -32.2f; p.ratio = 4.0f; p.attackMs = 10.0f; p.autoRelease = true;
@@ -335,7 +380,7 @@ int main (int argc, char** argv)
         const std::pair<const char*, float> vals[] = { { "voicing", 2 }, { "threshold", -27.3f }, { "ratio", 7.7f }, { "attack", 0.8f }, { "release", 777.0f },
                                                        { "autoRelease", 0 }, { "makeup", 6.5f }, { "mix", 42.0f }, { "scHpf", 135.0f }, { "ext", 1 },
                                                        { "drive", 33.0f }, { "in", 0 }, { "peakReduction", 0.731f }, { "limit", 1 }, { "pumpNote", 3 },
-                                                       { "pumpShape", 2 }, { "depth", 17.5f } };
+                                                       { "pumpShape", 2 }, { "depth", 17.5f }, { "autoGain", 1 }, { "pumpClock", 1 } };
         TutkalAudioProcessor a, b;
         for (auto& kv : vals) setParam (a.apvts, kv.first, kv.second);
         juce::MemoryBlock mb; a.getStateInformation (mb);
@@ -350,7 +395,7 @@ int main (int argc, char** argv)
         TutkalAudioProcessor fresh;
         int changed = 0;
         for (auto& kv : vals) if (fresh.apvts.getRawParameterValue (kv.first)->load() != a.apvts.getRawParameterValue (kv.first)->load()) ++changed;
-        check (bad == 0 && changed == 17, "state round trip (17 parameters)", juce::String::formatted ("mismatches=%d  maxDiff=%.1e  parameters differing from defaults before restore=%d  state bytes=%zu", bad, worst, changed, mb.getSize()));
+        check (bad == 0 && changed == 19, "state round trip (19 parameters)", juce::String::formatted ("mismatches=%d  maxDiff=%.1e  parameters differing from defaults before restore=%d  state bytes=%zu", bad, worst, changed, mb.getSize()));
     }
     // 9. Layouts.
     {

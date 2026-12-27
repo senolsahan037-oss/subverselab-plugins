@@ -8,7 +8,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Tutkal VERSION 1.0.3 LANGUAGES C CXX)
+project(Tutkal VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,7 +44,7 @@ juce_add_plugin(Tutkal
     PLUGIN_NAME "TUTKAL"
     PRODUCT_NAME "TUTKAL"
     BUNDLE_ID com.subverselab.tutkal
-    VERSION "1.0.3"
+    VERSION "1.1.0"
     FORMATS ${SVL_TUTKAL_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -60,7 +60,8 @@ juce_generate_juce_header(Tutkal)
 # The SubverseLab mark and wordmark (cream on transparent) and the panel typefaces (TeX Gyre Heros, DejaVu Sans Mono),
 # compiled in so no text on the panel depends on a font installed on the machine.
 juce_add_binary_data(TutkalAssets SOURCES
-    Assets/mark_cream.png Assets/wordmark_cream.png
+    Assets/mark_cream.png Assets/Panel/panel.jpg Assets/Panel/panel_on.jpg
+    Assets/Panel/meter.jpg Assets/Panel/meter_over.png Assets/Panel/screen_over.png Assets/Panel/tube_over.png
     Assets/Fonts/texgyreheros-bold.otf Assets/Fonts/texgyreheros-regular.otf
     Assets/Fonts/texgyreheros-italic.otf Assets/Fonts/DejaVuSansMono-Bold.ttf)
 set_target_properties(TutkalAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -88,7 +89,8 @@ target_link_libraries(Tutkal
 set(TUTKAL_TOOL_DEFS ${TUTKAL_DEFS}
     JucePlugin_Name="TUTKAL" JucePlugin_VersionString="${PROJECT_VERSION}"
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
-    JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
+    JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0
+    SVL_CONNECT_OFFLINE=1)   # plugin_check and ui_snapshot never touch the network (SvlConnect.h)
 juce_add_console_app(plugin_check PRODUCT_NAME "plugin_check")
 juce_generate_juce_header(plugin_check)
 target_sources(plugin_check PRIVATE tests/plugin_check.cpp ${TUTKAL_SOURCES})
@@ -119,3 +121,14 @@ target_compile_definitions(host_check PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_PLUGIN
 target_link_libraries(host_check PRIVATE
     juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_basics juce::juce_core
     juce::juce_recommended_config_flags)
+
+# film: sound and panel together, frame by frame, moved by a score (ported from KUBBE, 26 Dec 2026). Same tool defs as ui_snapshot.
+juce_add_console_app(film PRODUCT_NAME "film")
+juce_generate_juce_header(film)
+target_sources(film PRIVATE tests/film.cpp ${TUTKAL_SOURCES})
+target_compile_definitions(film PRIVATE ${TUTKAL_TOOL_DEFS})
+target_link_libraries(film PRIVATE
+    TutkalAssets
+    juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats
+    juce::juce_gui_basics juce::juce_graphics juce::juce_core
+    juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

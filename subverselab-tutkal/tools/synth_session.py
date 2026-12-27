@@ -28,6 +28,7 @@ BARS = 16
 N = int(round(BARS * BAR * SR))
 HERE = os.path.dirname(os.path.abspath(__file__))
 VOCAL = os.path.join(HERE, "..", "..", "prototypes", "_kaynak", "Kadin_vokal_20s.wav")
+if not os.path.exists(VOCAL): VOCAL = os.path.join(HERE, "..", "..", "prototypes", "DINLE", "27_SEDA2", "A1_vokal_kuru.wav")   # the original recording is gone (Dec 2026)
 STEMS = ("kick", "snare", "hats", "toms", "bass", "pad", "lead")
 # Balance in dB before the session gain: peaks of the stems against each other (the session gain then puts the full mix at -3 dBFS).
 BALANCE = {"kick": 0.0, "snare": -1.0, "hats": -13.0, "toms": -2.0, "bass": -3.5, "pad": -9.0, "lead": -9.0}

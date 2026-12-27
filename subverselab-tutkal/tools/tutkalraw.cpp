@@ -38,7 +38,7 @@ int main (int argc, char** argv)
         else if (k == "drive") p.drive = v; else if (k == "in") p.in = v > 0.5f;
         else if (k == "voicing") p.voicing = (int) std::lround (v); else if (k == "pr") p.peakReduction = v; else if (k == "limit") p.limit = v > 0.5f;
         else if (k == "bpm") p.bpm = v; else if (k == "note") p.pumpNote = v; else if (k == "shape") p.pumpShape = (int) std::lround (v);
-        else if (k == "depth") p.depthDb = v;
+        else if (k == "depth") p.depthDb = v; else if (k == "gen") p.gen = (int) std::lround (v); else if (k == "again") p.autoGain = v > 0.5f; else if (k == "clock") { p.pumpClock = v > 0.5f; p.beat = 0.0; }
         else { std::fprintf (stderr, "unknown key %s\n", k.c_str()); std::exit (2); }
     };
     for (int i = 4; i < argc; ++i)
@@ -94,7 +94,8 @@ int main (int argc, char** argv)
         }
         const float t = n > 1 ? (float) p / (float) (n - 1) : 0.0f;
         tutkal::Params q = from;
-        q.autoRelease = from.autoRelease; q.ext = from.ext; q.in = from.in; q.voicing = from.voicing; q.limit = from.limit; q.pumpShape = from.pumpShape;
+        q.autoRelease = from.autoRelease; q.ext = from.ext; q.in = from.in; q.voicing = from.voicing; q.limit = from.limit; q.pumpShape = from.pumpShape; q.gen = from.gen; q.autoGain = from.autoGain; q.pumpClock = from.pumpClock;
+        q.beat = from.pumpClock ? (double) p * from.bpm / (60.0 * sr) : -1.0;
         auto lerp = [t] (float a, float b) { return a + (b - a) * t; };
         q.thresholdDb = lerp (from.thresholdDb, to.thresholdDb); q.ratio = lerp (from.ratio, to.ratio);
         q.attackMs = lerp (from.attackMs, to.attackMs); q.releaseMs = lerp (from.releaseMs, to.releaseMs);

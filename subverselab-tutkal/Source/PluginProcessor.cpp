@@ -68,6 +68,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout TutkalAudioProcessor::create
     p.push_back (std::make_unique<C> (ParameterID { "pumpNote", 1 }, "PUMP NOTE", juce::StringArray { "1/16", "1/8", "1/4", "1/2" }, 1, choiceAttr ("pumpNote")));
     p.push_back (std::make_unique<C> (ParameterID { "pumpShape", 1 }, "PUMP SHAPE", juce::StringArray { "EXP", "LINEAR", "SWELL" }, 0, choiceAttr ("pumpShape")));
     p.push_back (std::make_unique<F> (ParameterID { "depth", 1 }, "DEPTH", NormalisableRange<float> (0.0f, 24.0f, 0.1f), 10.0f, attr ("depth", 10.0f)));
+    // 1.1.0, at the end and off: what a saved project had stays in its place and sounds the same.
+    p.push_back (std::make_unique<B> (ParameterID { "autoGain", 2 }, "AUTO GAIN", false));
+    p.push_back (std::make_unique<B> (ParameterID { "pumpClock", 2 }, "PUMP CLOCK", false));
     return { p.begin(), p.end() };
 }
 
@@ -78,14 +81,15 @@ TutkalAudioProcessor::TutkalAudioProcessor()
                           .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "TUTKAL", createLayout())
 {
+    { uint32_t s = 0; while (s == 0) s = (uint32_t) juce::Random::getSystemRandom().nextInt64(); tolSeed = s; }   // a new instance: its own parts
     auto raw = [this] (const char* id) { return apvts.getRawParameterValue (id); };
     pVoicing = raw ("voicing"); pThreshold = raw ("threshold"); pRatio = raw ("ratio"); pAttack = raw ("attack");
     pRelease = raw ("release"); pAuto = raw ("autoRelease"); pMakeup = raw ("makeup"); pMix = raw ("mix");
     pScHpf = raw ("scHpf"); pExt = raw ("ext"); pDrive = raw ("drive"); pIn = raw ("in");
     pPeakRed = raw ("peakReduction"); pLimit = raw ("limit"); pPumpNote = raw ("pumpNote");
-    pPumpShape = raw ("pumpShape"); pDepth = raw ("depth");
+    pPumpShape = raw ("pumpShape"); pDepth = raw ("depth"); pAutoGain = raw ("autoGain"); pPumpClock = raw ("pumpClock");
 
-    grScratch.assign (4096, 0.0f);
+    grScratch.assign (4096, 0.0f); inScratch.assign (4096, 0.0f);
     for (auto& l : bypassLine) l.assign ((size_t) tutkal::kLatency, 0.0f);
 }
 
@@ -104,6 +108,7 @@ void TutkalAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     keyHeard = false; keySilent = 0; keyHeardFlag.store (false);
     setLatencySamples (tutkal::Engine::latency());   // 63 at every sample rate; a knob never changes it
     grScratch.assign ((size_t) juce::jmax (4096, samplesPerBlock), 0.0f);   // process() also chunks, so a larger host block never allocates
+    inScratch.assign (grScratch.size(), 0.0f);
     for (auto& l : bypassLine) l.assign ((size_t) tutkal::kLatency, 0.0f);
     bypassPos = 0;
     engineNeedsReset = false;
@@ -116,7 +121,7 @@ bool TutkalAudioProcessor::sidechainBusEnabled() const
     return bus != nullptr && bus->isEnabled() && bus->getNumberOfChannels() > 0;
 }
 
-tutkal::Params TutkalAudioProcessor::readParams (bool sidechainEnabled, bool keyIsHeard, double bpm) const noexcept
+tutkal::Params TutkalAudioProcessor::readParams (bool sidechainEnabled, bool keyIsHeard, double bpm, double beat) const noexcept
 {
     tutkal::Params p;
     p.voicing       = kVoicingMap[juce::jlimit (0, 3, juce::roundToInt (pVoicing->load()))];
@@ -141,6 +146,11 @@ tutkal::Params TutkalAudioProcessor::readParams (bool sidechainEnabled, bool key
     p.pumpNote      = kPumpNotes[juce::jlimit (0, 3, juce::roundToInt (pPumpNote->load()))];
     p.pumpShape     = juce::jlimit (0, 2, juce::roundToInt (pPumpShape->load()));
     p.depthDb       = pDepth->load();
+    p.gen           = engineTwo.load() ? 2 : 1;
+    p.tolSeed       = tolSeed.load();
+    p.autoGain      = pAutoGain->load() > 0.5f;
+    p.pumpClock     = pPumpClock->load() > 0.5f;
+    p.beat          = beat;
     return p;
 }
 
@@ -153,12 +163,16 @@ void TutkalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
     if (engineNeedsReset) { engine.reset(); engineNeedsReset = false; }
 
-    double bpm = 120.0;
+    double bpm = 120.0, beat = -1.0;
     float seenBpm = 0.0f;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
+        {
             if (auto b = pos->getBpm())
                 if (*b > 0.0) { bpm = *b; seenBpm = (float) *b; }
+            if (pos->getIsPlaying())
+                if (auto q = pos->getPpqPosition()) beat = juce::jmax (0.0, *q);
+        }
     hostBpm.store (seenBpm, std::memory_order_relaxed);
 
     const bool scOn = sidechainBusEnabled();
@@ -190,7 +204,8 @@ void TutkalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         else if (keyHeard && (keySilent += n) > (int64_t) (kKeyLetGoS * getSampleRate())) { keyHeard = false; keySilent = 0; }
     }
     keyHeardFlag.store (keyHeard, std::memory_order_relaxed);
-    const tutkal::Params p = readParams (scOn, keyHeard, bpm);
+    tutkal::Params p = readParams (scOn, keyHeard, bpm, beat);
+    const int columnN = juce::jmax (1, juce::roundToInt (kColumnS * getSampleRate()));
 
     const int chunk = (int) grScratch.size();
     float blockMax = 0.0f;
@@ -200,10 +215,28 @@ void TutkalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         float* ioC[2]; const float* keyC[2];
         for (int c = 0; c < nch; ++c) ioC[c] = buffer.getWritePointer (c) + pos;
         for (int c = 0; c < keyCh; ++c) keyC[c] = key[c] + pos;
+        if (beat >= 0.0) p.beat = beat + (double) pos * bpm / (60.0 * getSampleRate());
+        std::copy (ioC[0], ioC[0] + len, inScratch.begin());
+        if (nch > 1) for (int i = 0; i < len; ++i) inScratch[(size_t) i] = juce::jmax (std::abs (inScratch[(size_t) i]), std::abs (ioC[1][i]));
         engine.process (ioC, nch, keyCh > 0 ? keyC : nullptr, keyCh, len, p, grScratch.data());
-        for (int i = 0; i < len; ++i) blockMax = juce::jmax (blockMax, grScratch[(size_t) i]);
+        for (int i = 0; i < len; ++i) 
+        {
+            blockMax = juce::jmax (blockMax, grScratch[(size_t) i]);
+            colGr = juce::jmax (colGr, grScratch[(size_t) i]); colPeak = juce::jmax (colPeak, std::abs (inScratch[(size_t) i]));
+            if (++colLeft >= columnN)
+            {
+                const auto c = historyCount.load (std::memory_order_relaxed);
+                auto& col = history[c % (uint32_t) kColumns];
+                col.inPeak.store (colPeak, std::memory_order_relaxed); col.grDb.store (colGr, std::memory_order_relaxed);
+                historyCount.store (c + 1, std::memory_order_release);
+                colPeak = colGr = 0.0f; colLeft = 0;
+            }
+        }
     }
     grMaxDb.store (blockMax, std::memory_order_relaxed);
+    const auto put = [] (std::atomic<float>& a, float v) { a.store (v, std::memory_order_relaxed); };
+    put (live.key, engine.detectorPeak()); put (live.out, engine.outputPeak()); put (live.autoDb, engine.autoGainDb());
+    put (live.beat, (float) std::fmod (juce::jmax (0.0, beat), 4.0));
 }
 
 void TutkalAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -237,6 +270,8 @@ void TutkalAudioProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("editorWidth", editorWidth.load(), nullptr);
+    state.setProperty ("engine", engineTwo.load() ? 2 : 1, nullptr);
+    state.setProperty ("tolerance", juce::String::toHexString ((juce::int64) tolSeed.load()), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -248,9 +283,13 @@ void TutkalAudioProcessor::setStateInformation (const void* data, int size)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             editorWidth = juce::jlimit (800, 2400, (int) tree.getProperty ("editorWidth", editorWidth.load()));
+            engineTwo = (int) tree.getProperty ("engine", 1) >= 2;
+            tolSeed = (uint32_t) tree.getProperty ("tolerance", "0").toString().getHexValue64();   // a project from before TOLERANCE keeps matched parts
             apvts.replaceState (tree);
             undo.clear();   // the old steps describe a state that is gone
         }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new TutkalAudioProcessor(); }
+
+svl::connect::Product svl::connect::product() { return { "tutkal", "TUTKAL", JucePlugin_VersionString, "TUTKAL" }; }

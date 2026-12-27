@@ -344,6 +344,9 @@ struct Config
     juce::String name;
     std::function<std::unique_ptr<juce::AudioProcessor>()> make;
     int scBus = -1;                                  // input bus index of the sidechain, -1 = none
+    bool instrument = false;                         // an instrument (no input bus; its sequencer plays with the host transport): the material
+                                                     // only decides when the transport plays: while the input carries sound and 0.25 s after it
+                                                     // stops (so "burst then silence" = play 0.5 s then stop, "silence" = stopped throughout)
     bool scBusAlsoDisabledInCorners = true;          // corners/random states are also run with the sidechain bus disabled
     double tailSeconds = 1.0;                        // documented tail (silence after the burst before the -90 dBFS test)
     std::vector<Direction> directions;
@@ -351,6 +354,9 @@ struct Config
     std::function<double (const StateView&)> noiseFloorDb;   // states that make noise by design (hiss): the silence-in peak must stay under this instead of -90 dBFS
     std::function<double (const StateView&)> designedGainDb;   // extra output gain the controls give by design (dB), for the peak bound
     std::vector<std::pair<juce::String, float>> latencyForce;  // normalised overrides for the impulse latency probe
+    int latencyNote = -1;                            // instrument: the latency probe plays this MIDI note (velocity 1, transport stopped)
+                                                     // and takes the first sample above 1 % of the hit's peak as the sound's start
+    double latencyToleranceMs = 1.0;                 // instrument: |measured - reported| allowed (the onset of a synthesized hit is not a single sample)
     std::vector<juce::String> applyFirst;            // parameter ids written before the others (recall-type parameters)
     std::vector<juce::String> recallParams;          // recall-type parameters (a MOOD that rewrites others): swept on their own they are written LAST and their recall is kept
     std::vector<std::pair<juce::String, float>> automationForce;   // normalised overrides applied to every state of check 3 only (e.g. an auto-gain that follows loudness over seconds and would turn a fast sweep of another knob into a level excursion)
@@ -385,7 +391,7 @@ public:
         proc = cfg.make();
         scOn = scEnabled && cfg.scBus >= 0;
         auto layout = proc->getBusesLayout();
-        layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
+        if (! cfg.instrument) layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
         layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
         if (cfg.scBus >= 0 && cfg.scBus < layout.inputBuses.size())
             layout.inputBuses.set (cfg.scBus, scOn ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled());
@@ -480,6 +486,7 @@ public:
     int latency() const { return proc->getLatencySamples(); }
 
     using AutoFn = std::function<void (int)>;
+    std::vector<std::pair<int, int>> notes;   // (sample, MIDI note) note-ons sent by the next render calls (instrument probes)
     /** blockList != null: host block sizes from the list (cycled). grid > 0: the host also cuts at every multiple of grid.
         autoAt (sample) is called at the start of every segment (a segment is a processBlock call). */
     void render (const Sig& in, const Sig* key, int n, int block, const std::vector<int>* blockList, int grid,
@@ -487,8 +494,20 @@ public:
     {
         out.zeros (n);
         juce::MidiBuffer midi;
-        const int mainCh = 2;
+        const int mainCh = cfg.instrument ? 0 : 2;
         int a = 0, li = 0;
+        // instrument: the transport plays while the material sounds and 0.25 s after; a host starts and stops it between
+        // calls, so the call is cut where it starts or stops: every block layout sees it at the same sample
+        std::vector<char> play;
+        if (cfg.instrument)
+        {
+            play.resize ((size_t) n); int lastSound = -1000000000;
+            for (int i = 0; i < n; ++i)
+            {
+                if (in.c[0][(size_t) i] != 0.0f || in.c[1][(size_t) i] != 0.0f) lastSound = i;
+                play[(size_t) i] = i - lastSound < (int) (0.25 * sampleRate) ? 1 : 0;
+            }
+        }
         while (a < n)
         {
             int len = blockList ? (*blockList)[(size_t) (li++ % (int) blockList->size())] : block;
@@ -499,8 +518,15 @@ public:
             {
                 int e = b;
                 if (grid > 0) e = std::min (b, (s / grid + 1) * grid);
+                if (cfg.instrument)
+                {
+                    for (int i = s + 1; i < e; ++i) if (play[(size_t) i] != play[(size_t) s]) { e = i; break; }
+                    playHead.playing = play[(size_t) s] != 0;
+                }
                 if (autoAt) autoAt (s);
                 const int L = e - s;
+                midi.clear();
+                for (auto& nt : notes) if (nt.first >= s && nt.first < e) midi.addEvent (juce::MidiMessage::noteOn (1, nt.second, 1.0f), nt.first - s);
                 for (int c = 0; c < total; ++c)
                 {
                     float* w = store.getWritePointer (c);
@@ -525,11 +551,12 @@ private:
 
     struct PH : juce::AudioPlayHead
     {
-        double sr = 48000.0, bpm = 120.0; int64_t pos = 0;
+        double sr = 48000.0, bpm = 120.0; int64_t pos = 0; bool playing = true;
         juce::Optional<PositionInfo> getPosition() const override
         {
             PositionInfo i; i.setBpm (bpm); i.setTimeInSamples (pos); i.setTimeInSeconds ((double) pos / sr);
-            i.setPpqPosition ((double) pos / sr * bpm / 60.0); i.setIsPlaying (true); i.setTimeSignature (juce::AudioPlayHead::TimeSignature { 4, 4 });
+            i.setPpqPosition ((double) pos / sr * bpm / 60.0); i.setIsPlaying (playing); i.setTimeSignature (juce::AudioPlayHead::TimeSignature { 4, 4 });
+            i.setPpqPositionOfLastBarStart (std::floor ((double) pos / sr * bpm / 60.0 / 4.0) * 4.0);
             return i;
         }
     };
@@ -1163,11 +1190,26 @@ private:
                 State st = host.defaults();
                 for (auto& f : variants[vi]) { const int i = StateView { pars, st }.index (f.first); if (i >= 0) st[(size_t) i] = Host::snapNorm (pars[(size_t) i], f.second); }
                 bool rb; prep (st, sr, 512, rb);
-                Sig imp; const int n = (int) (0.5 * sr); imp.zeros (n); imp.c[0][2000] = imp.c[1][2000] = 0.5f;
-                host.render (imp, keyFor (sr), n, 512, nullptr, 0, nullptr, out);
-                int arg = 0; float best = 0; for (int i = 0; i < n; ++i) if (std::abs (out.c[0][(size_t) i]) > best) { best = std::abs (out.c[0][(size_t) i]); arg = i; }
-                const int measured = arg - 2000, reported = host.latency();
-                const bool ok = measured == reported;
+                Sig imp; const int n = (int) (0.5 * sr); imp.zeros (n);
+                int measured = 0; const int reported = host.latency(); bool ok = false;
+                if (cfg.instrument)
+                {   // a MIDI note at sample 2000 with the transport stopped; the sound's start is the first sample above 1 % of its peak
+                    if (cfg.latencyNote < 0) { std::printf ("  (no latencyNote: instrument latency not probed)\n"); continue; }
+                    host.notes = { { 2000, cfg.latencyNote } };
+                    host.render (imp, keyFor (sr), n, 512, nullptr, 0, nullptr, out);
+                    host.notes.clear();
+                    float best = 0; for (int i = 0; i < n; ++i) best = std::max ({ best, std::abs (out.c[0][(size_t) i]), std::abs (out.c[1][(size_t) i]) });
+                    int on = -1; for (int i = 0; i < n && on < 0 && best > 0; ++i) if (std::max (std::abs (out.c[0][(size_t) i]), std::abs (out.c[1][(size_t) i])) > 0.01f * best) on = i;
+                    measured = on - 2000;
+                    ok = on >= 0 && std::abs (measured - reported) <= (int) std::ceil (cfg.latencyToleranceMs * 0.001 * sr);
+                }
+                else
+                {
+                    imp.c[0][2000] = imp.c[1][2000] = 0.5f;
+                    host.render (imp, keyFor (sr), n, 512, nullptr, 0, nullptr, out);
+                    int arg = 0; float best = 0; for (int i = 0; i < n; ++i) if (std::abs (out.c[0][(size_t) i]) > best) { best = std::abs (out.c[0][(size_t) i]); arg = i; }
+                    measured = arg - 2000; ok = measured == reported;
+                }
                 latLine << juce::String ((int) sr) << " Hz" << (vi ? " (variant " + juce::String ((int) vi) + ")" : juce::String()) << ": reported " << reported << " measured " << measured << (ok ? "" : " MISMATCH") << "; ";
                 row (5, "latency", "impulse", juce::String ((int) vi), "impulse", 512, sr, "reported_vs_measured", (double) (measured - reported), "0", ok ? "PASS" : "FAIL");
                 if (! ok) { latOk = false; ++bad; failNote ("check5 latency at " + juce::String (sr) + " Hz: reported " + juce::String (reported) + " measured " + juce::String (measured)); }

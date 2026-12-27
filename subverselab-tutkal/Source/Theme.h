@@ -26,6 +26,9 @@ namespace Theme
     const juce::Colour ledRedDim     { 0xff8c1e14 };
     const juce::Colour redWindow     { 0xff1c0605 };
 
+    const juce::Colour phosphor      { 0xff9DF7DD };
+    const juce::Colour screen        { 0xff021512 };
+
     struct Faces
     {
         juce::Typeface::Ptr bold    = juce::Typeface::createSystemTypefaceFor (BinaryData::texgyreherosbold_otf, BinaryData::texgyreherosbold_otfSize);
