@@ -109,7 +109,7 @@ sync_plugin subverselab-dyneq      # ADALET 1.0.0 (dynamic EQ, SVL_LICENSING OFF
 echo "Syncing subverselab-studio (JING FANG)..."
 rsync -av --prune-empty-dirs --delete $DRY \
   "${EXCLUDES[@]}" \
-  --exclude 'build_ui/' --exclude 'out/' --exclude 'marketing/' --exclude 'notes/' \
+  --exclude 'build_ui/' --exclude 'out/' --exclude 'marketing/' --include 'notes/' --include 'notes/*.txt' --exclude 'notes/**' \
   --include '*/' \
   --include '/CMakeLists.txt' --include 'Source/***' --include 'tests/*.cpp' --include 'tests/*.h' --include 'Assets/***' --include 'presets/***' \
   --include 'tests/fixtures/***' --include 'tools/svl.cpp' --include 'tools/svl_gen_checks.h' \
