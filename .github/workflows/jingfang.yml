@@ -75,3 +75,18 @@ jobs:
         with:
           name: JING-FANG-windows-selftest
           path: jf-selftest/
+
+      # The Mac's release checks: sound against the raw engine (plugin_check), presets switched while playing (preset_storm),
+      # SCORE (score_check) and pitch bend (bend_check). Their inputs are in the repository (presets/, notes/, tests/fixtures/).
+      - name: Sound, preset, score and bend checks
+        if: always()
+        run: |
+          cmake --build build --config Release --target plugin_check preset_storm score_check bend_check --parallel
+          python ../.github/jingfang_checks.py "$GITHUB_WORKSPACE/jf-checks"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: JING-FANG-windows-checks
+          path: jf-checks/

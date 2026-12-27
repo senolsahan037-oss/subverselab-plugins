@@ -1,0 +1,327 @@
+case c_major_eighths
+q 0 6 60
+q 6 6 62
+q 12 6 64
+q 18 6 65
+q 24 6 67
+q 30 6 69
+q 36 6 71
+q 42 6 72
+q 48 6 72
+q 54 6 71
+q 60 6 69
+q 66 6 67
+q 72 6 65
+q 78 6 64
+q 84 6 62
+q 90 6 60
+key 0 0 fifths 0 measures 2 flats 0
+e v0 m0 t0 eighth d0 tr0 ts0 te0 : C0@4
+e v0 m0 t6 eighth d0 tr0 ts0 te0 : D0@4
+e v0 m0 t12 eighth d0 tr0 ts0 te0 : E0@4
+e v0 m0 t18 eighth d0 tr0 ts0 te0 : F0@4
+e v0 m0 t24 eighth d0 tr0 ts0 te0 : G0@4
+e v0 m0 t30 eighth d0 tr0 ts0 te0 : A0@4
+e v0 m0 t36 eighth d0 tr0 ts0 te0 : B0@4
+e v0 m0 t42 eighth d0 tr0 ts0 te0 : C0@5
+e v0 m1 t48 eighth d0 tr0 ts0 te0 : C0@5
+e v0 m1 t54 eighth d0 tr0 ts0 te0 : B0@4
+e v0 m1 t60 eighth d0 tr0 ts0 te0 : A0@4
+e v0 m1 t66 eighth d0 tr0 ts0 te0 : G0@4
+e v0 m1 t72 eighth d0 tr0 ts0 te0 : F0@4
+e v0 m1 t78 eighth d0 tr0 ts0 te0 : E0@4
+e v0 m1 t84 eighth d0 tr0 ts0 te0 : D0@4
+e v0 m1 t90 eighth d0 tr0 ts0 te0 : C0@4
+case g_major_tie
+q 0 3 67
+q 3 3 69
+q 6 3 71
+q 9 3 74
+q 12 12 72
+q 24 72 71
+q 96 48 67
+key 7 0 fifths 1 measures 3 flats 0
+e v0 m0 t0 16th d0 tr0 ts0 te0 : G0@4
+e v0 m0 t3 16th d0 tr0 ts0 te0 : A0@4
+e v0 m0 t6 16th d0 tr0 ts0 te0 : B0@4
+e v0 m0 t9 16th d0 tr0 ts0 te0 : D0@5
+e v0 m0 t12 quarter d0 tr0 ts0 te0 : C0@5
+e v0 m0 t24 half d0 tr0 ts1 te0 : B0@4
+e v0 m1 t48 whole d0 tr0 ts0 te1 : B0@4
+e v0 m2 t96 whole d0 tr0 ts0 te0 : G0@4
+case f_major_triplets
+q 0 12 65
+q 12 4 69
+q 16 4 72
+q 20 4 70
+q 24 6 69
+q 30 6 67
+q 42 6 65
+q 48 24 72
+q 72 18 70
+key 5 0 fifths -1 measures 2 flats 1
+e v0 m0 t0 quarter d0 tr0 ts0 te0 : F0@4
+e v0 m0 t12 eighth d0 tr1 ts0 te0 : A0@4
+e v0 m0 t16 eighth d0 tr1 ts0 te0 : C0@5
+e v0 m0 t20 eighth d0 tr1 ts0 te0 : B-1@4
+e v0 m0 t24 eighth d0 tr0 ts0 te0 : A0@4
+e v0 m0 t30 eighth d0 tr0 ts0 te0 : G0@4
+e v0 m0 t36 eighth d0 tr0 ts0 te0 : rest
+e v0 m0 t42 eighth d0 tr0 ts0 te0 : F0@4
+e v0 m1 t48 half d0 tr0 ts0 te0 : C0@5
+e v0 m1 t72 quarter d1 tr0 ts0 te0 : B-1@4
+e v0 m1 t90 eighth d0 tr0 ts0 te0 : rest
+case chords_two_voices
+q 0 48 48
+q 0 48 52
+q 0 48 55
+q 6 12 72
+q 18 12 74
+q 30 12 76
+q 48 48 53
+q 48 48 57
+q 48 48 60
+q 48 24 77
+q 72 24 76
+key 0 0 fifths 0 measures 2 flats 0
+e v0 m0 t0 eighth d0 tr0 ts0 te0 : C0@3 E0@3 G0@3
+e v0 m0 t6 quarter d0 tr0 ts0 te0 : C0@5
+e v0 m0 t18 quarter d0 tr0 ts0 te0 : D0@5
+e v0 m0 t30 quarter d0 tr0 ts0 te0 : E0@5
+e v0 m0 t42 eighth d0 tr0 ts0 te0 : rest
+e v0 m1 t48 half d0 tr0 ts0 te0 : F0@3 A0@3 C0@4 F0@5
+e v0 m1 t72 half d0 tr0 ts0 te0 : E0@5
+case a_minor_dots
+q 0 18 69
+q 18 6 71
+q 24 12 72
+q 36 12 71
+q 48 18 68
+q 66 6 71
+q 72 24 76
+q 120 12 69
+q 132 12 68
+key 4 0 fifths 4 measures 3 flats 0
+e v0 m0 t0 quarter d1 tr0 ts0 te0 : A0@4
+e v0 m0 t18 eighth d0 tr0 ts0 te0 : B0@4
+e v0 m0 t24 quarter d0 tr0 ts0 te0 : C0@5
+e v0 m0 t36 quarter d0 tr0 ts0 te0 : B0@4
+e v0 m1 t48 quarter d1 tr0 ts0 te0 : G1@4
+e v0 m1 t66 eighth d0 tr0 ts0 te0 : B0@4
+e v0 m1 t72 half d0 tr0 ts0 te0 : E0@5
+e v0 m2 t96 half d0 tr0 ts0 te0 : rest
+e v0 m2 t120 quarter d0 tr0 ts0 te0 : A0@4
+e v0 m2 t132 quarter d0 tr0 ts0 te0 : G1@4
+case random_0
+q 0 6 76
+q 6 3 74
+q 9 6 67
+q 15 6 65
+q 21 9 62
+q 33 15 64
+q 51 21 71
+q 75 15 79
+q 93 12 69
+q 111 6 67
+q 117 9 84
+q 129 6 79
+q 135 15 79
+q 153 18 69
+key 7 0 fifths 1 measures 4 flats 0
+e v0 m0 t0 eighth d0 tr0 ts0 te0 : E0@5
+e v0 m0 t6 16th d0 tr0 ts0 te0 : D0@5
+e v0 m0 t9 eighth d0 tr0 ts0 te0 : G0@4
+e v0 m0 t15 eighth d0 tr0 ts0 te0 : F0@4
+e v0 m0 t21 eighth d1 tr0 ts0 te0 : D0@4
+e v0 m0 t30 16th d0 tr0 ts0 te0 : rest
+e v0 m0 t33 quarter d0 tr0 ts1 te0 : E0@4
+e v0 m0 t45 16th d0 tr0 ts0 te1 : E0@4
+e v0 m1 t48 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t51 quarter d1 tr0 ts1 te0 : B0@4
+e v0 m1 t69 16th d0 tr0 ts0 te1 : B0@4
+e v0 m1 t72 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t75 quarter d0 tr0 ts1 te0 : G0@5
+e v0 m1 t87 16th d0 tr0 ts0 te1 : G0@5
+e v0 m1 t90 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t93 16th d0 tr0 ts1 te0 : A0@4
+e v0 m2 t96 eighth d1 tr0 ts0 te1 : A0@4
+e v0 m2 t105 eighth d0 tr0 ts0 te0 : rest
+e v0 m2 t111 eighth d0 tr0 ts0 te0 : G0@4
+e v0 m2 t117 eighth d1 tr0 ts0 te0 : C0@6
+e v0 m2 t126 16th d0 tr0 ts0 te0 : rest
+e v0 m2 t129 eighth d0 tr0 ts0 te0 : G0@5
+e v0 m2 t135 eighth d1 tr0 ts1 te0 : G0@5
+e v0 m3 t144 eighth d0 tr0 ts0 te1 : G0@5
+e v0 m3 t150 16th d0 tr0 ts0 te0 : rest
+e v0 m3 t153 quarter d1 tr0 ts0 te0 : A0@4
+e v0 m3 t171 quarter d1 tr0 ts0 te0 : rest
+e v0 m3 t189 16th d0 tr0 ts0 te0 : rest
+case random_1
+q 0 15 70
+q 18 6 86
+q 24 3 65
+q 27 9 79
+q 39 12 67
+q 51 18 69
+q 75 9 72
+q 87 6 82
+q 93 3 69
+q 96 6 74
+q 102 6 62
+q 108 24 76
+q 156 6 79
+q 162 3 69
+q 165 21 74
+key 2 1 fifths -1 measures 4 flats 1
+e v0 m0 t0 quarter d0 tr0 ts1 te0 : B-1@4
+e v0 m0 t12 16th d0 tr0 ts0 te1 : B-1@4
+e v0 m0 t15 16th d0 tr0 ts0 te0 : rest
+e v0 m0 t18 eighth d0 tr0 ts0 te0 : D0@6
+e v0 m0 t24 16th d0 tr0 ts0 te0 : F0@4
+e v0 m0 t27 eighth d1 tr0 ts0 te0 : G0@5
+e v0 m0 t36 16th d0 tr0 ts0 te0 : rest
+e v0 m0 t39 eighth d1 tr0 ts1 te0 : G0@4
+e v0 m1 t48 16th d0 tr0 ts0 te1 : G0@4
+e v0 m1 t51 quarter d1 tr0 ts0 te0 : A0@4
+e v0 m1 t69 eighth d0 tr0 ts0 te0 : rest
+e v0 m1 t75 eighth d1 tr0 ts0 te0 : C0@5
+e v0 m1 t84 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t87 eighth d0 tr0 ts0 te0 : B-1@5
+e v0 m1 t93 16th d0 tr0 ts0 te0 : A0@4
+e v0 m2 t96 eighth d0 tr0 ts0 te0 : D0@5
+e v0 m2 t102 eighth d0 tr0 ts0 te0 : D0@4
+e v0 m2 t108 half d0 tr0 ts0 te0 : E0@5
+e v0 m2 t132 quarter d0 tr0 ts0 te0 : rest
+e v0 m3 t144 quarter d0 tr0 ts0 te0 : rest
+e v0 m3 t156 eighth d0 tr0 ts0 te0 : G0@5
+e v0 m3 t162 16th d0 tr0 ts0 te0 : A0@4
+e v0 m3 t165 quarter d1 tr0 ts1 te0 : D0@5
+e v0 m3 t183 16th d0 tr0 ts0 te1 : D0@5
+e v0 m3 t186 eighth d0 tr0 ts0 te0 : rest
+case random_2
+q 0 3 75
+q 3 6 89
+q 9 12 82
+q 27 3 90
+q 30 3 89
+q 33 3 89
+q 39 3 70
+q 45 3 90
+q 48 6 90
+q 54 6 83
+q 60 9 87
+q 72 4 89
+q 76 4 83
+q 80 4 71
+q 93 3 78
+q 96 3 71
+q 99 6 83
+q 105 6 78
+q 111 3 83
+q 123 3 82
+q 126 3 70
+q 129 6 87
+q 135 3 66
+q 138 3 78
+q 141 3 66
+q 147 3 73
+q 150 3 80
+q 153 6 80
+q 165 3 73
+key 6 0 fifths 6 measures 4 flats 0
+e v0 m0 t0 16th d0 tr0 ts0 te0 : D1@5
+e v0 m0 t3 eighth d0 tr0 ts0 te0 : F0@6
+e v0 m0 t9 quarter d0 tr0 ts0 te0 : A1@5
+e v0 m0 t21 eighth d0 tr0 ts0 te0 : rest
+e v0 m0 t27 16th d0 tr0 ts0 te0 : F1@6
+e v0 m0 t30 16th d0 tr0 ts0 te0 : F0@6
+e v0 m0 t33 16th d0 tr0 ts0 te0 : F0@6
+e v0 m0 t36 16th d0 tr0 ts0 te0 : rest
+e v0 m0 t39 16th d0 tr0 ts0 te0 : A1@4
+e v0 m0 t42 16th d0 tr0 ts0 te0 : rest
+e v0 m0 t45 16th d0 tr0 ts0 te0 : F1@6
+e v0 m1 t48 eighth d0 tr0 ts0 te0 : F1@6
+e v0 m1 t54 eighth d0 tr0 ts0 te0 : B0@5
+e v0 m1 t60 eighth d1 tr0 ts0 te0 : D1@6
+e v0 m1 t69 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t72 eighth d0 tr1 ts0 te0 : F0@6
+e v0 m1 t76 eighth d0 tr1 ts0 te0 : B0@5
+e v0 m1 t80 eighth d0 tr1 ts0 te0 : B0@4
+e v0 m1 t84 eighth d1 tr0 ts0 te0 : rest
+e v0 m1 t93 16th d0 tr0 ts0 te0 : F1@5
+e v0 m2 t96 16th d0 tr0 ts0 te0 : B0@4
+e v0 m2 t99 eighth d0 tr0 ts0 te0 : B0@5
+e v0 m2 t105 eighth d0 tr0 ts0 te0 : F1@5
+e v0 m2 t111 16th d0 tr0 ts0 te0 : B0@5
+e v0 m2 t114 eighth d1 tr0 ts0 te0 : rest
+e v0 m2 t123 16th d0 tr0 ts0 te0 : A1@5
+e v0 m2 t126 16th d0 tr0 ts0 te0 : A1@4
+e v0 m2 t129 eighth d0 tr0 ts0 te0 : D1@6
+e v0 m2 t135 16th d0 tr0 ts0 te0 : F1@4
+e v0 m2 t138 16th d0 tr0 ts0 te0 : F1@5
+e v0 m2 t141 16th d0 tr0 ts0 te0 : F1@4
+e v0 m3 t144 16th d0 tr0 ts0 te0 : rest
+e v0 m3 t147 16th d0 tr0 ts0 te0 : C1@5
+e v0 m3 t150 16th d0 tr0 ts0 te0 : G1@5
+e v0 m3 t153 eighth d0 tr0 ts0 te0 : G1@5
+e v0 m3 t159 eighth d0 tr0 ts0 te0 : rest
+e v0 m3 t165 16th d0 tr0 ts0 te0 : C1@5
+e v0 m3 t168 half d0 tr0 ts0 te0 : rest
+case random_3
+q 0 6 74
+q 6 3 77
+q 12 9 57
+q 24 12 72
+q 36 6 62
+q 42 9 76
+q 54 3 64
+q 60 9 59
+q 72 3 71
+q 81 3 67
+q 87 3 57
+q 90 3 62
+q 99 6 72
+q 105 3 69
+q 111 3 69
+q 114 3 77
+q 120 9 60
+q 132 9 65
+q 144 12 67
+q 156 9 57
+key 9 1 fifths 0 measures 4 flats 0
+e v0 m0 t0 eighth d0 tr0 ts0 te0 : D0@5
+e v0 m0 t6 16th d0 tr0 ts0 te0 : F0@5
+e v0 m0 t9 16th d0 tr0 ts0 te0 : rest
+e v0 m0 t12 eighth d1 tr0 ts0 te0 : A0@3
+e v0 m0 t21 16th d0 tr0 ts0 te0 : rest
+e v0 m0 t24 quarter d0 tr0 ts0 te0 : C0@5
+e v0 m0 t36 eighth d0 tr0 ts0 te0 : D0@4
+e v0 m0 t42 eighth d0 tr0 ts1 te0 : E0@5
+e v0 m1 t48 16th d0 tr0 ts0 te1 : E0@5
+e v0 m1 t51 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t54 16th d0 tr0 ts0 te0 : E0@4
+e v0 m1 t57 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t60 eighth d1 tr0 ts0 te0 : B0@3
+e v0 m1 t69 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t72 16th d0 tr0 ts0 te0 : B0@4
+e v0 m1 t75 eighth d0 tr0 ts0 te0 : rest
+e v0 m1 t81 16th d0 tr0 ts0 te0 : G0@4
+e v0 m1 t84 16th d0 tr0 ts0 te0 : rest
+e v0 m1 t87 16th d0 tr0 ts0 te0 : A0@3
+e v0 m1 t90 16th d0 tr0 ts0 te0 : D0@4
+e v0 m1 t93 16th d0 tr0 ts0 te0 : rest
+e v0 m2 t96 16th d0 tr0 ts0 te0 : rest
+e v0 m2 t99 eighth d0 tr0 ts0 te0 : C0@5
+e v0 m2 t105 16th d0 tr0 ts0 te0 : A0@4
+e v0 m2 t108 16th d0 tr0 ts0 te0 : rest
+e v0 m2 t111 16th d0 tr0 ts0 te0 : A0@4
+e v0 m2 t114 16th d0 tr0 ts0 te0 : F0@5
+e v0 m2 t117 16th d0 tr0 ts0 te0 : rest
+e v0 m2 t120 eighth d1 tr0 ts0 te0 : C0@4
+e v0 m2 t129 16th d0 tr0 ts0 te0 : rest
+e v0 m2 t132 eighth d1 tr0 ts0 te0 : F0@4
+e v0 m2 t141 16th d0 tr0 ts0 te0 : rest
+e v0 m3 t144 quarter d0 tr0 ts0 te0 : G0@4
+e v0 m3 t156 eighth d1 tr0 ts0 te0 : A0@3
+e v0 m3 t165 half d0 tr0 ts0 te0 : rest
+e v0 m3 t189 16th d0 tr0 ts0 te0 : rest

@@ -1,0 +1,1851 @@
+{
+"note": "The lists of JING FANG 1.4.0 as its shipped VST3 shows them to a host (read with pedalboard from JingFang-1.4.0-macOS.pkg, 22 Dec 2026; out/round_2.0c/vst3_dump.py).",
+"lists": {
+"Osc 1 Type": [
+"off",
+"saw",
+"square",
+"triangle",
+"sine",
+"noise white",
+"noise pink",
+"string"
+],
+"Osc 2 Type": [
+"off",
+"saw",
+"square",
+"triangle",
+"sine",
+"noise white",
+"noise pink",
+"string"
+],
+"Osc 3 Type": [
+"off",
+"saw",
+"square",
+"triangle",
+"sine",
+"noise white",
+"noise pink",
+"string"
+],
+"Filter Mode": [
+"lp",
+"bp",
+"hp",
+"notch"
+],
+"Voice Mode": [
+"poly",
+"mono",
+"legato"
+],
+"Drum Mode": [
+"off",
+"on"
+],
+"Drum One Shot": [
+"off",
+"on"
+],
+"Fm Target": [
+"osc1",
+"osc3",
+"both"
+],
+"Lfo1 Shape": [
+"sine",
+"triangle",
+"saw",
+"square",
+"sample hold"
+],
+"Lfo1 Sync": [
+"free",
+"4/1",
+"2/1",
+"1/1",
+"1/2",
+"1/4",
+"1/8",
+"1/16",
+"1/32",
+"1/4T",
+"1/8T",
+"1/16T",
+"1/4D",
+"1/8D",
+"1/16D"
+],
+"Lfo1 Retrigger": [
+"off",
+"on"
+],
+"Lfo2 Shape": [
+"sine",
+"triangle",
+"saw",
+"square",
+"sample hold"
+],
+"Lfo2 Sync": [
+"free",
+"4/1",
+"2/1",
+"1/1",
+"1/2",
+"1/4",
+"1/8",
+"1/16",
+"1/32",
+"1/4T",
+"1/8T",
+"1/16T",
+"1/4D",
+"1/8D",
+"1/16D"
+],
+"Lfo2 Retrigger": [
+"off",
+"on"
+],
+"Lfo3 Shape": [
+"sine",
+"triangle",
+"saw",
+"square",
+"sample hold"
+],
+"Lfo3 Sync": [
+"free",
+"4/1",
+"2/1",
+"1/1",
+"1/2",
+"1/4",
+"1/8",
+"1/16",
+"1/32",
+"1/4T",
+"1/8T",
+"1/16T",
+"1/4D",
+"1/8D",
+"1/16D"
+],
+"Lfo3 Retrigger": [
+"off",
+"on"
+],
+"Mod1 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod1 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod2 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod2 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod3 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod3 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod4 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod4 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod5 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod5 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod6 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod6 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod7 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod7 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod8 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod8 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod9 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod9 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod10 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod10 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod11 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod11 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod12 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod12 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod13 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod13 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod14 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod14 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod15 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod15 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Mod16 Source": [
+"none",
+"lfo1",
+"lfo2",
+"lfo3",
+"amp env",
+"filter env",
+"velocity",
+"key",
+"mod wheel",
+"aftertouch",
+"random"
+],
+"Mod16 Destination": [
+"none",
+"pitch",
+"osc1 pitch",
+"osc2 pitch",
+"osc3 pitch",
+"osc1 level",
+"osc2 level",
+"osc3 level",
+"osc1 pw",
+"osc2 pw",
+"osc3 pw",
+"cutoff",
+"reso",
+"drive",
+"fm",
+"pan",
+"amp",
+"lfo1 rate",
+"lfo2 rate",
+"lfo3 rate",
+"unison detune"
+],
+"Tuning Mode": [
+"normal",
+"micro"
+],
+"Tuning Row C": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row Db": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row D": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row Eb": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row E": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row F": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row Gb": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row G": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row Ab": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row A": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row Bb": [
+"low",
+"mid",
+"high"
+],
+"Tuning Row B": [
+"low",
+"mid",
+"high"
+],
+"Tuning Keyswitch": [
+"off",
+"on"
+],
+"Fx Echo Time": [
+"1/16",
+"1/8",
+"1/8D",
+"1/4",
+"1/4D",
+"1/2"
+],
+"Arp On": [
+"off",
+"on"
+],
+"Arp Mode": [
+"up",
+"down",
+"updown",
+"downup",
+"random",
+"chord",
+"played"
+],
+"Arp Rate": [
+"1/4",
+"1/8",
+"1/8T",
+"1/16",
+"1/16T",
+"1/32"
+],
+"Arp Latch": [
+"off",
+"on"
+],
+"Arp Chord": [
+"off",
+"oct",
+"5th",
+"maj",
+"min",
+"sus2",
+"sus4",
+"maj7",
+"min7",
+"dom7",
+"add9",
+"min9"
+],
+"Seq On": [
+"off",
+"on"
+],
+"Seq Rate": [
+"1/4",
+"1/8",
+"1/8T",
+"1/16",
+"1/16T",
+"1/32"
+],
+"Seq Mode": [
+"hold",
+"free"
+],
+"Seq S1 On": [
+"off",
+"on"
+],
+"Seq S1 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S1 Slide": [
+"off",
+"on"
+],
+"Seq S1 Accent": [
+"off",
+"on"
+],
+"Seq S2 On": [
+"off",
+"on"
+],
+"Seq S2 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S2 Slide": [
+"off",
+"on"
+],
+"Seq S2 Accent": [
+"off",
+"on"
+],
+"Seq S3 On": [
+"off",
+"on"
+],
+"Seq S3 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S3 Slide": [
+"off",
+"on"
+],
+"Seq S3 Accent": [
+"off",
+"on"
+],
+"Seq S4 On": [
+"off",
+"on"
+],
+"Seq S4 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S4 Slide": [
+"off",
+"on"
+],
+"Seq S4 Accent": [
+"off",
+"on"
+],
+"Seq S5 On": [
+"off",
+"on"
+],
+"Seq S5 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S5 Slide": [
+"off",
+"on"
+],
+"Seq S5 Accent": [
+"off",
+"on"
+],
+"Seq S6 On": [
+"off",
+"on"
+],
+"Seq S6 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S6 Slide": [
+"off",
+"on"
+],
+"Seq S6 Accent": [
+"off",
+"on"
+],
+"Seq S7 On": [
+"off",
+"on"
+],
+"Seq S7 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S7 Slide": [
+"off",
+"on"
+],
+"Seq S7 Accent": [
+"off",
+"on"
+],
+"Seq S8 On": [
+"off",
+"on"
+],
+"Seq S8 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S8 Slide": [
+"off",
+"on"
+],
+"Seq S8 Accent": [
+"off",
+"on"
+],
+"Seq S9 On": [
+"off",
+"on"
+],
+"Seq S9 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S9 Slide": [
+"off",
+"on"
+],
+"Seq S9 Accent": [
+"off",
+"on"
+],
+"Seq S10 On": [
+"off",
+"on"
+],
+"Seq S10 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S10 Slide": [
+"off",
+"on"
+],
+"Seq S10 Accent": [
+"off",
+"on"
+],
+"Seq S11 On": [
+"off",
+"on"
+],
+"Seq S11 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S11 Slide": [
+"off",
+"on"
+],
+"Seq S11 Accent": [
+"off",
+"on"
+],
+"Seq S12 On": [
+"off",
+"on"
+],
+"Seq S12 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S12 Slide": [
+"off",
+"on"
+],
+"Seq S12 Accent": [
+"off",
+"on"
+],
+"Seq S13 On": [
+"off",
+"on"
+],
+"Seq S13 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S13 Slide": [
+"off",
+"on"
+],
+"Seq S13 Accent": [
+"off",
+"on"
+],
+"Seq S14 On": [
+"off",
+"on"
+],
+"Seq S14 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S14 Slide": [
+"off",
+"on"
+],
+"Seq S14 Accent": [
+"off",
+"on"
+],
+"Seq S15 On": [
+"off",
+"on"
+],
+"Seq S15 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S15 Slide": [
+"off",
+"on"
+],
+"Seq S15 Accent": [
+"off",
+"on"
+],
+"Seq S16 On": [
+"off",
+"on"
+],
+"Seq S16 Row": [
+"low",
+"mid",
+"high"
+],
+"Seq S16 Slide": [
+"off",
+"on"
+],
+"Seq S16 Accent": [
+"off",
+"on"
+],
+"Drums On": [
+"off",
+"on"
+],
+"Drums Rate": [
+"1/4",
+"1/8",
+"1/8T",
+"1/16",
+"1/16T",
+"1/32"
+],
+"Drums Keys": [
+"off",
+"on"
+],
+"Drums Mode": [
+"hold",
+"free"
+],
+"Drums T1 Mute": [
+"off",
+"on"
+],
+"Drums T2 Mute": [
+"off",
+"on"
+],
+"Drums T3 Mute": [
+"off",
+"on"
+],
+"Drums T4 Mute": [
+"off",
+"on"
+],
+"Drums T5 Mute": [
+"off",
+"on"
+],
+"Drums T6 Mute": [
+"off",
+"on"
+],
+"Drums T7 Mute": [
+"off",
+"on"
+],
+"Drums T8 Mute": [
+"off",
+"on"
+],
+"Drums T1 S1": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S2": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S3": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S4": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S5": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S6": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S7": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S8": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S9": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S10": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S11": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S12": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S13": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S14": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S15": [
+"off",
+"on",
+"accent"
+],
+"Drums T1 S16": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S1": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S2": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S3": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S4": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S5": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S6": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S7": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S8": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S9": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S10": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S11": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S12": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S13": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S14": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S15": [
+"off",
+"on",
+"accent"
+],
+"Drums T2 S16": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S1": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S2": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S3": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S4": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S5": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S6": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S7": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S8": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S9": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S10": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S11": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S12": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S13": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S14": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S15": [
+"off",
+"on",
+"accent"
+],
+"Drums T3 S16": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S1": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S2": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S3": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S4": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S5": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S6": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S7": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S8": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S9": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S10": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S11": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S12": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S13": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S14": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S15": [
+"off",
+"on",
+"accent"
+],
+"Drums T4 S16": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S1": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S2": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S3": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S4": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S5": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S6": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S7": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S8": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S9": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S10": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S11": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S12": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S13": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S14": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S15": [
+"off",
+"on",
+"accent"
+],
+"Drums T5 S16": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S1": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S2": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S3": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S4": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S5": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S6": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S7": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S8": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S9": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S10": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S11": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S12": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S13": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S14": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S15": [
+"off",
+"on",
+"accent"
+],
+"Drums T6 S16": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S1": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S2": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S3": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S4": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S5": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S6": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S7": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S8": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S9": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S10": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S11": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S12": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S13": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S14": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S15": [
+"off",
+"on",
+"accent"
+],
+"Drums T7 S16": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S1": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S2": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S3": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S4": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S5": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S6": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S7": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S8": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S9": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S10": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S11": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S12": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S13": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S14": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S15": [
+"off",
+"on",
+"accent"
+],
+"Drums T8 S16": [
+"off",
+"on",
+"accent"
+],
+"Daw Seq": [
+"pattern",
+"midi"
+],
+"Daw Drums": [
+"pattern",
+"midi"
+],
+"Fx Mod Type": [
+"off",
+"chorus",
+"flanger",
+"phaser"
+],
+"Fx Echo Type": [
+"ping pong",
+"stereo",
+"mono",
+"tape"
+],
+"Seq Direction": [
+"forward",
+"reverse",
+"bounce",
+"random"
+],
+"Gen Scale": [
+"auto",
+"minor",
+"dorian",
+"phrygian",
+"major",
+"mixolydian",
+"harmonic minor",
+"minor pentatonic",
+"major pentatonic"
+]
+}
+}
