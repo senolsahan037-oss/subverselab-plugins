@@ -45,7 +45,7 @@ public:
         Text x; x.face = getFont().getTypefaceName();
         for (size_t i = 0; i < ids.size(); ++i)
         {
-            x.words << juce::String::charToString (letterOf (*face, ids[i]));
+            x.words << letterOf (*face, ids[i]);
             const auto g = face->getGlyphBounds (ids[i]);
             if (g.isEmpty()) continue;                                                         // a space
             const auto r = g.transformedBy (juce::AffineTransform::scale (w, h).translated (places[i]).followedBy (t).followedBy (now.at));
@@ -74,13 +74,20 @@ private:
                         l.covered = in (l.r.getTopLeft()) && in (l.r.getTopRight()) && in (l.r.getBottomLeft()) && in (l.r.getBottomRight());
                     }
     }
-    static juce::juce_wchar letterOf (const juce::Typeface& f, int glyph)
+    // The letters a glyph stands for. A ligature (Windows' shaper draws "fi" in "file" as one glyph, the Mac's does not) gives
+    // back its letters, so the words read the same on both systems.
+    static juce::String letterOf (const juce::Typeface& f, int glyph)
     {
-        static std::map<juce::String, std::map<int, juce::juce_wchar>> known;
+        static std::map<juce::String, std::map<int, juce::String>> known;
         auto& m = known[f.getName() + f.getStyle()];
-        if (m.empty()) for (juce::juce_wchar c = 0x2300; c >= 32; --c) if (const auto g = f.getNominalGlyphForCodepoint (c)) m[(int) *g] = c;
+        if (m.empty())
+        {
+            const std::pair<juce::juce_wchar, const char*> ligatures[] { { 0xFB00, "ff" }, { 0xFB01, "fi" }, { 0xFB02, "fl" }, { 0xFB03, "ffi" }, { 0xFB04, "ffl" } };
+            for (auto& [c, letters] : ligatures) if (const auto g = f.getNominalGlyphForCodepoint (c)) m[(int) *g] = letters;
+            for (juce::juce_wchar c = 0x2300; c >= 32; --c) if (const auto g = f.getNominalGlyphForCodepoint (c)) m[(int) *g] = juce::String::charToString (c);
+        }
         const auto i = m.find (glyph);
-        return i != m.end() ? i->second : (juce::juce_wchar) '?';
+        return i != m.end() ? i->second : juce::String ("?");
     }
 };
 
