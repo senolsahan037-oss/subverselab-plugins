@@ -21,6 +21,7 @@
     Exit code 0 only if every check held.
 */
 #include <set>
+#include <map>
 #include <thread>
 #include <atomic>
 #include <JuceHeader.h>
@@ -415,33 +416,46 @@ int main (int argc, char** argv)
         check (p.engineParamsForTest()[svl::FLT_CUTOFF] == pr.params[svl::FLT_CUTOFF], "untouched parameters keep their exact value");
     }
 
-    // ---- 5. keyswitch write-back
+    // ---- 5. an old project saved on MICRO (owner 27 Dec 2026, "2": NORMAL and MICRO both go): it opens without an error, every MIDI key
+    // plays its piano pitch (0.00 ct), the keyswitch keys sound as notes and write no row. Proof by samples: the same MIDI through a project
+    // saved on NORMAL with no rows moved is identical, sample for sample, and the engine's pitch of each key is the key itself
     {
-        JingFangProcessor p;
-        p.loadPresetXml (root.getChildFile ("presets/Init/Init.xml").loadFileAsString());
-        auto set = [&] (const char* id, float v) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
-        set ("tuning.mode", 1); set ("tuning.keyswitch", 1); set ("tuning.keyswitch_low", 24);
-        p.setRateAndBufferSizeDetails (sr, 512); p.prepareToPlay (sr, 512);
-        juce::AudioBuffer<float> buf (2, 512);
-        juce::MidiBuffer m;
-        m.addEvent (juce::MidiMessage::noteOn (1, 24 + 4, (juce::uint8) 100), 10);    // E, first octave: to low
-        m.addEvent (juce::MidiMessage::noteOn (1, 24 + 12 + 9, (juce::uint8) 100), 20);   // A, second octave: to high
-        p.processBlock (buf, m);
-        float peak = 0; for (int c = 0; c < 2; ++c) peak = std::max (peak, buf.getMagnitude (c, 0, 512));
-        juce::MidiBuffer none;
-        for (int i = 0; i < 20; ++i) { p.processBlock (buf, none); for (int c = 0; c < 2; ++c) peak = std::max (peak, buf.getMagnitude (c, 0, 512)); }
-        check (peak == 0.0f, "keyswitch keys never sound (peak " + juce::String (peak) + ")");
-        p.runMessageWorkForTest();
-        const float e = p.apvts.getRawParameterValue ("tuning.row.e")->load(), a = p.apvts.getRawParameterValue ("tuning.row.a")->load(),
-                    c = p.apvts.getRawParameterValue ("tuning.row.c")->load();
-        check (juce::roundToInt (e) == 0 && juce::roundToInt (a) == 2 && juce::roundToInt (c) == 1,
-               "keyswitch rows written back to the host parameters (E " + juce::String (e) + ", A " + juce::String (a) + ", C " + juce::String (c) + ")");
-        p.processBlock (buf, none);
-        check (p.engineParamsForTest()[svl::TUNE_ROW0 + 4] == 0.0f && p.engineParamsForTest()[svl::TUNE_ROW0 + 9] == 2.0f,
-               "the write-back does not undo the engine's rows");
-        juce::MidiBuffer again; again.addEvent (juce::MidiMessage::noteOn (1, 24 + 4, (juce::uint8) 100), 0);
-        p.processBlock (buf, again); p.runMessageWorkForTest();
-        check (juce::roundToInt (p.apvts.getRawParameterValue ("tuning.row.e")->load()) == 1, "the same keyswitch again returns E to mid (host parameter)");
+        auto render = [&] (bool oldMicro, float* worstCt)
+        {
+            JingFangProcessor a;
+            a.loadPresetXml (root.getChildFile ("presets/Pluck/Saw Pluck.xml").loadFileAsString());
+            auto set = [&] (const char* id, float v) { auto* q = a.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+            if (oldMicro) { set ("tuning.mode", 1); set ("tuning.row.e", 0); set ("tuning.row.gb", 2); set ("tuning.row.b", 0); set ("tuning.keyswitch", 1); set ("tuning.keyswitch_low", 24); }
+            juce::MemoryBlock st; a.getStateInformation (st);
+            JingFangProcessor p;
+            p.setStateInformation (st.getData(), (int) st.getSize());
+            p.setRateAndBufferSizeDetails (sr, 512); p.prepareToPlay (sr, 512);
+            juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m;
+            int at = 0;
+            for (int k : { 64, 66, 59, 28, 45, 52, 71 }) m.addEvent (juce::MidiMessage::noteOn (1, k, (juce::uint8) 100), (at++) * 40);
+            std::vector<float> out;
+            for (int b = 0; b < 60; ++b)
+            {
+                p.processBlock (buf, m); m.clear();
+                out.insert (out.end(), buf.getReadPointer (0), buf.getReadPointer (0) + 512);
+                out.insert (out.end(), buf.getReadPointer (1), buf.getReadPointer (1) + 512);
+            }
+            p.runMessageWorkForTest();
+            float w = 0; for (int k = 0; k < 128; ++k) w = std::max (w, std::abs (p.engineForTest().keyPitch (k) - (float) k) * 100.0f);
+            if (worstCt != nullptr) *worstCt = w;
+            if (oldMicro)
+                check (p.exactValue (svl::TUNE_MODE) == 0.0f && juce::roundToInt (p.apvts.getRawParameterValue ("tuning.row.e")->load()) == 0
+                           && juce::roundToInt (p.apvts.getRawParameterValue ("tuning.row.a")->load()) == 1,
+                       "an old MICRO project opens on piano pitch: tuning mode " + juce::String (p.exactValue (svl::TUNE_MODE)) + " for the sound, its saved rows kept (E row "
+                           + juce::String (p.apvts.getRawParameterValue ("tuning.row.e")->load()) + "), no keyswitch wrote a row (A row " + juce::String (p.apvts.getRawParameterValue ("tuning.row.a")->load()) + ")");
+            return out;
+        };
+        float ctOld = 99, ctNew = 99;
+        const auto old = render (true, &ctOld), plain = render (false, &ctNew);
+        float d = 0, peak = 0; for (size_t i = 0; i < old.size(); ++i) { d = std::max (d, std::abs (old[i] - plain[i])); peak = std::max (peak, std::abs (old[i])); }
+        check (old.size() == plain.size() && d == 0.0f && peak > 0.01f && ctOld == 0.0f && ctNew == 0.0f,
+               "old MICRO project (E, B low, F# high, keyswitch on 24): MIDI E4 F#4 B3 E1 A2 E3 B4 sound identical to a NORMAL project (max diff " + juce::String (d)
+                   + ", peak " + juce::String (peak, 3) + "); every key's pitch off the piano: " + juce::String (ctOld, 2) + " ct");
     }
 
     // ---- 6. panel notes
@@ -907,10 +921,11 @@ int main (int argc, char** argv)
         check (d == 0.0f && ! JingFangProcessor::labUnlocked(), "Lab switched on but locked: output identical to the plain plug-in (max diff " + juce::String (d) + ")");
         std::vector<float> unl;
         const auto snd = withLab (true, &unl);
-        const bool fell = snd.size() == 1 && snd[0].first == 64 && std::abs (snd[0].second - 63.6f) < 1.0e-4f;
-        check (fell, "Lab unlocked: E reached from G plays its falling value 63.60 (" + (snd.empty() ? juce::String ("-") : juce::String (snd[0].second, 4)) + ")");
+        // owner 27 Dec 2026 ("jing fang'a da aynısını uygula"): the Lab is a guide, every key plays its piano pitch
+        const bool fell = snd.size() == 1 && snd[0].first == 64 && std::abs (snd[0].second - 64.0f) < 1.0e-4f;
+        check (fell, "Lab unlocked (a guide): E reached from G plays the piano's E 64.00 (" + (snd.empty() ? juce::String ("-") : juce::String (snd[0].second, 4)) + ")");
         float du = 0; for (size_t i = 0; i < plain.size(); ++i) du = std::max (du, std::abs (plain[i] - unl[i]));
-        check (du > 0.001f, "Lab unlocked: the falling E sounds different from the plain E (max diff " + juce::String (du, 4) + ")");
+        check (du < 1.0e-4f, "Lab unlocked (a guide): the E sounds as the plain E (max diff " + juce::String (du, 4) + ")");
         // the Lab with the arpeggiator and the sequencer, in a 24-step tuning (keys 60 and 62 = 60.0 and 61.0)
         auto pitchesWith = [&] (const std::function<void (JingFangProcessor&)>& setUp)
         {
@@ -944,9 +959,9 @@ int main (int argc, char** argv)
         auto setP = [] (JingFangProcessor& p, const char* id, float plain)
         { if (auto* hp = p.apvts.getParameter (id)) hp->setValueNotifyingHost (hp->convertTo0to1 (plain)); };
         const auto arp = pitchesWith ([&] (JingFangProcessor& p) { setP (p, "arp.on", 1); setP (p, "arp.octaves", 2); });
-        check (arp.first == std::set<int> { 61000, 73000 }, "Lab + arp in 24 steps: key 62 plays 61.000 and its octave 73.000 (" + arp.second + ")");
+        check (arp.first == std::set<int> { 62000, 74000 }, "Lab (a guide) + arp in 24 steps: key 62 plays 62.000 and its octave 74.000 (" + arp.second + ")");
         const auto seqp = pitchesWith ([&] (JingFangProcessor& p) { setP (p, "seq.on", 1); setP (p, "seq.length", 2); setP (p, "seq.s2.note", 1); });
-        check (seqp.first == std::set<int> { 61000, 61500 }, "Lab + seq in 24 steps: step 2's +1 is the next step of the tuning, 61.500 (" + seqp.second + ")");
+        check (seqp.first == std::set<int> { 62000, 63000 }, "Lab (a guide) + seq in 24 steps: step 2's +1 is the next key, 63.000 (" + seqp.second + ")");
 
         JingFangProcessor a;
         withLab (true, nullptr, &a);
@@ -1038,9 +1053,11 @@ int main (int argc, char** argv)
             // the Indian / Chinese melodies (tag "world") glide and slide between their notes (legato, slides): there every table pitch of the phrase must be
             // reached exactly; the makam phrases stay strict: nothing else may sound
             const bool world = xml.contains (",world");
-            bool reached = ! wantP.empty(); juce::String missed;
-            for (int w : wantP) if (gotP.count (w) == 0) { reached = false; missed << juce::String (w / 1000.0, 3) << " "; }
-            check (world ? reached : (! wantP.empty() && gotP == wantP), f.getFileNameWithoutExtension() + ": the phrase plays the tuning's pitches" + (world ? " (each reached; glides allowed; missed: " + missed.trim() + ") " : " (") + txt.trim().substring (0, 600) + ")");
+            // owner 27 Dec 2026 ("jing fang'a da aynısını uygula"): the Lab is a guide, every key plays its piano pitch: the phrase's notes sound on the keys
+            std::set<int> wantK; for (int w : wantP) wantK.insert (juce::roundToInt (w / 1000.0) * 1000);
+            bool reached = ! wantK.empty(); juce::String missed;
+            for (int w : wantK) if (gotP.count (w) == 0) { reached = false; missed << juce::String (w / 1000.0, 3) << " "; }
+            check (world ? reached : (! wantK.empty() && gotP == wantK), f.getFileNameWithoutExtension() + ": the phrase plays its keys' piano pitches" + (world ? " (each reached; glides allowed; missed: " + missed.trim() + ") " : " (") + txt.trim().substring (0, 600) + ")");
             // an ordinary preset afterwards: the Lab goes off
             p.loadPresetIndex (indexOf (p, "Winds", "Oboe"));
             check (! p.labState().on && ! p.labFromPreset(), f.getFileNameWithoutExtension() + ": the next ordinary preset turns the Lab off");
@@ -1759,6 +1776,57 @@ int main (int argc, char** argv)
             check (loud == 0, juce::String ((int) p.presets().size()) + " presets only loaded, no key: " + juce::String (tiny) + " not exactly zero, " + juce::String (loud) + " over -120 dB; the loudest "
                    + (tiny > 0 ? which + " " + juce::String (juce::Decibels::gainToDecibels (worst, -300.0f), 1) + " dB" : juce::String ("0")));
         }
+    }
+
+    // ---- 15. chords from a MIDI keyboard (owner 27 Dec: "midi klavye var ve akorlar klavyeye oturmuyor"). A keyboard sends a
+    // chord's notes a few ms apart, in whatever order the fingers land; a maqam with falling values must give every key of the
+    // chord the same pitch whatever that order is (a falling value only for a note that follows a higher one as a melody does).
+    if (only == 0 || only == 15)
+    {
+        JingFangProcessor p;
+        p.loadPresetIndex (0);
+        p.setRateAndBufferSizeDetails (48000, 256); p.prepareToPlay (48000, 256);
+        juce::AudioBuffer<float> buf (2, 256); juce::MidiBuffer m;
+        auto blocks = [&] (int n) { for (int i = 0; i < n; ++i) { p.processBlock (buf, m); m.clear(); } };
+        const std::vector<std::vector<int>> chords { { 57, 60, 64 }, { 60, 64, 67 }, { 62, 65, 69 }, { 64, 67, 71 }, { 55, 59, 62 }, { 59, 62, 65, 69 }, { 53, 57, 60, 64 }, { 62, 66, 69 }, { 59, 62, 66 }, { 54, 57, 62, 66 } };
+        int makams = 0, chordsDiffer = 0, chordsTried = 0; float worst = 0; juce::String worstText;
+        for (const char* id : { "ussak", "huzzam", "hicaz", "rast", "saba", "segah", "kurdi" })
+        {
+            auto st = p.labState(); jflab::Tuning t; if (! jflab::builtin::find (id, t)) continue;
+            if (! t.directional()) continue;
+            ++makams; st.a = t; st.on = true; st.directional = true; st.adaptive = false; st.morph = 0; p.setLabState (st); p.labTakenByUser();
+            blocks (2);
+            for (int lead : { -1, 72 })                                           // a new phrase; after a melody note (C5, 0.3 s before)
+            for (const auto& c : chords)
+            {
+                std::map<int, float> got[2];
+                for (int order = 0; order < 2; ++order)
+                {
+                    blocks (400);                                                  // > 1.5 s: a new phrase
+                    if (lead >= 0) { m.addEvent (juce::MidiMessage::noteOn (1, lead, (juce::uint8) 100), 0); blocks (40); m.addEvent (juce::MidiMessage::noteOff (1, lead), 0); blocks (20); }
+                    for (size_t i = 0; i < c.size(); ++i)
+                        m.addEvent (juce::MidiMessage::noteOn (1, c[order == 0 ? i : c.size() - 1 - i], (juce::uint8) 100), (int) i * 72);   // 1.5 ms apart
+                    blocks (4);
+                    for (auto& [k, pitch] : p.labSounding()) got[order][k] = pitch;
+                    for (int k : c) m.addEvent (juce::MidiMessage::noteOff (1, k), 0);
+                    blocks (4);
+                }
+                ++chordsTried;
+                float d = 0; juce::String txt;
+                for (int k : c)
+                {
+                    const float a = got[0].count (k) ? got[0][k] : -1, b = got[1].count (k) ? got[1][k] : -1;
+                    d = juce::jmax (d, std::abs (a - b) * 100.0f);
+                    txt << k << ": " << juce::String (a, 3) << "/" << juce::String (b, 3) << " ";
+                }
+                if (d > 0.01f) ++chordsDiffer;
+                if (d > worst) { worst = d; worstText = juce::String (id) + " " + txt; }
+                std::printf ("  chord %-7s %s%s up/down: %s(%.2f ct)\n", id, lead < 0 ? "" : "after 72, ", juce::String (c[0]).toRawUTF8(), txt.toRawUTF8(), d);
+            }
+        }
+        check (makams > 0 && chordsDiffer == 0, juce::String (makams) + " maqams with falling values, " + juce::String (chordsTried)
+                   + " chords (new phrase and after a melody note) sent low-to-high and high-to-low 1.5 ms apart: " + juce::String (chordsDiffer) + " sound otherwise (largest "
+                   + juce::String (worst, 1) + " ct" + (worstText.isEmpty() ? juce::String() : ", " + worstText) + ")");
     }
 
     std::printf ("\nplugin_check: %d passed, %d failed\n", gPass, gFail);

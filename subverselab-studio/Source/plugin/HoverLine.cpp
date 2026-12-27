@@ -77,7 +77,7 @@ const Row kRows[] = {
     { "tuning.reference", "A4", "the pitch of the A above middle C; every note moves with it" },
     { "tuning.row_up", "HIGH ROW", "how many grid steps the high row plays above the key" },
     { "tuning.row_down", "LOW ROW", "how many grid steps the low row plays below the key" },
-    { "tuning.keyswitch", "KEYSWITCH", "in MICRO, 24 silent keys move a note to its low or high row as you play" },
+    { "tuning.keyswitch", "KEYSWITCH", "no effect: MIDI keys play piano pitch (27 Dec 2026)" },
     { "tuning.keyswitch_low", "KEYSWITCH FROM", "the first of the 24 keys that move the rows" },
 
     { "fx.drive.amount", "DRIVE", "warms the sound, then pushes it hard" },

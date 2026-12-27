@@ -261,10 +261,12 @@ void JingFangEditor::build()
         else if (id == "pitch") addScope (new PitchScope (proc), r);
     }
 
-    // ---- keyboard deck and the NORMAL / MICRO keys
-    panel.addAndMakeVisible (normalBtn); normalBtn.setBounds (btn ("normal"));
-    panel.addAndMakeVisible (microBtn); microBtn.setBounds (btn ("micro"));
-    panel.addAndMakeVisible (labBtn); labBtn.setBounds (btn ("lab"));
+    // ---- keyboard deck. NORMAL and MICRO are gone (owner 27 Dec 2026, "2"): every MIDI key plays its piano pitch, the outer rows on
+    // the screen and the wheel give the commas. The two keys stay as hidden members (the demo film's script still names them);
+    // LAB takes MICRO's middle place in PLAY
+    panel.addChildComponent (normalBtn); normalBtn.setBounds (btn ("normal"));
+    panel.addChildComponent (microBtn); microBtn.setBounds (btn ("micro"));
+    panel.addAndMakeVisible (labBtn); labBtn.setBounds (btn ("micro"));
     labBtn.isOn = [this] { return labDoor != nullptr && labDoor->isOpenOrOpening(); };
     labBtn.onClick = [this] { openDoor (labDoor != nullptr && labDoor->isOpenOrOpening() ? 0 : 3); };
     labBtn.setTooltip (JingFangProcessor::labUnlocked() ? "LAB: tunings to load, learn from a recording and morph" : "LAB: the Tuning Lab (locked in this version)");
@@ -358,11 +360,10 @@ void JingFangEditor::build()
                    "notes. VOICES: how many can sound at once. VEL: how much velocity changes the level. BEND: pitch-wheel range in "
                    "semitones. LEVEL: how loud the synth is, before the effects.", sec ("VOICE  OUTPUT"), mark ("VOICE  OUTPUT") },
         { "Tuning", "GRID divides the octave into equal steps (53: one step is 22.64 cents). HIGH ROW and LOW ROW: how many steps the "
-                    "high and low rows are away. A4: the reference pitch. KEYSWITCH: 24 keys from the KEYSWITCH key move a pitch class "
-                    "while you play (first octave to low, second to high, again to mid); they never sound.", sec ("TUNING"), mark ("TUNING") },
-        { "Normal and micro", "NORMAL: every key plays its usual note, from any MIDI keyboard, the host or the computer keys. MICRO: "
-                              "each pitch class plays on the row shown above the keyboard. LAB opens the Tuning Lab.", sec ("PLAY"), mark ("PLAY") },
-        { "Tuning Lab", "Two tunings, A and B. LOAD reads Scala files (.scl, .kbm); LEARN listens to a recording of a solo line and "
+                    "high and low rows on the screen are away. A4: the reference pitch.", sec ("TUNING"), mark ("TUNING") },
+        { "Keys", "Every key plays its piano pitch, from any MIDI keyboard, the host or the computer keys. The middle row on the screen is the key as it is; "
+                  "the high and low rows play it a grid step above or below. The wheel's STEP bends to the next step. LAB opens the Tuning Lab.", sec ("PLAY"), mark ("PLAY") },
+        { "Tuning Lab", "A guide: the Lab's tuning marks its notes on the keys (the others pale) and the wheel's STEP bends to its pitches; every key still plays its piano pitch. Two tunings, A and B. LOAD reads Scala files (.scl, .kbm); LEARN listens to a recording of a solo line and "
                         "finds its steps, and when a step sounds lower on the way down than on the way up, it keeps both; EXPORT "
                         "writes them back as Scala files. MORPH moves every key from A to B. DIRECTION plays a step's falling value "
                         "when the melody comes down onto it. ADAPTIVE lets each new note settle on the simple ratio nearest its "
@@ -373,10 +374,9 @@ void JingFangEditor::build()
                     "next key of the tuning that plays, however far that is; with SEMI it bends by the BEND knob's semitones. The pitch wheel of "
                     "your MIDI keyboard moves it too, and so do the computer keys: Shift up, Ctrl down, Alt vibrato.",
                     bendStrip.getBounds() + keyboard.getPosition(), { keyboard.getX() + 14, keyboard.getY() + 12 } },
-        { "The three rows", "Top = high row, middle = the usual keys, bottom = low row. Normal: click to play (the outer rows sound "
-                            "one row away); computer keys as in Live: A W S E D F T G Y H U J K, Z / X octave. Micro: a click plays; "
-                            "click the strip above (or right-click a key) to move its pitch class low, mid, high. Computer keys: Z row low, A row mid, Q row high, "
-                            "the letters are the white keys, Shift sharpens; left / right arrow: octave.", keyboard.getBounds(), { keyboard.getX() + 64, keyboard.getY() + 12 } },
+        { "The three rows", "Top = high row, middle = the usual keys, bottom = low row. Click to play: the middle row is the key at its piano pitch, "
+                            "the outer rows sound one grid step away. Computer keys as in Live: A W S E D F T G Y H U J K, Z / X octave. "
+                            "A MIDI keyboard always plays the piano's pitch; the wheel's STEP bends to the next step.", keyboard.getBounds(), { keyboard.getX() + 64, keyboard.getY() + 12 } },
         { "Effects", "DRIVE warms and pushes the sound (TONE darkens or brightens it). ECHO repeats it in time with the song: TIME is the "
                      "note length, FEEDBACK how many repeats, DAMP darkens each repeat. REVERB puts it in a room or a hall: SIZE, DECAY, "
                      "PRE (the gap before the room answers), DAMP. MIX sets how much of each you hear. FX RACK opens the rest of the rack, in "
@@ -392,7 +392,7 @@ void JingFangEditor::build()
                    "and RATCH knobs and ROW, SLIDE and ACC switches appear on the right), click an empty place to add a note, drag to move it, "
                    "double-click to remove it, shift-click to add a chord note; the selector at the left sets the order: forward, reverse, bounce or "
                    "random; the sequencer follows the key you hold (HOLD) or runs on its own (FREE; PLAY starts it, again stops it). GENERATE writes "
-                   "a pattern for the loaded sound (ROLL: all new, RHYTHM: new rhythm, NOTES: new notes; DENSITY, COMPLEX, MUTATE, RANGE, MICRO; the "
+                   "a pattern for the loaded sound (ROLL: all new, RHYTHM: new rhythm, NOTES: new notes; DENSITY, COMPLEX, MUTATE, RANGE; the "
                    "arrows step through your recent rolls). DRUM opens the drum "
                    "machine: eight tracks, each playing a drum sound you pick, with 16 steps (click: on, again: accent; right-click: off); hold a "
                    "key to play the beat, or PLAY to run it on its own; ROLL writes a new beat for the kit. CLEAR "

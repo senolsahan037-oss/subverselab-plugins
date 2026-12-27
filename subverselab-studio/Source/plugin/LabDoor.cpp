@@ -48,8 +48,7 @@ LabDoor::LabDoor (JingFangProcessor& p, juce::Rectangle<int> fullBounds) : proc 
         ck ("LOAD", 74, [this, which] { loadMenu (which); }, "LOAD: a built-in tuning, a Scala file (.scl) or a key map (.kbm)");
         ck ("LEARN", 80, [this, which] { choose (which, true); }, "LEARN: finds the tuning in a recording of a solo line");
         ck ("EXPORT", 84, [this, which] { exportTuning (which); }, "EXPORT: saves the tuning as Scala files (.scl and .kbm)");
-        ck ("12 EQUAL", 96, [this, which] { apply ([which] (auto& s) { (which == 0 ? s.a : s.b) = jflab::Tuning(); }); status = "Back to 12 equal."; repaint(); },
-            "12 EQUAL: back to the usual twelve equal steps");
+        // no 12 EQUAL here since 27 Dec 2026 (owner: "BİR NORMAL BUTONU KOYUP 12 EQUALL I ÇIKARACAN"): NORMAL on the front plays piano pitch, the tunings kept
     }
     // ---- bat-lever switches: LAB ON / DIRECTION / ADAPTIVE
     for (auto& sw : *D["lab_switches"].getArray())
@@ -58,7 +57,7 @@ LabDoor::LabDoor (JingFangProcessor& p, juce::Rectangle<int> fullBounds) : proc 
         auto get = [this, what] { const auto& s = proc.labState(); return (what == "on" ? s.on : what == "directional" ? s.directional : s.adaptive) ? 2 : 0; };
         auto set = [this, what] (int pos) { apply ([what, pos] (auto& s) { (what == "on" ? s.on : what == "directional" ? s.directional : s.adaptive) = pos == 2; }); };
         auto* b = static_cast<BatSwitch*> (add (new BatSwitch (get, set, 2), partBox (sw["c"], (float) (double) sw["d"])));
-        b->setTooltip (what == "on" ? "LAB: decides the pitch of every note; off: the TUNING panel does"
+        b->setTooltip (what == "on" ? "LAB: marks tuning A's notes on the keys; keys stay at piano pitch"
                      : what == "directional" ? "DIRECTION: a step plays its falling pitch when the melody comes down"
                                              : "ADAPTIVE: each new note settles on the nearest simple ratio");
     }
@@ -210,7 +209,7 @@ void LabDoor::loadMenu (int which)
 {
     if (locked() || learning) return;
     juce::Component::SafePointer<LabDoor> self (this);
-    loadList (which).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (owned[(size_t) (which * 4)].get()), [self, which] (int r)
+    loadList (which).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (owned[(size_t) (which * 3)].get()), [self, which] (int r)
     {
         if (self == nullptr || r == 0) return;
         if (r == 1000) self->choose (which, false);
@@ -329,7 +328,8 @@ void LabDoor::drawCard (juce::Graphics& g, juce::Rectangle<float> c, int which)
     const auto& t = which == 0 ? proc.labState().a : proc.labState().b;
     g.setColour (kKeyText);
     g.setFont (heros (15.0f, true));
-    g.drawText (juce::String (t.name), RF (c.getX() + 12.0f, c.getY() + 6.0f, c.getWidth() - 24.0f, 20.0f), juce::Justification::centredLeft, true);
+    const auto title = jflab::isPlainTwelve (t) ? juce::String ("Nothing loaded: piano pitch") : juce::String (t.name);   // no "12 equal" as a choice (27 Dec 2026)
+    g.drawText (title, RF (c.getX() + 12.0f, c.getY() + 6.0f, c.getWidth() - 24.0f, 20.0f), juce::Justification::centredLeft, true);
     juce::String info;
     info << t.size() << " steps, period " << juce::String (t.period(), 1) << " ct";
     if (t.directional()) info << ", climbing and falling values";

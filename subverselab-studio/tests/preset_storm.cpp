@@ -268,8 +268,8 @@ int main (int argc, char** argv)
         l.processBlock (b, none);
         float worstCt = 0;
         for (int k = 0; k < 128; ++k) worstCt = std::max (worstCt, 100.0f * std::abs (l.engineForTest().keyPitch (k) - before[(size_t) k]));
-        check (lab >= 0 && l.labActive() && moved > 0 && worstCt < 0.01f,
-               "Lab tuning survives a new prepare: " + juce::String (moved) + " keys off 12-equal, largest change after prepare " + juce::String (worstCt, 2) + " ct");
+        check (lab >= 0 && l.labActive() && moved == 0 && worstCt < 0.01f,   // owner 27 Dec 2026: the Lab is a guide, the keys stay at piano pitch
+               "Lab (a guide) stays on through a new prepare, the keys at piano pitch: " + juce::String (moved) + " keys off 12-equal, largest change after prepare " + juce::String (worstCt, 2) + " ct");
     }
 
     std::mt19937 rng (seed);

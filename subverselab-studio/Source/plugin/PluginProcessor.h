@@ -173,6 +173,8 @@ public:
     };
     static bool labUnlocked() noexcept { return jflab::Lab::unlocked(); }
     bool labActive() const noexcept { return labUnlocked() && labOnA.load(); }
+    int labKeyMask() const noexcept { return labActive() ? labMask.load() : 0; }   // keys of the guide's maqam, 0 = none / every key
+    float labKeyCents (int key) const;                                               // the Lab's pitch of a key against the piano, cents (message thread)
     const LabState& labState() const noexcept { return labMsg; }   // message thread
     void setLabState (const LabState&);                            // message thread: rebuilds the tables, hands them over
     /** a preset with <labtuning a="rast"/> loads that built-in tuning into A and turns the Lab on (a saved one may carry a tuning of
@@ -200,7 +202,7 @@ public:
     void genSetLock (int unit, bool notes, bool on) { auto& u = genUnits[(size_t) juce::jlimit (0, 1, unit)]; (notes ? u.lockN : u.lockR) = on; }
     const GenUnit& genUnit (int unit) const { return genUnits[(size_t) juce::jlimit (0, 1, unit)]; }
     svl::gen::Role genRole() const;                               // what the SEQ door writes for the loaded sound
-    bool genMicroAllowed() const;                                 // the keyboard on MICRO and the Lab off
+    bool genMicroAllowed() const;                                 // the keyboard on MICRO and the Lab off: never since 27 Dec 2026 (no MICRO)
     juce::String genWrites (int unit) const;                      // "MELODY · DORIAN", "BEAT · BREAKBEAT"
     svl::gen::SeqPattern genCurrentSeq() const;                   // the steps as they are now (user edits included)
     void genSeedRandomForTest (juce::int64 s) { genRandom.setSeed (s); }
@@ -333,7 +335,10 @@ private:
     std::atomic<int> labDirA2 { 1 };
     std::array<std::atomic<float>, 128> labHeld {};            // pitch per sounding key, -1 = silent
     bool labWasActive = false;                                 // audio thread
-    int labTableSent = -1;                                     // audio thread: the Lab table version the engine's tuning table holds
+    /** owner 27 Dec 2026: "makam normal ayrımını tamamen kaldıralım … makam butonu sadece bizi midi klavyede nereye basacağımızı gösteren bir klavuz olsun klavye seti değişmesin" (FARABI), "jing fang'a da aynısını uygula": the Lab's tuning marks the keys and is where STEP bends to; it never retunes a key. true brings back the tuned keys. */
+    static constexpr bool kLabTunesKeys = false;
+    int labTableSent = -1, labStepSent = -1;
+    std::atomic<int> labMask { 0 };                            // the Lab's maqam keys (12 bits; 0 = every key), for the keyboard's guide                                     // audio thread: the Lab table version the engine's tuning table holds
     void labNoteOn (int key, float vel, int offset, double timeSec, int member = 0) noexcept;   // member: the MPE channel, 0 = a plain note
     double labSr = 48000, labTime = 0;                         // audio thread: running time for the phrase rule
     std::atomic<bool> labCancel { false };                     // the destructor stops a running LEARN

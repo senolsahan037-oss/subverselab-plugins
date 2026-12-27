@@ -277,6 +277,12 @@ void JingFangProcessor::applyHostChanges()
             engine.setParam (i, exact[(size_t) i]);
         }
     }
+    if (exact[(size_t) svl::TUNE_MODE] != 0.0f)
+    {   // no MICRO since 27 Dec 2026 (owner, "2": NORMAL and MICRO both go): every MIDI key plays its piano pitch in every mode;
+        // the commas come from the keyboard's outer rows on the screen and from the wheel. An old project saved on MICRO opens on this.
+        exact[(size_t) svl::TUNE_MODE] = 0.0f;
+        engine.setParam (svl::TUNE_MODE, 0.0f);
+    }
     for (int i = 0; i < svl::kNumParams; ++i)
     {
         exactShared[(size_t) i].store (exact[(size_t) i], std::memory_order_relaxed);
@@ -371,26 +377,29 @@ void JingFangProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     // Tuning Lab: switching it on or off releases what sounds, so no note keeps a pitch from the other path
     const bool labNow = labActive();
-    if (labNow != labWasActive)
+    if (labNow != labWasActive && kLabTunesKeys)
     {
         engine.allNotesOff (0);
         labForget();
-        labWasActive = labNow;
     }
+    labWasActive = labNow;                            // the guide coming or going leaves what sounds alone (the keys keep their pitch)
     // the Lab's (morphed, rising) table is the engine's tuning table while the Lab is on, so the arp and the sequencer resolve
     // their keys through it (a step's +1 = the next key = the next step of the tuning); off: the usual 12-equal table
-    if (labNow && lab.tableVersion() != labTableSent)
+    if (kLabTunesKeys && labNow && lab.tableVersion() != labTableSent)
     {
         engine.setTuning (lab.risingTable().data());
         labTableSent = lab.tableVersion();
     }
-    else if (! labNow && labTableSent != -1)
+    else if (! (kLabTunesKeys && labNow) && labTableSent != -1)
     {
         std::array<float, 128> id {};
         for (int k = 0; k < 128; ++k) id[(size_t) k] = (float) k;
         engine.setTuning (id.data());
         labTableSent = -1;
     }
+    if (labNow && lab.tableVersion() != labStepSent) { engine.setStepTargets (lab.risingTable().data()); labStepSent = lab.tableVersion(); }   // STEP reaches the commas
+    else if (! labNow && labStepSent != -1) { engine.setStepTargets (nullptr); labStepSent = -1; }
+    engine.setStepMask (labNow ? labMask.load (std::memory_order_relaxed) : 0);
     lab.settings.directional = labDirOnA.load();
     lab.settings.adaptive = labAdaptA.load();
     lab.settings.adaptiveWindowCents = labWindowA.load();
@@ -638,7 +647,7 @@ svlscore::feed::Scale JingFangProcessor::scoreScale() const
 {
     svlscore::feed::Scale s;                                   // the TUNING panel's rows come on top of it (ScoreFeed.h, keyPitch)
     if (! labActive()) return s;
-    s.table = lab.risingTable();
+    if (kLabTunesKeys) s.table = lab.risingTable();           // the Lab as a guide: the keys sound, and are written, at piano pitch
     const auto plain = [] (const std::string& n) { return juce::String (n).upToFirstOccurrenceOf (" (", false, false); };
     const float m = labMsg.morph;
     s.name = m <= 0.0f ? labMsg.a.name : m >= 1.0f ? labMsg.b.name
@@ -827,7 +836,7 @@ void JingFangProcessor::pushPreset (const svl::ParamSet& valuesIn, const svl::Pr
         const juce::SpinLock::ScopedLockType lock (pendingLock);
         for (int i = 0; i < svl::kNumParams; ++i)
         {
-            pendingExact[i] = svl::clampParam (i, values[i]);
+            pendingExact[i] = i == svl::TUNE_MODE ? 0.0f : svl::clampParam (i, values[i]);   // no MICRO (27 Dec 2026)
             pendingRaw[(size_t) i] = raw[(size_t) i]->load();
             exactShared[(size_t) i].store (pendingExact[i]);
             rawShared[(size_t) i].store (pendingRaw[(size_t) i], std::memory_order_release);
@@ -1319,6 +1328,12 @@ void JingFangProcessor::labNoteOn (int key, float vel, int offset, double timeSe
     const bool keyswitch = micro && exact[svl::KSW_MODE] > 0.5f && key >= ksLow && key < ksLow + 24;
     const bool drumKey = exact[svl::DRUMS_ON] > 0.5f && exact[svl::DRUMS_KEYS] > 0.5f && key >= 36 && key <= 43;
     if (keyswitch || drumKey) { keyOn(); return; }   // the engine's own handling (never sounds as a note)
+    if (! kLabTunesKeys)
+    {   // the Lab is a guide on the keys: every key plays its piano pitch (MICRO's rows still apply), STEP bends for the commas
+        labHeld[(size_t) juce::jlimit (0, 127, key)].store (engine.keyPitch (key));
+        keyOn();
+        return;
+    }
     const float p = lab.noteOn (key, timeSec);
     const float tab = lab.risingTable()[(size_t) juce::jlimit (0, 127, key)];
     const float rows = engine.keyPitch (key) - tab;                   // the TUNING rows on top of the table (0 in normal mode)
@@ -1338,6 +1353,17 @@ void JingFangProcessor::setLabState (const LabState& st)
     labDirOnA.store (st.directional); labAdaptA.store (st.adaptive);
     labWindowA.store (st.window); labPullA.store (st.pull);
     labOnA.store (st.on);
+    int mask = 0;                                     // the guide's keys: a built-in maqam's own notes (a key at -1 is not one); any other table: every key
+    for (auto& en : jflab::builtin::entries())
+        if (st.a.name == en.name || st.a.name == en.id)
+            for (int k = 0; k < 12; ++k) mask |= en.commas[k] >= 0 ? (1 << k) : 0;
+    labMask.store (mask);
+}
+
+float JingFangProcessor::labKeyCents (int key) const
+{
+    if (! labActive()) return 0.0f;
+    return (lab.risingTable()[(size_t) juce::jlimit (0, 127, key)] - (float) key) * 100.0f;
 }
 
 std::vector<std::pair<int, float>> JingFangProcessor::labSounding() const
@@ -1396,6 +1422,7 @@ bool JingFangProcessor::labStateFromXml (const juce::String& xml, LabState& st)
     st.morph = juce::jlimit (0.0f, 1.0f, num ("morph", 0)); st.window = num ("window", 20); st.pull = juce::jlimit (0.0f, 1.0f, num ("pull", 0.5f));
     tuningFromBlob (juce::String (svl::detail::attr (e, "a")), st.a);
     tuningFromBlob (juce::String (svl::detail::attr (e, "b")), st.b);
+    if (st.on && jflab::isPlainTwelve (st.a) && (st.morph <= 0.0f || jflab::isPlainTwelve (st.b))) st.on = false;   // the old 12 EQUAL: NORMAL on
     return true;
 }
 

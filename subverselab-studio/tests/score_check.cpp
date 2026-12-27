@@ -464,15 +464,15 @@ int main (int argc, char** argv)
         s.p.scoreClear(); s.tune ("ussak");
         s.key (71);
         const auto u = s.take();
-        const double seg = tuningOf ("ussak").table()[71];
+        const double seg = 71.0;   // owner 27 Dec 2026: the Lab is a guide, B sounds and is written at the piano's B
         check (u.size() == 1 && std::abs (u[0].pitch - seg) < 0.01 && s.p.scoreMemory.liveScale.name == tuningOf ("ussak").name,
-               "Ussak: B is written at its comma pitch " + std::to_string (u.empty() ? 0.0 : u[0].pitch).substr (0, 7) + " (table " + std::to_string (seg).substr (0, 7) + "), the take names the tuning (" + s.p.scoreMemory.liveScale.name + ")");
+               "Ussak (a guide): B is written at the piano's B " + std::to_string (u.empty() ? 0.0 : u[0].pitch).substr (0, 7) + " (table " + std::to_string (seg).substr (0, 7) + "), the take names the tuning (" + s.p.scoreMemory.liveScale.name + ")");
         s.p.scoreClear(); s.tune ("ussak", "hicaz", 0.5f);
         s.key (73);
         const auto mo = s.take();
-        const double half = 0.5 * (tuningOf ("ussak").table()[73] + tuningOf ("hicaz").table()[73]);
+        const double half = 73.0;   // a guide: the key's piano pitch
         check (mo.size() == 1 && std::abs (mo[0].pitch - s.p.scoreMemory.liveScale.table[73]) < 0.01 && std::abs (mo[0].pitch - half) < 0.02 && s.p.scoreMemory.liveScale.name.find ("50 %") != std::string::npos,
-               "MORPH half way: C# is written where it sounds, " + std::to_string (mo.empty() ? 0.0 : mo[0].pitch).substr (0, 7) + " (between the tunings: " + std::to_string (half).substr (0, 7) + "), named " + s.p.scoreMemory.liveScale.name);
+               "MORPH half way (a guide): C# is written where it sounds, " + std::to_string (mo.empty() ? 0.0 : mo[0].pitch).substr (0, 7) + " (the piano's C#: " + std::to_string (half).substr (0, 7) + "), named " + s.p.scoreMemory.liveScale.name);
         { auto st = s.p.labState(); st.on = false; st.morph = 0; s.p.setLabState (st); s.work(); }
         s.set ("tuning.reference", 432); s.p.scoreClear();
         s.key (69);
@@ -567,8 +567,8 @@ int main (int argc, char** argv)
         for (int i = 0; i < 18; ++i) { s.key (keys[i], 90, 0.4, i % 5 == 4 ? 0.35 : 0.1); room->tick(); }
         s.set ("seq.on", 1); tick (); s.set ("seq.on", 0); tick();
         const auto* l = room->piece();
-        check (armed && room->shown() == Kind::live && l != nullptr && l->numNotes == 18 && l->edo == Edo::E53 && room->stripText().startsWith ("REC is on"),
-               "REC: red, LIVE takes the page and keeps it; 18 played notes are on the staff in commas (" + n (l ? (size_t) l->numNotes : 0) + ")");
+        check (armed && room->shown() == Kind::live && l != nullptr && l->numNotes == 18 && l->edo == Edo::E12 && room->stripText().startsWith ("REC is on"),
+               "REC: red, LIVE takes the page and keeps it; 18 played notes are on the staff at piano pitch, 12-equal (the Lab / tuning is a guide since 27 Dec 2026) (" + n (l ? (size_t) l->numNotes : 0) + ")");
         pic ("score_live.png");
         room->press ("OVERDUB");
         const bool sameTake = room->stripText() == "REC is on: a new take.";

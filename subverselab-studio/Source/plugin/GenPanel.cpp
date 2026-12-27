@@ -291,13 +291,10 @@ SeqGenPanel::SeqGenPanel (JingFangProcessor& p, KnobMaker makeKnob, std::functio
     key ("ROLL", { 124, 8, 84, 28 }, "ROLL: a new pattern for this sound; at MUTATE 100 % unlike your last 16", [this] { proc.genRoll (0, 0); });
     key ("RHYTHM", { 214, 8, 84, 28 }, "RHYTHM: a new rhythm; the notes stay", [this] { proc.genRoll (0, 1); });
     key ("NOTES", { 304, 8, 84, 28 }, "NOTES: new notes; the rhythm stays", [this] { proc.genRoll (0, 2); });
-    const char* const ks[] = { "gen.density", "gen.complexity", "gen.mutate", "gen.range", "gen.micro" };
-    for (int i = 0; i < 5; ++i)
-    {
-        if (proc.apvts.getParameter (ks[i]) == nullptr) continue;
-        auto& kn = makeKnob (ks[i], "", juce::Rectangle<int> (34, 34).withCentre ({ 430 + i * 58, 24 }), this);
-        if (i == 4) microKnob = &kn;
-    }
+    // no MICRO knob since 27 Dec 2026 (no MICRO mode: GENERATE writes whole keys; gen.micro stays a parameter for old projects)
+    const char* const ks[] = { "gen.density", "gen.complexity", "gen.mutate", "gen.range" };
+    for (int i = 0; i < 4; ++i)
+        if (proc.apvts.getParameter (ks[i]) != nullptr) makeKnob (ks[i], "", juce::Rectangle<int> (34, 34).withCentre ({ 430 + i * 58, 24 }), this);
     if (proc.apvts.getParameter ("gen.scale") != nullptr) add (new TypeStepper (proc, "gen.scale"), { 998, 6, 140, 24 });
     auto* prev = key ("", { 998, 36, 68, 24 }, "BACK: the roll before", [this] { proc.genHistory (0, -1); });
     prev->arrow = -1;
@@ -342,14 +339,6 @@ void SeqGenPanel::selectStep (int s)
 void SeqGenPanel::tick()
 {
     pianoRoll.tick();
-    const bool microOk = proc.genMicroAllowed();
-    if (microKnob != nullptr && microOk != microShown)
-    {
-        microShown = microOk;
-        microKnob->setEnabled (microOk); microKnob->setAlpha (microOk ? 1.0f : 0.3f);
-        microKnob->setTooltip (microOk ? "" : "works with the keyboard on MICRO and the Lab off; otherwise it writes whole keys");
-        repaint (juce::Rectangle<int> (640, 40, 60, 30));
-    }
     const auto& u = proc.genUnit (0);
     const auto writes = proc.genWrites (0);
     const juce::String seeds = u.r < 0 ? juce::String ("-") : "R " + juce::String (u.r).paddedLeft ('0', 4) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 N ")) + juce::String (juce::jmax (0, u.n)).paddedLeft ('0', 4)
@@ -369,11 +358,11 @@ void SeqGenPanel::paint (juce::Graphics& g)
     g.setColour (kKeyTextDim); g.setFont (heros (9.0f, false));
     const char* under[] = { "all new", "keeps the notes", "keeps the rhythm" };
     for (int i = 0; i < 3; ++i) g.drawText (under[i], juce::Rectangle<float> (124.0f + i * 90.0f, 40.0f, 84.0f, 22.0f), juce::Justification::centred, false);
-    const char* names[] = { "DENSITY", "COMPLEX", "MUTATE", "RANGE", "MICRO" };
+    const char* names[] = { "DENSITY", "COMPLEX", "MUTATE", "RANGE" };
     g.setFont (heros (9.0f, true));
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 4; ++i)
     {
-        g.setColour (i == 4 && ! microShown ? kKeyTextDim.withAlpha (0.45f) : kKeyText);
+        g.setColour (kKeyText);
         g.drawText (names[i], juce::Rectangle<float> (60.0f, 14.0f).withCentre ({ 430.0f + i * 58.0f, 52.0f }), juce::Justification::centred, false);
     }
     // the readout: what it writes for this sound, and the seeds

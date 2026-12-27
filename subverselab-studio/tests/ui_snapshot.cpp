@@ -439,6 +439,7 @@ int main (int argc, char** argv)
         for (auto id : { "filter.mode", "drum.mode", "drum.one_shot", "voice.mode", "tuning.keyswitch", "tuning.mode" }) covered.add (id);   // segments, NORMAL / MICRO
         for (int pc = 0; pc < 12; ++pc) covered.add (juce::String ("tuning.row.") + svl::kPitchClassIds[pc]);   // keyboard click / keyswitches
         covered.add ("fm.target");                                                                                 // segments
+        covered.add ("tuning.keyswitch_low"); covered.add ("gen.micro");                                           // no control since 27 Dec 2026 (no MICRO), kept for old projects
         covered.add ("voice.bend_mode");                                                                           // bend strip: STEP / SEMI label
         for (auto id : { "arp.on", "arp.mode", "arp.chord", "arp.rate", "arp.latch", "seq.on", "seq.mode", "seq.rate" }) covered.add (id);   // SEQ door switches / selectors
         for (auto id : { "drums.on", "drums.rate", "drums.octave", "drums.keys", "drums.mode" }) covered.add (id);                               // DRUM door switches / selector
@@ -643,49 +644,43 @@ int main (int argc, char** argv)
                + juce::String ((int) onAtOnce) + juce::String ((int) heldOn) + juce::String ((int) offNextFrame) + juce::String ((int) shortOn) + juce::String ((int) shortStill) + juce::String ((int) shortOff)
                + ", preset " + proc.currentFamily() + " / " + proc.currentName() + ")");
     }
-    // ---- 7. micro: a click plays; right-click / the strip cycles the pitch class
+    // ---- 7. no MICRO (owner 27 Dec 2026, "2"): NORMAL and MICRO are gone from PLAY, LAB sits in the middle; a project or host that sets
+    // tuning.mode to MICRO with rows moved still plays every MIDI key on the middle row at piano pitch; the outer rows on the screen give the steps
     {
         auto& kb = ed->keyboardView();
-        ed->microKey().onClick();
-        juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m; proc.processBlock (buf, m);
-        check (kb.micro(), "MICRO switches the tuning mode");
-        auto rowE = [&] { return juce::roundToInt (proc.apvts.getRawParameterValue ("tuning.row.e")->load()); };
-        const int r0 = rowE();
-        // a plain click plays (owner 18 Oct): E on its own row (mid) lights and does not move the row
-        kb.press (1, 64, false); proc.processBlock (buf, m);
-        check (rowE() == 1 && proc.keyLit (1, 64), "micro: a click plays E on its row and leaves the row alone");
-        kb.release(); proc.processBlock (buf, m);
-        // right-click / Alt + click (moveRow) or the strip moves the row
-        kb.press (1, 64, true); kb.release(); proc.processBlock (buf, m);
-        const int r1 = rowE();
-        kb.press (0, 52, true); kb.release(); proc.processBlock (buf, m);
-        const int r2 = rowE();
-        kb.cycleRow (4); proc.processBlock (buf, m);
-        const int r3 = rowE();
-        check (r0 == 1 && r1 == 2 && r2 == 0 && r3 == 1, "right-click on any E (or its strip cell) cycles E: mid -> high -> low -> mid (" + juce::String (r0) + juce::String (r1) + juce::String (r2) + juce::String (r3) + ")");
-        // the picture: B and E low, F# high, keyswitch on, a chord held
+        const auto labAt = ed->labKey().getBounds();
+        check (! ed->microKey().isVisible() && ! ed->normalKey().isVisible() && ed->labKey().isVisible() && labAt == ed->microKey().getBounds(),
+               "PLAY: no NORMAL, no MICRO; LAB in the middle place (" + juce::String (labAt.getX()) + "," + juce::String (labAt.getY()) + ")");
         auto set = [&] (const char* id, float v) { jfui::setParamGesture (proc.apvts.getParameter (id), v); };
-        set ("tuning.row.e", 0); set ("tuning.row.b", 0); set ("tuning.row.gb", 2); set ("tuning.keyswitch", 1);
-        proc.processBlock (buf, m);
+        set ("tuning.mode", 1); set ("tuning.row.e", 0); set ("tuning.row.b", 0); set ("tuning.row.gb", 2); set ("tuning.keyswitch", 1);
+        juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m; proc.processBlock (buf, m);
+        float worst = 0; for (int k : { 52, 59, 64, 66 }) worst = std::max (worst, std::abs (proc.engineForTest().keyPitch (k) - (float) k) * 100.0f);
+        check (! kb.micro() && worst == 0.0f, "tuning.mode set to MICRO with E, B low and F# high: the keyboard stays plain, E3 B3 E4 F#4 at " + juce::String (worst, 2) + " ct off a piano");
+        const int r0 = juce::roundToInt (proc.apvts.getRawParameterValue ("tuning.row.e")->load());
+        kb.press (1, 64, true); kb.release(); proc.processBlock (buf, m);
+        kb.cycleRow (4); proc.processBlock (buf, m);
+        const auto strip = kb.hoverText (kb.stripCell (4).getCentre().toInt());
+        check (r0 == 0 && proc.apvts.getRawParameterValue ("tuning.row.e") != nullptr && ! strip.contains ("MICRO") && strip.contains ("piano pitch"),
+               "the strip above the keys only names them: " + strip);
+        set ("tuning.row.e", 0);
         play (proc, { 52, 59, 64, 66 });
         pump();
         snap (*ed, "front_micro.png");
-        // MIDI keys light on their pitch class's row; note-offs unlight them
-        check (proc.keyLit (0, 52) && proc.keyLit (0, 59) && proc.keyLit (0, 64) && proc.keyLit (2, 66) && ! proc.keyLit (1, 64),
-               "micro: MIDI E3, B3, E4 light on the low row, F#4 on the high row");
+        check (proc.keyLit (1, 52) && proc.keyLit (1, 59) && proc.keyLit (1, 64) && proc.keyLit (1, 66) && ! proc.keyLit (0, 64) && ! proc.keyLit (2, 66),
+               "MIDI E3, B3, E4, F#4 light on the middle row (their piano pitch), none on an outer row");
         {
             juce::MidiBuffer offs;
             for (int k : { 52, 59, 64, 66 }) offs.addEvent (juce::MidiMessage::noteOff (1, k), 0);
             proc.processBlock (buf, offs);
-            check (! proc.keyLit (0, 52) && ! proc.keyLit (0, 59) && ! proc.keyLit (0, 64) && ! proc.keyLit (2, 66), "MIDI note-off unlights the key on its row");
+            check (! proc.keyLit (1, 52) && ! proc.keyLit (1, 59) && ! proc.keyLit (1, 64) && ! proc.keyLit (1, 66), "MIDI note-off unlights the key");
         }
-        proc.uiAllNotesOff(); proc.processBlock (buf, m);
-        // ---- 9b. computer keys in micro: A row = mid, Z row = low (explicit rows, lit on their manual)
+        kb.press (2, 64, false); proc.processBlock (buf, m);
+        check (proc.keyLit (2, 64), "a click on the high row plays E4 a grid step up (lit on the high row)");
+        kb.release(); proc.uiAllNotesOff(); proc.processBlock (buf, m);
         const bool aDown = ed->keyPressed (juce::KeyPress ('a', {}, 'a'));
-        const bool zDown = ed->keyPressed (juce::KeyPress ('z', {}, 'z'));
-        check (aDown && zDown && proc.keyLit (1, 60) && proc.keyLit (0, 60), "micro: A plays C4 on the middle row, Z plays C4 on the low row");
+        check (aDown && proc.keyLit (1, 60), "computer key A plays C4 on the middle row");
         ed->keyboardView().releaseAllComputerKeys();
-        check (! proc.keyLit (1, 60) && ! proc.keyLit (0, 60), "computer keys released");
+        check (! proc.keyLit (1, 60), "computer keys released");
         set ("tuning.mode", 0); set ("tuning.row.e", 1); set ("tuning.row.b", 1); set ("tuning.row.gb", 1); set ("tuning.keyswitch", 0);
         proc.processBlock (buf, m);
     }
@@ -892,7 +887,7 @@ int main (int argc, char** argv)
             jfui::setParamGesture (micro, 1.0f); jfui::setParamGesture (proc.apvts.getParameter ("gen.micro"), 1.0f); pump2();
             int microSteps = 0;
             for (int i = 0; i < 6; ++i) { gp->key ("ROLL")->onClick(); pump2(); microSteps += steps()[2]; }
-            check (microSteps > 0, "MICRO: raised / lowered steps written (" + juce::String (microSteps) + " in 6 rolls)");
+            check (microSteps == 0 && ! proc.genMicroAllowed(), "no MICRO mode (27 Dec 2026): GENERATE writes whole keys, even with tuning.mode set and gen.micro up (" + juce::String (microSteps) + " raised / lowered in 6 rolls)");
             snap (*ed, "front_seq_micro.png");
             jfui::setParamGesture (micro, 0.0f); pump2();
             proc.loadPresetIndex (presetIndex (proc, "Init", "Init")); pump2();
@@ -1051,6 +1046,29 @@ int main (int argc, char** argv)
         }
         proc.uiAllNotesOff();
         { juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m; proc.processBlock (buf, m); }
+        {   // the Lab as a guide (owner 27 Dec 2026, "jing fang'a da aynısını uygula"): USSAK on, the keys keep piano pitch (B4 0.00 ct), an E minor and a
+            // D chord from the MIDI input sound on the piano's pitches, C# is pale, the hover reads the comma, STEP from A bends to USSAK's B (-19 ct)
+            auto st = proc.labState(); jflab::builtin::find ("ussak", st.a); st.on = true; st.morph = 0; proc.setLabState (st); settle();
+            float worst = 0; int heard = 0;
+            for (auto chord : { std::vector<int> { 64, 67, 71 }, std::vector<int> { 71, 67, 64 }, std::vector<int> { 62, 65, 69 } })
+            {
+                juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m;
+                for (int k : chord) m.addEvent (juce::MidiMessage::noteOn (1, k, (juce::uint8) 100), 0);
+                proc.processBlock (buf, m);
+                for (auto& [k, pitch] : proc.labSounding()) { worst = std::max (worst, std::abs (pitch - (float) k) * 100.0f); ++heard; }
+                juce::MidiBuffer offs; for (int k : chord) offs.addEvent (juce::MidiMessage::noteOff (1, k), 0);
+                proc.processBlock (buf, offs);
+            }
+            const int mask = proc.labKeyMask();
+            const float up = proc.engineForTest().stepUp (69);
+            const auto tip = ed->keyboardView().hoverText (ed->keyboardView().keyRect (1, 71).getCentre().toInt());
+            snap (*ed, "lab_guide.png");
+            check (proc.labActive() && heard == 9 && worst < 0.001f && mask != 0 && ((mask >> 1) & 1) == 0 && ((mask >> 11) & 1) == 1
+                       && up > 1.7f && up < 1.9f && tip.contains ("it sits 19 ct lower"),
+                   "the Lab as a guide: USSAK on, 3 chords " + juce::String (heard) + " notes, the furthest " + juce::String (worst, 3) + " ct off a piano; C# pale, B a note; STEP up from A "
+                       + juce::String (up * 100.0f, 1) + " ct; hover: " + tip);
+            st.on = false; proc.setLabState (st); settle();
+        }
         proc.setLabState ({});
         // LEARN works on its own page (owner 19 Oct): while it listens no other page opens (keys, Esc), the page keys are dimmed;
         // when it is done the learned tuning plays (Lab on) and the keys work again
@@ -1544,10 +1562,12 @@ int main (int argc, char** argv)
             if (auto* lab = ed->labDoorView()) { auto w = lab->replaceQuestion(); look (*w, "lab_replace.png", ask); }
             const auto moreWords = more.words.joinIntoString (" | "), askWords = ask.words.joinIntoString (" | ");
             check (wanted == 4 && menus == 4 && moreWords.contains ("From a file") && moreWords.contains ("GENRES") && moreWords.contains ("SAW"),
-                   "drum sounds, STYLE, Lab LOAD and an oscillator's type open (" + juce::String (menus) + " of " + juce::String (wanted) + ")");
+                   "drum sounds, STYLE, Lab LOAD and an oscillator's type open (" + juce::String (menus) + " of " + juce::String (wanted) + ")"
+                   + (moreWords.contains ("From a file") && moreWords.contains ("GENRES") && moreWords.contains ("SAW") ? juce::String() : "; words: " + moreWords.substring (0, 600)));
             check (more.faces == juce::StringArray { "TeX Gyre Heros" } && more.wrong.isEmpty(), "the other lists are graphite and in the embedded font: " + report (more));
             check (askWords.contains ("Delete \"Warm Pad\"?") && askWords.contains ("bin") && askWords.contains ("Replace the files beside it?") && ask.shots == 3,
-                   "\"Delete preset?\" (factory and own) and the Lab's replace question: title, text, keys");
+                   "\"Delete preset?\" (factory and own) and the Lab's replace question: title, text, keys"
+                   + (askWords.contains ("Delete \"Warm Pad\"?") && askWords.contains ("bin") && askWords.contains ("Replace the files beside it?") && ask.shots == 3 ? juce::String() : "; " + juce::String (ask.shots) + " windows, words: " + askWords.substring (0, 600)));
             check (ask.faces == juce::StringArray { "TeX Gyre Heros" } && ask.wrong.isEmpty(), "the questions are graphite and in the embedded font: " + report (ask));
             proc.setStateInformation (kept.getData(), (int) kept.getSize()); settle();
         }

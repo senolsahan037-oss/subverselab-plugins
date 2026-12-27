@@ -165,8 +165,18 @@ public:
     void noteOnPitchMpe (float pitch, float vel, int key, int chan, int offset)
     { if (key >= 0 && key < 128 && chan >= 1 && chan <= 16) { Event e { Event::on, offset, pitch, vel, mpeId (key, chan) }; e.chan = chan; push (e); } }
     // step bend: the intervals to the keys above / below a MIDI key in the tuning now playing
-    float stepUp (int key) const { return key < 127 ? keyPitch (key + 1) - keyPitch (key) : 1.0f; }
-    float stepDn (int key) const { return key > 0 ? keyPitch (key) - keyPitch (key - 1) : 1.0f; }
+    // the Lab as a guide (27 Dec 2026): the key itself plays piano pitch, STEP bends to the Lab's pitch of the next key, so the wheel reaches the commas
+    void setStepTargets (const float* table128)
+    {
+        stepTargetsOn = table128 != nullptr;
+        if (stepTargetsOn) for (int k = 0; k < 128; ++k) stepTargets[(size_t) k] = table128[k];
+    }
+    float stepPitch (int k) const { return stepTargetsOn ? stepTargets[(size_t) std::max (0, std::min (127, k))] + (keyPitch (k) - tuning[(size_t) std::max (0, std::min (127, k))]) : keyPitch (k); }
+    // and with a maqam's keys given (setStepMask), STEP passes over the keys that are not its notes: from A in USSAK up to its B
+    void setStepMask (int mask12) { stepMask = mask12 & 0xFFF; }
+    bool stepKey (int k) const { return stepMask == 0 || ((stepMask >> (k % 12)) & 1) != 0; }
+    float stepUp (int key) const { int k = key + 1; while (k < 127 && ! stepKey (k)) ++k; return key < 127 ? stepPitch (std::min (k, 127)) - keyPitch (key) : 1.0f; }
+    float stepDn (int key) const { int k = key - 1; while (k > 0 && ! stepKey (k)) --k; return key > 0 ? keyPitch (key) - stepPitch (std::max (k, 0)) : 1.0f; }
     void allNotesOff (int offset) { push ({ Event::allOff, offset, 0, 0, 0 }); }
     // the drum machine's slide (an 808 line): the note `prevId` glides to pitch and takes the id newId; when it no longer
     // sounds, a plain note-on
@@ -216,6 +226,8 @@ public:
     struct Stats { uint64_t steals = 0, hardSteals = 0, nonFiniteResets = 0, droppedEvents = 0; } stats;
 
 private:
+    std::array<float, 128> stepTargets {}; bool stepTargetsOn = false;   // setStepTargets
+    int stepMask = 0;                                                    // setStepMask
     struct Voice
     {
         int id = -1, chan = 0;

@@ -21,7 +21,7 @@ Role JingFangProcessor::genRole() const
 
 bool JingFangProcessor::genMicroAllowed() const
 {
-    return exactValue (svl::TUNE_MODE) > 0.5f && ! labActive();
+    return exactValue (svl::TUNE_MODE) > 0.5f && ! labActive();   // never since 27 Dec 2026 (no MICRO mode): GENERATE writes whole keys, as it did on NORMAL
 }
 
 Settings JingFangProcessor::genSettings (int unit) const

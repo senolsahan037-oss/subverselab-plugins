@@ -252,6 +252,7 @@ public:
         o->setProperty ("version", prod.version);
         o->setProperty ("host", hostName());
         session.replaceWithText (juce::JSON::toString (juce::var (o), true));
+        if (! networkAllowed()) { scanSessions(); loadPending(); return; }   // offline (the check tools): a few small files, no thread
         worker = std::make_unique<Worker>();
         worker->add ([this] { scanSessions(); loadPending(); });
        #if SVL_CONNECT_UPDATES
@@ -263,7 +264,7 @@ public:
     ~Connect()
     {
         *alive = false;
-        if (worker != nullptr) worker->finish();
+        if (worker != nullptr && ! worker->finish()) (void) worker.release();   // never began: it ends by itself when it does (no job runs)
         session.deleteFile();                    // a clean unload: no crash for this process
     }
 
@@ -323,12 +324,19 @@ private:
     public:
         Worker() : juce::Thread ("svl-connect") {}
         void add (std::function<void()> f) { { const std::lock_guard<std::mutex> l (qm); q.push_back (std::move (f)); } notify(); }
-        void finish()
+        // Never kills (stopThread with a timeout ends in TerminateThread; on Windows a thread killed at its start or end leaves
+        // the loader lock held and the next thread to end, JUCE's TimerThread, then waits forever). Waits for a job in hand
+        // (a request in flight is cancelled here). A thread that has not even begun after 5 s (seen on a busy Windows machine:
+        // a low-priority thread still at RtlUserThreadStart) is left behind: false, the caller keeps it alive; when it runs it
+        // sees the exit flag and ends without a job.
+        bool finish()
         {
             signalThreadShouldExit();
             { const std::lock_guard<std::mutex> l (sm); if (stream != nullptr) stream->cancel(); }
             notify();
-            stopThread (3000);
+            if (waitForThreadToExit (5000)) return true;
+            if (! began.load()) return false;
+            return waitForThreadToExit (-1);
         }
         juce::String request (const juce::URL& url, const juce::String& postJson, int& status)
         {
@@ -349,6 +357,7 @@ private:
         }
         void run() override
         {
+            began = true;
             while (! threadShouldExit())
             {
                 std::function<void()> job;
@@ -358,6 +367,7 @@ private:
         }
     private:
         std::mutex qm, sm;
+        std::atomic<bool> began { false };
         std::deque<std::function<void()>> q;
         juce::WebInputStream* stream = nullptr;
     };

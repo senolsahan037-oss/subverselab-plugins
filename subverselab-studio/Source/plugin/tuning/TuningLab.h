@@ -84,6 +84,17 @@ struct Tuning
     }
 };
 
+// a tuning that plays every key at its piano pitch (a Tuning never set; the old 12 EQUAL). NORMAL (owner 27 Dec 2026) replaces
+// it: a session or preset saved with the Lab on and this in A (and in B when it morphs) opens with NORMAL on instead
+inline bool isPlainTwelve (const Tuning& t)
+{
+    const Tuning plain;
+    if (t.cents.size() != plain.cents.size() || ! t.fall.empty() || t.mapSize != 0 || t.middleKey != plain.middleKey || t.refKey != plain.refKey
+        || std::fabs (t.refHz - plain.refHz) > 1.0e-6) return false;
+    for (size_t i = 0; i < t.cents.size(); ++i) if (std::fabs (t.cents[i] - plain.cents[i]) > 1.0e-6) return false;
+    return true;
+}
+
 // ------------------------------------------------------------------------------------------------------------------ Scala
 namespace scala
 {
@@ -268,6 +279,7 @@ struct LabSettings
     float adaptiveWindowCents = 20;
     float homePull = 0.5f;
     float phraseSeconds = 1.5f;     // a note further apart than this starts a new phrase (direction resets to rising)
+    float chordSeconds = 0.05f;     // a note this close to the previous one, while it sounds, is part of the same chord
 };
 
 class Lab
@@ -309,12 +321,17 @@ public:
     {
         key = std::clamp (key, 0, 127);
         const int t = published.load();
-        // direction: against the previous note of the phrase; a repeat keeps the last direction
-        if (lastKey < 0 || timeSec - lastTime > settings.phraseSeconds) dir = +1;
-        else if (key > lastKey) dir = +1;
-        else if (key < lastKey) dir = -1;
-        lastKey = key; lastTime = timeSec;
-        const bool falling = settings.directional && hasFall[(size_t) t] && dir < 0;
+        // direction: against the previous note of the phrase; a repeat keeps the last direction. A chord (owner 27 Dec: "midi
+        // klavye var ve akorlar klavyeye oturmuyor"): a keyboard sends its notes a few ms apart in the order the fingers land,
+        // so a note that comes within chordSeconds of the previous one while that one still sounds is measured against the
+        // note before the chord, never against its neighbours in it: every order of the same chord gives the same pitches.
+        const bool inChord = numHeld > 0 && timeSec - lastTime <= settings.chordSeconds;
+        if (! inChord) { chordFrom = lastKey >= 0 && timeSec - lastTime <= settings.phraseSeconds ? lastKey : -1; chordDir = dir; chordTop = key; }
+        int d = chordFrom < 0 ? +1 : key > chordFrom ? +1 : key < chordFrom ? -1 : chordDir;
+        if (inChord) chordTop = std::max (chordTop, key);
+        dir = d;
+        lastKey = inChord ? chordTop : key; lastTime = timeSec;          // after a chord the melody goes on from its top note
+        const bool falling = settings.directional && hasFall[(size_t) t] && d < 0;
         const float home = falling ? falls[(size_t) t][(size_t) key] : rise[(size_t) t][(size_t) key];
         float actual = home;
         if (settings.adaptive) actual = adapt (home);
@@ -372,6 +389,7 @@ private:
     std::array<bool, kBuffers> hasFall { false, false, false };
     std::atomic<int> published { 0 }, version { 0 };
     int lastKey = -1, dir = +1;
+    int chordFrom = -1, chordDir = +1, chordTop = -1;    // the note before the chord now sounding (-1: none, a new phrase)
     double lastTime = -1e9;
     std::array<Held, kMaxHeld> held {};
     int numHeld = 0;

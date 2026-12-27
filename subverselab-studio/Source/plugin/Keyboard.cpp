@@ -137,11 +137,20 @@ juce::String Keyboard3::hoverText (juce::Point<int> at) const
     const auto p = at.toFloat();
     for (int pc = 0; pc < 12; ++pc)
         if (stripCell (pc).contains (p))
-            return juce::String (names[pc]) + "  " + rows[juce::jlimit (0, 2, rowOf (pc))] + (micro() ? ": where every " + juce::String (names[pc]) + " plays; a click moves it one row on" : juce::String (": where it plays in MICRO; a click moves it one row on"));
+            return juce::String (names[pc]) + ": every " + juce::String (names[pc]) + " key plays its piano pitch; the high and low rows below play it a grid step away";   // no MICRO since 27 Dec 2026
     const auto [row, key] = hit (p);
     if (key < 0) return {};
     const juce::String name = juce::String (names[key % 12]) + juce::String (key / 12 - 1) + "  " + rows[row];
-    if (row == 1) return name + (micro() ? ": the key as it is; a right-click moves its row" : ": the key as it is");
+    juce::String guide;                                   // the Lab's maqam as a guide: the key keeps its piano pitch, the wheel's STEP reaches the comma
+    if (proc.labActive())
+    {
+        const int mask = proc.labKeyMask();
+        const int ct = juce::roundToInt (proc.labKeyCents (key));
+        const auto nm = juce::String (proc.labState().a.name).upToFirstOccurrenceOf (" (", false, false);
+        if (mask != 0 && ((mask >> (key % 12)) & 1) == 0) guide = "; not a note of " + nm;
+        else if (ct != 0) guide = "; in " + nm + " it sits " + juce::String (std::abs (ct)) + " ct " + (ct < 0 ? "lower" : "higher") + ": bend (STEP) to reach it";
+    }
+    if (row == 1) return name + (micro() ? ": the key as it is; a right-click moves its row" : ": the key as it is, piano pitch") + guide;
     const int steps = juce::roundToInt (proc.exactValue (row == 2 ? svl::ROW_UP : svl::ROW_DOWN));
     return name + ": " + juce::String (steps) + (steps == 1 ? " grid step (" : " grid steps (") + juce::String ((float) steps * stepCents(), 1) + " ct) " + (row == 2 ? "above" : "below") + " the key";
 }
@@ -182,8 +191,7 @@ void Keyboard3::mouseDown (const juce::MouseEvent& e)
 {
     if (e.position.y < kStripH)
     {   // the pitch-class strip: a click moves that pitch class one row on
-        for (int pc = 0; pc < 12; ++pc) if (stripCell (pc).contains (e.position)) { cycleRow (pc); return; }
-        return;
+        return;   // the names only since 27 Dec 2026: no MICRO, so no row to move (every MIDI key plays its piano pitch)
     }
     const auto [row, key] = hit (e.position);
     press (row, key, e.mods.isAltDown() || e.mods.isPopupMenu());
@@ -278,7 +286,7 @@ juce::String Keyboard3::stateKey() const
     s << (micro() ? "m" : "n") << octave << ":" << proc.exactValue (svl::TUNE_EDO) << ":" << proc.exactValue (svl::ROW_UP) << ":"
       << proc.exactValue (svl::ROW_DOWN) << ":" << proc.exactValue (svl::KSW_MODE) << proc.exactValue (svl::KSW_LOW) << ":";
     for (int pc = 0; pc < 12; ++pc) s << rowOf (pc);
-    s << ":";
+    s << ":g" << proc.labKeyMask() << ":";
     for (int row = 0; row < 3; ++row)
         for (int k = kLo; k <= kHi; ++k) if (proc.keyLit (row, k)) s << row << "." << k << ",";
     return s;   // the sounding notes repaint from the 60 Hz timer
@@ -327,6 +335,7 @@ void Keyboard3::paint (juce::Graphics& g)
     const double paintStart = juce::Time::getMillisecondCounterHiRes();
     struct PaintTimer { DelayStats& st; double t0; ~PaintTimer() { const double d = juce::Time::getMillisecondCounterHiRes() - t0; st.paintSum += d; st.paintMax = juce::jmax (st.paintMax, d); ++st.paints; } } paintTimer { delayStats, paintStart };
     const bool mic = micro();
+    const int guide = proc.labKeyMask();
 
     // row-state strip: pitch class + arrow of the row it sits on
     for (int pc = 0; pc < 12; ++pc)
@@ -380,6 +389,11 @@ void Keyboard3::paint (juce::Graphics& g)
             if (! active)
             {
                 g.setColour (juce::Colour (0xff1d1c1b).withAlpha (black ? 0.35f : (mic ? 0.62f : 0.56f)));
+                g.fillRoundedRectangle (r.withTrimmedTop (-2.0f), 2.0f);
+            }
+            else if (guide != 0 && ! on && ((guide >> (k % 12)) & 1) == 0)
+            {   // the Lab's maqam as a guide (27 Dec 2026): a key that is not one of its notes is pale; it still plays its piano pitch
+                g.setColour (black ? Pal::cream.withAlpha (0.30f) : juce::Colour (0xff1d1c1b).withAlpha (0.30f));
                 g.fillRoundedRectangle (r.withTrimmedTop (-2.0f), 2.0f);
             }
             else if (mic && row != 1)
