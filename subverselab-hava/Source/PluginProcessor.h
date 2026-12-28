@@ -2,10 +2,12 @@
 
 #include <JuceHeader.h>
 #include "SvlUndo.h"
+#include "SvlConnect.h"
 #if SVL_LICENSING
 #include "LicenseConfig.h"
 #endif
 #include "HavaEngine.h"
+#include "HavaEngine2.h"
 
 /*  HAVA, Model HV-72: top-end air plus a short spring sheen, a colour box.
 
@@ -14,6 +16,11 @@
       rear:  twang, tension, drip, lowCut (Hz)
     A mood recalls AIR, SHEEN, MASTER SAFE and the rear defaults from
     tools/presets.h; OUTPUT is left where the user put it.
+
+    Two engines (1.1.0): a project saved by 1.0.x carries no "engine" number and
+    keeps the 1.0.x sound (yay::YayEngine); a new instance runs hava2::Engine
+    (HavaEngine2.h: AIR without the comb, the "s" kept soft, no aliasing from the
+    guard). Same controls, same latency, same meters.
 
     Two engine instances run the two MASTER SAFE modes, so the toggle can
     crossfade (30 ms) instead of clicking, and the reported latency follows it:
@@ -64,11 +71,14 @@ public:
 
     /** A MOOD key: select the mood and recall it (again, if it is already selected). */
     void selectMood (int index);
+    /** Where the loaded MOOD puts a control (a knob's double-click returns there); OUTPUT is 0 dB in every mood. */
+    float moodValue (const juce::String& id) const;
     /** Writes the mood's AIR, SHEEN, MASTER SAFE and rear defaults to the parameters. */
     void applyMood (int index);
 
     juce::AudioProcessorValueTreeState apvts;
     svl::ParamUndo undo { *this };   // Cmd+Z / Cmd+Shift+Z: editor edits only, never host automation (SvlUndo.h)
+    juce::SharedResourcePointer<svl::connect::Connect> connect;   // crash reports and the update notice (CONNECT.md), never in the way
 #if SVL_LICENSING
     svl::License license { havaLicenseConfig() };   // no licence: audio passes through untouched
 #endif
@@ -82,6 +92,10 @@ public:
     // Editor window size, kept with the session.
     int editorWidth = 0;
 
+    /** The engine this instance runs. New instances get the second one; a project saved by 1.0.x carries no number and
+        keeps the first, so it sounds as it did. */
+    bool secondEngine() const { return engineTwo.load(); }
+
 private:
     void parameterChanged (const juce::String& id, float value) override;
     void handleAsyncUpdate() override;
@@ -93,7 +107,13 @@ private:
         yay::Controls controls;
     };
 
-    yay::YayEngine engines[2];   // [0] MASTER SAFE off, [1] MASTER SAFE on
+    yay::YayEngine engines[2];   // 1.0.x: [0] MASTER SAFE off, [1] MASTER SAFE on
+    hava2::Engine engines2[2];   // 1.1.0: the same two roles
+    std::atomic<bool> engineTwo { true };
+    bool runningTwo = true;
+
+    /** Runs f on the engine of a role, of the kind this instance runs. */
+    template <class F> auto withEngine (int role, F&& f) { return runningTwo ? f (engines2[role]) : f (engines[role]); }
     juce::AudioBuffer<float> input, work[2];
     std::vector<Chunk> chunks;
 

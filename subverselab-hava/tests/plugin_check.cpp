@@ -3,7 +3,8 @@
 
         plugin_check        exit code 0 only if every check passes
 
-    defaults = AIR FULL, plugin output = engine output, bit-exact BYPASS (MASTER
+    defaults = AIR FULL, plugin output = engine output (engine 2 for a new instance,
+    the 1.0.x engine for a 1.0.x project), the engine number in the project, bit-exact BYPASS (MASTER
     SAFE off) and bit-exact delayed BYPASS (on), latency 0 / 80 @ 48k / 74 @ 44.1k
     re-reported on the toggle, no click on the MASTER SAFE crossfade, mood recall,
     state round trip without a mood recall over saved values.
@@ -11,7 +12,6 @@
 #include <JuceHeader.h>
 #include "../Source/PluginProcessor.h"
 #include "SvlUndoTests.h"
-#include "SvlControlProof.h"
 #include "SvlControlProof.h"
 
 namespace
@@ -143,28 +143,67 @@ int main (int argc, char** argv)
                                                   + " mood " + HavaProcessor::moodNames[(int) get (p, "mood")]);
     }
 
-    // 2. Plugin output = engine output (steady controls, both MASTER SAFE modes), bit for bit.
-    for (int safe = 0; safe < 2; ++safe)
+    // 2. Plugin output = engine output (steady controls, both MASTER SAFE modes), bit for bit: a new instance runs
+    //    engine 2 (hava2::Engine); a project saved by 1.0.x (no "engine" number in its state) runs the 1.0.x engine.
+    auto oldProjectState = [] (HavaProcessor& q)
     {
-        auto p = make (sr, [safe] (HavaProcessor& q) { set (q, "masterSafe", (float) safe); });
-        auto viaPlugin = src;
-        run (*p, viaPlugin);
-        yay::YayEngine e;
-        e.prepare (sr);
-        auto c = yay::defaultControls();
-        c.masterSafe = safe == 1;
-        auto direct = src;
-        for (int pos = 0; pos < N; pos += 512)
-            e.process (direct.getWritePointer (0) + pos, direct.getWritePointer (1) + pos, juce::jmin (512, N - pos), c);
-        report (identical (viaPlugin, direct, 0, N), safe ? "plugin_equals_engine_safe" : "plugin_equals_engine",
-                "AIR FULL" + juce::String (safe ? " + MASTER SAFE" : "") + ", 2 s program, 512-sample blocks");
+        juce::MemoryBlock mb;
+        q.getStateInformation (mb);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        xml->removeAttribute ("engine");   // as 1.0.x wrote it
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        q.setStateInformation (old.getData(), (int) old.getSize());
+    };
+    for (int kind = 1; kind <= 2; ++kind)
+        for (int safe = 0; safe < 2; ++safe)
+        {
+            auto p = make (sr, [&] (HavaProcessor& q) { set (q, "masterSafe", (float) safe); if (kind == 1) oldProjectState (q); });
+            auto viaPlugin = src;
+            run (*p, viaPlugin);
+            auto c = yay::defaultControls();
+            c.masterSafe = safe == 1;
+            auto direct = src;
+            auto drive = [&] (auto& e)
+            {
+                e.prepare (sr);
+                for (int pos = 0; pos < N; pos += 512)
+                    e.process (direct.getWritePointer (0) + pos, direct.getWritePointer (1) + pos, juce::jmin (512, N - pos), c);
+            };
+            if (kind == 1) drive (*std::make_unique<yay::YayEngine>()); else drive (*std::make_unique<hava2::Engine>());
+            report (identical (viaPlugin, direct, 0, N) && p->secondEngine() == (kind == 2),
+                    juce::String (kind == 1 ? "old_project_equals_engine1" : "plugin_equals_engine2") + (safe ? "_safe" : ""),
+                    juce::String (kind == 1 ? "1.0.x project -> 1.0.x engine" : "new instance -> engine 2") + ", AIR FULL"
+                        + (safe ? " + MASTER SAFE" : "") + ", 2 s program, 512-sample blocks");
+        }
+
+    // 2b. The engine number travels with the project: new = 2; a 1.0.x project stays 1 through save and reload;
+    //     a project of the other kind loaded into a running instance switches it.
+    {
+        HavaProcessor fresh;
+        juce::MemoryBlock mb;
+        fresh.getStateInformation (mb);
+        const bool saves2 = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize())->getIntAttribute ("engine") == 2;
+        HavaProcessor old;
+        oldProjectState (old);
+        juce::MemoryBlock mb1;
+        old.getStateInformation (mb1);
+        HavaProcessor again;
+        again.setStateInformation (mb1.getData(), (int) mb1.getSize());
+        auto running = make (sr);
+        auto buf = material (sr, 0.2);
+        run (*running, buf);
+        running->setStateInformation (mb1.getData(), (int) mb1.getSize());
+        run (*running, buf);
+        report (fresh.secondEngine() && saves2 && ! old.secondEngine() && ! again.secondEngine() && ! running->secondEngine(),
+                "engine_number_in_project", "new 2, 1.0.x project 1, kept through save/reload and when loaded into a running instance");
     }
 
     // 3. Latency: 0 off; engine latency(true) on, re-reported when MASTER SAFE toggles.
     for (double rate : { 48000.0, 44100.0 })
     {
         auto p = make (rate);
-        yay::YayEngine e;
+        hava2::Engine e;
         e.prepare (rate);
         const int off0 = p->getLatencySamples();
         auto buf = material (rate, 0.2);
@@ -282,6 +321,30 @@ int main (int argc, char** argv)
         report (ok && juce::approximatelyEqual (get (b, "air"), 0.33f), "state_round_trip",
                 "mood " + HavaProcessor::moodNames[(int) get (b, "mood")] + ", AIR " + juce::String (get (b, "air"), 2)
                     + " (edited after the mood), LOW CUT " + juce::String (get (b, "lowCut"), 0) + " Hz");
+    }
+
+    // 9b. pluginval "Plugin state restoration" (strictness 10): a host sets every parameter to a raw value, the bool ones
+    //     too (0.355 on MASTER SAFE), then restores a saved state. The tree already reads 0 for such a bool, so APVTS did not
+    //     write it back and the raw 0.355 stayed (found 26 Dec 2026, HAVA 1.1).
+    {
+        HavaProcessor a;
+        juce::MemoryBlock mb;
+        a.getStateInformation (mb);   // MASTER SAFE off, BYPASS off
+        juce::Random rng (355);
+        for (auto* q : a.getParameters())
+            q->setValueNotifyingHost (rng.nextFloat() * 0.45f);   // under 0.5: a bool still reads "off"
+        a.setStateInformation (mb.getData(), (int) mb.getSize());
+        HavaProcessor ref;
+        ref.setStateInformation (mb.getData(), (int) mb.getSize());
+        bool ok = true;
+        juce::String worst;
+        for (int i = 0; i < a.getParameters().size(); ++i)
+            if (std::abs (a.getParameters()[i]->getValue() - ref.getParameters()[i]->getValue()) > 1.0e-4f)
+            {
+                ok = false;
+                worst << a.getParameters()[i]->getName (32) << " " << a.getParameters()[i]->getValue() << "; ";
+            }
+        report (ok, "state_restores_raw_values", ok ? juce::String ("every parameter back to its saved raw value, bools too") : worst);
     }
 
     // 10. Knob smoothing: a jump of OUTPUT by 12 dB ramps (no step bigger than the program's own).

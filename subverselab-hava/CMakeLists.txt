@@ -10,7 +10,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Hava VERSION 1.0.1 LANGUAGES C CXX)
+project(Hava VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,7 +54,7 @@ juce_add_plugin(Hava
     PLUGIN_NAME "HAVA"
     PRODUCT_NAME "HAVA"
     BUNDLE_ID com.subverselab.hava
-    VERSION "1.0.1"
+    VERSION "1.1.0"
     FORMATS ${SVL_HAVA_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -76,6 +76,7 @@ juce_generate_juce_header(Hava)
 # on the panel depends on a font installed on the machine (Windows has no Helvetica Neue / Menlo).
 juce_add_binary_data(HavaAssets SOURCES
     Assets/mark_cream.png Assets/wordmark_cream.png
+    Assets/Panel/front_off.jpg Assets/Panel/front_on.jpg Assets/Panel/rear.jpg
     Assets/Fonts/texgyreheros-bold.otf Assets/Fonts/texgyreheros-regular.otf
     Assets/Fonts/texgyreheros-italic.otf Assets/Fonts/DejaVuSansMono-Bold.ttf)
 set_target_properties(HavaAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -102,9 +103,9 @@ target_link_libraries(Hava
 )
 
 # Plugin code built into the console tools below, with the macros the
-# plugin wrapper would otherwise define.
+# plugin wrapper would otherwise define. SvlConnect runs offline in them (no network, a temp folder).
 set(HAVA_TOOL_DEFS ${HAVA_DEFS}
-    JucePlugin_Name="HAVA"
+    JucePlugin_Name="HAVA" JucePlugin_VersionString="${PROJECT_VERSION}" SVL_CONNECT_OFFLINE=1
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
     JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
 set(HAVA_TOOL_LIBS HavaAssets
@@ -117,6 +118,12 @@ set(HAVA_TOOL_LIBS HavaAssets
 # copies; they include ../Source/YayEngine.h, the plugin's copy of the engine).
 add_executable(render tools/render.cpp)
 target_compile_options(render PRIVATE -O2 -Wall -Wextra)
+
+# The 1.1.0 engine (Source/HavaEngine2.h) against its promises, next to the 1.0.x figures: no JUCE, synthetic signals.
+add_executable(engine2_check tests/engine2_check.cpp)
+if(NOT MSVC)
+    target_compile_options(engine2_check PRIVATE -O2 -Wall -Wextra)
+endif()
 
 # Processor checks through the real plugin code path: bit-exact bypass,
 # latency reporting, MASTER SAFE crossfade, mood recall, state round trip.

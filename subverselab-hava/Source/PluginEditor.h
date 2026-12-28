@@ -3,48 +3,93 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include "SvlMarkLink.h"
+#include "SvlConnect.h"
 #if SVL_LICENSING
 #include "../../subverselab-plugin-common/Licensing/LicenseOverlay.h"
 #endif
 
-/*  HAVA, Model HV-72: the approved face (docs/concepts/hava_front.png,
-    hava_front_master_air.png, hava_rear_plate.png), drawn in code at
-    1600 x 640 logical units and scaled to the window. Every drawing part is
-    the family kit of subverselab-koro/tools/concepts.py (plate, rack ears,
-    machined knobs, bat toggles, cream keys, red lamps, red 7-segment digits)
-    ported one to one, on KUBBE's palette and fonts. No bitmaps except the
-    SubverseLab mark and wordmark.
+/*  HAVA 1.1: the approved face of 1.0 (green plate, cream label window, red
+    lamps and digits), with its hardware now a picture drawn in 3D, the KUBBE
+    1.2 way (Assets/Panel, drawn by the Blender script kept with the renewal
+    notes, STATUS.md). Two pictures of the front: everything off, and every key
+    lit, both levers up, the lamp lit; the panel copies the lit parts from the
+    second where they are on. What moves or speaks is drawn here: legends, the
+    label window, pointers, values, the hover line and the "?" notes.
+    Face 1600 x 640 units, rear 1200 x 480 (it fills the same 5:2 window).
 */
 
 class HavaLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     HavaLookAndFeel();
-    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
-                           float startAngle, float endAngle, juce::Slider&) override;
 
 private:
     juce::SharedResourcePointer<Theme::Faces> faces;   // the embedded panel typefaces, held while a panel is open
 };
 
-/** A cream push key of the family (MOOD, REAR, FRONT); lit = gold. */
-class KeyButton : public juce::Button
+/** Anything the hover line can describe: a name with its state, and one sentence on what it does. */
+struct Described
+{
+    virtual ~Described() = default;
+    virtual juce::String head() const = 0;
+    juce::String what;
+};
+
+/** A knob whose body is in the picture; only its gold pointer turns. It travels to a value the product sets
+    (a MOOD key, undo, the host) instead of jumping, and a double-click returns it to where the loaded MOOD put it. */
+class Knob : public juce::Slider, public Described
 {
 public:
-    KeyButton (const juce::String& text, float fontSize, float track);
-    std::function<bool()> isLit;
+    Knob (HavaProcessor&, const char* paramId, const char* name, const char* what, float cx, float cy, float r);
+    void paint (juce::Graphics&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    juce::String head() const override { return name + "  " + valueText(); }
+    juce::String valueText() const;
+    void glide();     // 30 times a second
+    void settle();
+    void setDim (bool d) { if (d != dim) { dim = d; repaint(); } }
+    bool isDim() const { return dim; }
+
+    const juce::String id, name;
+    const float cx, cy, r;
+
+private:
+    HavaProcessor& proc;
+    double shown = 0.0;
+    bool dim = false;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+};
+
+/** A cream key; its cap is in the picture, the panel copies the lit cap from the "on" picture. This draws the legend. */
+class KeyButton : public juce::Button, public Described
+{
+public:
+    KeyButton (const juce::String& text, float fontSize, float track, const juce::String& whatItDoes);
     void paintButton (juce::Graphics&, bool over, bool down) override;
+    juce::String head() const override { return getButtonText(); }
 
 private:
     float size, tracking;
 };
 
-/** The family bat-handle toggle: up is on. */
-class BatToggle : public juce::Button
+/** A bat-handle lever over the picture; up is on (the panel copies the raised lever from the "on" picture). */
+class BatToggle : public juce::Button, public Described
 {
 public:
-    BatToggle() : juce::Button ({}) { setClickingTogglesState (true); }
+    BatToggle (const juce::String& n, const juce::String& w) : juce::Button (n) { what = w; setClickingTogglesState (true); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    void paintButton (juce::Graphics&, bool, bool) override {}
+    juce::String head() const override { return getName() + (getToggleState() ? "  ON" : "  OFF"); }
+};
+
+/** The "?" by the maker's icon: opens the notes over the panel. */
+class HelpKey : public juce::Button, public Described
+{
+public:
+    HelpKey() : juce::Button ("?") { what = "Shows what each part of the panel does. Click anywhere to close."; setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     void paintButton (juce::Graphics&, bool over, bool down) override;
+    juce::String head() const override { return "HELP"; }
+    bool open = false;
 };
 
 /** Everything the cream label window shows; the window repaints only when this changes. */
@@ -66,7 +111,7 @@ struct DisplayState
 class LabelWindow : public juce::Component
 {
 public:
-    LabelWindow() { setOpaque (true); }
+    LabelWindow() { setOpaque (true); setInterceptsMouseClicks (false, false); }
     void show (const DisplayState& s) { if (s != state) { state = s; repaint(); } }
     void paint (juce::Graphics&) override;
 
@@ -74,33 +119,67 @@ private:
     DisplayState state;
 };
 
-class FrontPanel : public juce::Component
+/** A rendered picture, kept scaled to the screen it is drawn on. */
+struct Art
+{
+    juce::Image original, scaled;
+    float scaledFor = 0.0f;
+    const juce::Image& at (juce::Graphics&, int unitsW, int unitsH);
+};
+
+/** What both faces share: knobs, the hover line, the "?" notes. */
+class Face : public juce::Component
+{
+public:
+    Face (HavaProcessor& p, int w, int h) : proc (p), unitsW (w), unitsH (h) {}
+    void paintOverChildren (juce::Graphics&) override;
+    void setHovered (juce::Component*);
+    void setHelp (bool on) { help.open = on; repaint(); }
+    bool helpOpen() const { return help.open; }
+    Knob& addKnob (const char* id, const char* name, const char* what, float cx, float cy, float r);
+    /** Bottom left: what the pointer rests on. */
+    void paintHoverLine (juce::Graphics&, float x, float y, float maxW) const;
+    juce::String hoverText() const;
+
+    HavaProcessor& proc;
+    const int unitsW, unitsH;
+    std::vector<std::unique_ptr<Knob>> knobs;
+    HelpKey help;
+    juce::Component* hovered = nullptr;
+    juce::String lastHover;
+
+protected:
+    virtual void paintHelp (juce::Graphics&) = 0;
+    juce::Rectangle<int> hoverArea;
+};
+
+class FrontPanel : public Face
 {
 public:
     explicit FrontPanel (HavaProcessor&);
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    struct Knob
-    {
-        juce::String id;
-        juce::Slider slider;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-    };
-
-    HavaProcessor& proc;
     LabelWindow window;
-    Knob air, sheen, output;
-    BatToggle bypass, masterSafe;
+    Knob *air = nullptr, *sheen = nullptr, *output = nullptr;
+    BatToggle bypass { "BYPASS", "Passes the sound through untouched." },
+              masterSafe { "MASTER SAFE", "For the mix bus and the master: middle only, loudness held, peaks stopped at -0.3 dBTP." };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, safeAttachment;
     std::vector<std::unique_ptr<KeyButton>> moods;
-    KeyButton rearKey { "REAR", 8.2f, 1.6f };
-    juce::Image mark, wordmark;
-    bool lampOn = false;
+    KeyButton rearKey { "REAR", 8.2f, 1.6f, "Turns the unit round: the spring set-up." };
+    juce::Image mark;
+    // UI signature 3 (owner 14 Nov 2026): the SubverseLab icon, bottom right, opens this product's manual.
+    svl::MarkLink markLink { "https://subverselab.com/plugins/hava/manual" };
+    // CONNECT.md: the crash-report / update line, bottom right of the hover line, only while it has something to say.
+    svl::connect::NoticeLine notice;
     int latencyShown = 0;
+
+private:
+    void paintHelp (juce::Graphics&) override;
+    Art off, on;
 };
 
-class RearPanel : public juce::Component
+class RearPanel : public Face
 {
 public:
     explicit RearPanel (HavaProcessor&);
@@ -109,11 +188,14 @@ public:
     /** SHEEN is 0: TWANG, TENSION, DRIP and LOW CUT have no effect, so they are drawn dimmed. */
     void setSpringIdle (bool idle);
 
-    HavaProcessor& proc;
     bool springIdle = false;
-    FrontPanel::Knob twang, tension, drip, lowCut;
-    KeyButton frontKey { "FRONT", 8.2f, 1.6f };
-    juce::Image mark, wordmark;
+    KeyButton frontKey { "FRONT", 8.2f, 1.6f, "Back to the front panel." };
+    juce::Image mark;
+    int moodShown = -1;
+
+private:
+    void paintHelp (juce::Graphics&) override;
+    Art plate;
 };
 
 class HavaEditor : public juce::AudioProcessorEditor, private juce::Timer
@@ -124,14 +206,23 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    bool keyPressed (const juce::KeyPress&) override;   // Cmd+Z / Cmd+Shift+Z
+    bool keyPressed (const juce::KeyPress&) override;   // Cmd+Z / Cmd+Shift+Z, Escape closes the notes
     void mouseDown (const juce::MouseEvent&) override;  // takes the keyboard focus (knobs too, via addMouseListener)
+    void mouseEnter (const juce::MouseEvent& e) override { hover (e.eventComponent); }
+    void mouseExit (const juce::MouseEvent&) override    { hover (nullptr); }
 
     void showRear (bool rear);
-    /** For the snapshot tool: take the meters as they are now, without ballistics. */
+    // For the snapshot tool.
     void settleForSnapshot();
+    void forceNoticeForSnapshot (svl::connect::Connect::Line l, const juce::String& v = {}) { front.notice.forceForSnapshot (l, v); }
+    void setHelp (bool on) { face().setHelp (on); }
+    void hover (juce::Component*);
+    void tickForTest() { tick (1.0 / 30.0); }
+    Face& face() { return rear.isVisible() ? (Face&) rear : (Face&) front; }
+    FrontPanel& frontPanel() { return front; }
 
     static constexpr int kW = 1600, kH = 640;   // logical face size
+    static constexpr int kRearW = 1200, kRearH = 480;
 
 private:
     void timerCallback() override;
@@ -143,7 +234,7 @@ private:
     RearPanel rear;
     float liftShown = 0.0f, sheenShown[2] { -120.0f, -120.0f };
     double lastTick = 0.0;
-    int lastMood = -1;
+    int lastLook = -1;
 
 #if SVL_LICENSING
     juce::TextButton licenseButton { "LICENSE" };

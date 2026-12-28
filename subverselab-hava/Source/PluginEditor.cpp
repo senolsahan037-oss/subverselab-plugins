@@ -2,10 +2,9 @@
 #include "Theme.h"
 #include "BinaryData.h"
 
-/*  The family kit, ported from subverselab-koro/tools/concepts.py (the approved
-    HAVA concepts are drawn with it by subverselab-hava/tools/concepts.py).
-    Coordinates are the concept's base units: the face is 1600 x 640, the rear
-    plate 1200 x 440. Colours, sizes, radii and tracking are the concept's own.
+/*  The legends and the label window are the family kit of 1.0 (ported from
+    subverselab-koro/tools/concepts.py); the hardware under them is the picture.
+    Coordinates are panel units: the face is 1600 x 640, the rear 1200 x 480.
 */
 namespace
 {
@@ -113,75 +112,6 @@ void line (Graphics& g, Point<float> a, Point<float> b, float width, Colour col)
     g.drawLine ({ a, b }, width);
 }
 
-// ---- plate, rack, screws -------------------------------------------------------------------------
-float gauss (juce::Random& rng)
-{
-    float s = 0.0f;
-    for (int i = 0; i < 4; ++i)
-        s += rng.nextFloat();
-    return (s - 2.0f) * 1.7320508f;
-}
-
-/** Brushed anodised plate: a vertical blend, per-row grain and short horizontal streaks. */
-juce::Image makePlate (int w, int h, Colour top, Colour bottom, float streak, float grain, int seed)
-{
-    juce::Image img (juce::Image::RGB, w, h, false);
-    juce::Image::BitmapData data (img, juce::Image::BitmapData::writeOnly);
-    juce::Random rng (seed);
-    const int knots = w / 21 + 2;
-    std::vector<float> field ((size_t) knots);
-    // Statistics of the concept's 4.22x render after its downscale: rows ~0.29 streak, streaks ~0.28 streak, grain ~0.25 grain.
-    for (int y = 0; y < h; ++y)
-    {
-        const float t = (float) y / (float) juce::jmax (1, h - 1);
-        const Colour base = top.interpolatedWith (bottom, t);
-        const float row = gauss (rng) * streak * 0.29f;
-        for (auto& k : field)
-            k = gauss (rng) * streak * 0.28f;
-        for (int x = 0; x < w; ++x)
-        {
-            const float fx = (float) x / 21.0f;
-            const int i0 = (int) fx;
-            const float fr = fx - (float) i0;
-            const float v = row + field[(size_t) i0] * (1.0f - fr) + field[(size_t) i0 + 1] * fr + gauss (rng) * grain * 0.25f;
-            auto ch = [v] (juce::uint8 c) { return (juce::uint8) juce::jlimit (0, 255, juce::roundToInt ((float) c + v)); };
-            data.setPixelColour (x, y, Colour (ch (base.getRed()), ch (base.getGreen()), ch (base.getBlue())));
-        }
-    }
-    return img;
-}
-
-void screw (Graphics& g, float cx, float cy, float r)
-{
-    soft (g, ellipse (cx, cy, r), 1.6f, juce::Colours::black, 0.6f, { 1.0f, 2.0f });
-    fillGrad (g, ellipse (cx, cy, r), { cx - r, cy - r, 2 * r, 2 * r }, Colour (236, 237, 233), Colour (120, 124, 121), 45.0f);
-    g.setColour (rgba (0, 0, 0, 90));
-    g.strokePath (ellipse (cx, cy, r), juce::PathStrokeType (0.8f));
-    for (float a : { 45.0f, 135.0f })
-        line (g, polar (cx, cy, r * 0.62f, a), polar (cx, cy, r * 0.62f, a + 180.0f), 2.2f, rgba (40, 42, 41, 230));
-}
-
-void rack (Graphics& g)
-{
-    const float H = (float) HavaEditor::kH;
-    for (auto [x0, x1] : { std::pair<float, float> { 0.0f, 44.0f }, std::pair<float, float> { 1556.0f, 1600.0f } })
-    {
-        g.setColour (rgba (0, 0, 0, 60));
-        g.fillRect (Rectangle<float> (x0, 0.0f, x1 - x0, H));
-        const float cx = (x0 + x1) * 0.5f;
-        for (float cy : { 62.0f, 578.0f })
-        {
-            g.setColour (rgba (4, 8, 7, 235));
-            g.fillRoundedRectangle ({ cx - 12.0f, cy - 17.0f, 24.0f, 34.0f }, 12.0f);
-            screw (g, cx, cy, 8.5f);
-        }
-    }
-    line (g, { 44.0f, 0.0f }, { 44.0f, H }, 1.2f, rgba (0, 0, 0, 110));
-    line (g, { 45.5f, 0.0f }, { 45.5f, H }, 0.8f, rgba (255, 255, 255, 30));
-    line (g, { 1556.0f, 0.0f }, { 1556.0f, H }, 1.2f, rgba (0, 0, 0, 110));
-    line (g, { 1557.5f, 0.0f }, { 1557.5f, H }, 0.8f, rgba (255, 255, 255, 30));
-}
-
 void groove (Graphics& g, float y, float x0 = 64.0f, float x1 = 1536.0f)
 {
     line (g, { x0, y }, { x1, y }, 1.0f, rgba (0, 0, 0, 120));
@@ -239,44 +169,6 @@ void drawWordmark (Graphics& g, const String& name, float x, float y, float h, C
     g.setColour (col);
     g.fillPath (outline);
 }
-
-// ---- knobs ----------------------------------------------------------------------------------------
-/** The machined knob body: shadow, knurled skirt, turned cap, gold index. */
-void knobBody (Graphics& g, float cx, float cy, float r, float val, bool enabled)
-{
-    soft (g, ellipse (cx, cy, r), r * 0.10f, juce::Colours::black, 0.55f, { r * 0.06f, r * 0.13f });
-    fillGrad (g, ellipse (cx, cy, r), { cx - r, cy - r, 2 * r, 2 * r }, Colour (43, 48, 46), Colour (11, 13, 12), 90.0f);
-    for (int i = 0; i < 60; ++i)
-    {
-        const float a = 360.0f * (float) i / 60.0f;
-        const float light = 0.5f + 0.5f * std::cos (rad (a) + 0.8f);
-        line (g, polar (cx, cy, r * 0.86f, a), polar (cx, cy, r * 0.985f, a), 0.55f,
-              juce::Colours::white.withAlpha (0.05f + 0.15f * light));
-    }
-    const float cr = r * 0.74f;
-    const Rectangle<float> capBox (cx - cr, cy - cr, 2 * cr, 2 * cr);
-    fillGrad (g, ellipse (cx, cy, cr), capBox, Colour (222, 223, 218), Colour (110, 116, 113), 45.0f);
-    const float step = juce::jmax (0.9f, cr / 26.0f);
-    int i = 0;
-    for (float rr = cr * 0.12f; rr < cr; rr += step, ++i)
-    {
-        g.setColour ((i % 2) != 0 ? rgba (255, 255, 255, 20) : rgba (0, 0, 0, 14));
-        g.drawEllipse (cx - rr, cy - rr, 2 * rr, 2 * rr, 0.45f);
-    }
-    // Sheen: PIL pie slices 144..201 and -36..21 degrees (from 3 o'clock) = 234..291 and 54..111 from 12 o'clock.
-    Path sheen;
-    sheen.addPieSegment (capBox, rad (234.0f), rad (291.0f), 0.0f);
-    sheen.addPieSegment (capBox, rad (54.0f), rad (111.0f), 0.0f);
-    g.setColour (rgba (255, 255, 255, 50));
-    g.fillPath (sheen);
-    g.setColour (rgba (0, 0, 0, 90));
-    g.drawEllipse (capBox, 0.8f);
-    const float ang = -135.0f + 270.0f * val;
-    line (g, polar (cx, cy, cr * 0.28f, ang), polar (cx, cy, r * 0.97f, ang), juce::jmax (2.0f, r * 0.13f), rgba (0, 0, 0, 128));
-    line (g, polar (cx, cy, cr * 0.28f, ang), polar (cx, cy, r * 0.97f, ang), juce::jmax (1.3f, r * 0.08f),
-          kGold.withMultipliedAlpha (enabled ? 1.0f : 0.45f));
-}
-
 /** Ticks, the three numbers, the name and the sub-legend around a knob. */
 void knobScale (Graphics& g, float cx, float cy, float r, const String& label, const String& sub, float lsize, float labelDy,
                 const String& n0 = "0", const String& n1 = "5", const String& n2 = "10")
@@ -298,7 +190,6 @@ void knobScale (Graphics& g, float cx, float cy, float r, const String& label, c
     if (sub.isNotEmpty())
         lt (g, cx, cy + labelDy + lsize * 1.25f, sub, lsize * 0.72f, 1.5f, true, Anchor::middle, kMuted);
 }
-
 // ---- lamps, keys, toggles ------------------------------------------------------------------------
 void lamp (Graphics& g, float cx, float cy, float r, bool on, Colour col, Colour off)
 {
@@ -320,55 +211,6 @@ void lamp (Graphics& g, float cx, float cy, float r, bool on, Colour col, Colour
 }
 
 void redLed (Graphics& g, float cx, float cy, float r, bool on) { lamp (g, cx, cy, r, on, kLedRed, kLampRedOff); }
-
-void keyCap (Graphics& g, Rectangle<float> box, const String& label, bool lit, float size, float track, bool down)
-{
-    const auto b = box.translated (0.0f, down ? 1.0f : 0.0f);
-    g.setColour (Colour (8, 10, 9));
-    g.fillRoundedRectangle (box.expanded (3.5f), 5.0f);
-    soft (g, rrect (b, 3.0f), 1.5f, juce::Colours::black, 0.5f, { 1.0f, 2.5f });
-    if (lit)
-    {
-        soft (g, rrect (b.expanded (6.0f), 6.0f), 7.0f, kGoldL, 0.35f);
-        fillGrad (g, rrect (b, 3.0f), b, Colour (240, 212, 146), Colour (190, 152, 82), 90.0f);
-    }
-    else
-        fillGrad (g, rrect (b, 3.0f), b, Colour (242, 238, 226), Colour (206, 199, 181), 90.0f);
-    line (g, { b.getX() + 3.0f, b.getY() + 1.0f }, { b.getRight() - 3.0f, b.getY() + 1.0f }, 0.8f, rgba (255, 255, 255, 110));
-    text (g, b.getCentreX(), b.getCentreY() + 0.5f, label, legend (size), kInk, Anchor::middle, track);
-}
-
-void toggleBody (Graphics& g, float cx, float cy, bool on)
-{
-    soft (g, ellipse (cx, cy, 12.0f), 2.0f, juce::Colours::black, 0.55f, { 1.5f, 3.0f });
-    fillGrad (g, ellipse (cx, cy, 12.0f), { cx - 12.0f, cy - 12.0f, 24.0f, 24.0f }, Colour (232, 233, 229), Colour (96, 100, 98), 45.0f);
-    g.setColour (Colour (40, 43, 42));
-    g.fillPath (ellipse (cx, cy, 7.0f));
-    const float tipy = cy + (on ? -30.0f : 30.0f);
-    auto quad = [] (Point<float> a, Point<float> b, Point<float> c, Point<float> d)
-    {
-        Path p;
-        p.startNewSubPath (a); p.lineTo (b); p.lineTo (c); p.lineTo (d); p.closeSubPath();
-        return p;
-    };
-    g.setColour (rgba (0, 0, 0, 70));
-    g.fillPath (quad ({ cx - 3.4f + 3, cy + 3 }, { cx + 3.4f + 3, cy + 3 }, { cx + 2.2f + 3, tipy + 3 }, { cx - 2.2f + 3, tipy + 3 }));
-    g.setColour (Colour (200, 202, 198));
-    g.fillPath (quad ({ cx - 3.4f, cy }, { cx + 3.4f, cy }, { cx + 2.2f, tipy }, { cx - 2.2f, tipy }));
-    g.setColour (Colour (245, 246, 242));
-    g.fillPath (quad ({ cx - 3.4f, cy }, { cx - 0.6f, cy }, { cx - 0.4f, tipy }, { cx - 2.2f, tipy }));
-    soft (g, ellipse (cx, tipy, 5.5f), 1.2f, juce::Colours::black, 0.5f, { 2.0f, 3.0f });
-    fillGrad (g, ellipse (cx, tipy, 5.5f), { cx - 5.5f, tipy - 5.5f, 11.0f, 11.0f }, Colour (250, 250, 247), Colour (120, 124, 121), 45.0f);
-}
-
-void toggleLegends (Graphics& g, float cx, float cy, const String& label)
-{
-    text (g, cx + 20.0f, cy - 26.0f, "ON", fine (7.5f), kCream);
-    text (g, cx + 20.0f, cy + 26.0f, "OFF", fine (7.5f), kCream);
-    if (label.isNotEmpty())
-        lt (g, cx, cy + 50.0f, label, 10.5f, 2.4f);
-}
-
 // ---- red LEDs: windows, 7-segment digits, ladders -------------------------------------------------
 void glowPaths (Graphics& g, const Path& lit, float blur, float strength)
 {
@@ -472,23 +314,12 @@ void ladder (Graphics& g, float x0, float x1, float y, int n, int litN)
 const Rectangle<float> kWin = Rectangle<float>::leftTopRightBottom (450.0f, 34.0f, 1400.0f, 296.0f);
 constexpr float kSecAir0 = 462.0f, kSecAir1 = 700.0f, kSecSheen0 = 720.0f, kSecSheen1 = 944.0f, kSecSafe0 = 964.0f, kSecSafe1 = 1388.0f;
 constexpr float kKnobY = 458.0f, kKnobR = 58.0f;
-constexpr float kRearKnobY = 228.0f, kRearKnobR = 40.0f;
-
-void windowFrame (Graphics& g)
-{
-    const float x0 = kWin.getX(), y0 = kWin.getY(), x1 = kWin.getRight(), y1 = kWin.getBottom();
-    soft (g, rrect (Rectangle<float>::leftTopRightBottom (x0 - 6, y0 - 6, x1 + 6, y1 + 6), 10.0f), 4.0f, juce::Colours::black, 0.6f, { 1.0f, 4.0f });
-    const auto bezel = Rectangle<float>::leftTopRightBottom (x0 - 7, y0 - 7, x1 + 7, y1 + 7);
-    fillGrad (g, rrect (bezel, 10.0f), bezel, Colour (30, 33, 32), Colour (4, 5, 5), 90.0f);
-    fillGrad (g, rrect (kWin, 4.0f), kWin, Colour (245, 241, 229), Colour (222, 214, 193), 90.0f);
-}
+constexpr float kRearKnobY = 248.0f, kRearKnobR = 40.0f;
 
 void labelWindow (Graphics& g, const DisplayState& st)
 {
     const float x0 = kWin.getX(), y0 = kWin.getY(), x1 = kWin.getRight(), y1 = kWin.getBottom();
-    // Background: the bezel shows at the rounded corners; the cream label on top.
-    g.setGradientFill (grad (kWin.expanded (7.0f), Colour (30, 33, 32), Colour (4, 5, 5), 90.0f));
-    g.fillRect (kWin);
+    // The cream label, laid into the frame of the picture.
     fillGrad (g, rrect (kWin, 4.0f), kWin, Colour (245, 241, 229), Colour (222, 214, 193), 90.0f);
 
     // headings + gold rule (the KASET cassette-label setting)
@@ -569,17 +400,12 @@ void labelWindow (Graphics& g, const DisplayState& st)
     text (g, gx + 4, y0 + 188, "DARK WHEN MASTER SAFE IS OFF", fine (6.8f), kInk2, Anchor::left, 0.6f);
     juce::ignoreUnused (kSecSafe1);
 }
-
-juce::Image& frontPlate()
+void toggleLegends (Graphics& g, float cx, float cy, const String& label)
 {
-    static juce::Image img = makePlate (HavaEditor::kW, HavaEditor::kH, Colour (26, 70, 66), Colour (9, 42, 39), 9.0f, 3.2f, 77);
-    return img;
-}
-
-juce::Image& rearPlate()
-{
-    static juce::Image img = makePlate (1200, 440, Colour (16, 52, 49), Colour (6, 32, 30), 6.0f, 3.0f, 11);
-    return img;
+    text (g, cx + 20.0f, cy - 26.0f, "ON", fine (7.5f), kCream);
+    text (g, cx + 20.0f, cy + 26.0f, "OFF", fine (7.5f), kCream);
+    if (label.isNotEmpty())
+        lt (g, cx, cy + 50.0f, label, 10.5f, 2.4f);
 }
 
 /** A logo image drawn at a height, anchored at its right edge; returns its width. */
@@ -593,24 +419,35 @@ float logoRight (Graphics& g, const juce::Image& img, float xRight, float yMid, 
     return w;
 }
 
-void setupKnob (FrontPanel::Knob& k, juce::AudioProcessorValueTreeState& apvts, const juce::String& id, juce::Component& parent)
+/** A soft lamp glow over the picture. */
+void glow (Graphics& g, Point<float> c, float r, Colour col, float strength)
 {
-    k.id = id;
-    k.slider.setSliderStyle (juce::Slider::RotaryVerticalDrag);
-    k.slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    k.slider.setRotaryParameters (kStart, kEnd, true);
-    k.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, id, k.slider);
-    if (auto* p = apvts.getParameter (id))
-        k.slider.setDoubleClickReturnValue (true, (double) p->convertFrom0to1 (p->getDefaultValue()));
-    k.slider.setPopupDisplayEnabled (true, true, &parent);
-    parent.addAndMakeVisible (k.slider);
+    g.setGradientFill (juce::ColourGradient (col.withAlpha (strength), c, col.withAlpha (0.0f), c.translated (r, 0.0f), true));
+    g.fillEllipse (c.x - r, c.y - r, 2.0f * r, 2.0f * r);
 }
 
-void placeKnob (juce::Slider& s, float cx, float cy, float r)
+/** One note of the "?" overlay. */
+void note (Graphics& g, float x, float y, float w, const String& head, const String& body)
 {
-    const float half = r * 1.3f;
-    s.setBounds (Rectangle<float> (cx - half, cy - half, 2 * half, 2 * half).toNearestInt());
+    juce::AttributedString a;
+    a.append (head + "\n", legend (10.5f).withExtraKerningFactor (0.08f), Theme::goldLight);
+    a.append (body, fine (11.0f), Theme::ink);
+    a.setLineSpacing (1.5f);
+    juce::TextLayout t;
+    t.createLayout (a, w - 24.0f);
+    const Rectangle<float> box (x, y, w, t.getHeight() + 18.0f);
+    g.setColour (Theme::panelDeep.withAlpha (0.96f));
+    g.fillRoundedRectangle (box, 5.0f);
+    g.setColour (kGold);
+    g.drawRoundedRectangle (box, 5.0f, 1.0f);
+    t.draw (g, box.reduced (12.0f, 9.0f));
 }
+
+// Where the lit parts of the "on" picture are (front units).
+Rectangle<int> keyArea (const juce::Component& key) { return key.getBounds().reduced (4); }
+const Point<float> kBypassAt { 1478.0f, 118.0f }, kSafeAt { 124.0f, 440.0f }, kLampAt { 204.0f, 404.0f };
+Rectangle<int> leverArea (Point<float> c) { return Rectangle<float> (c.x - 26.0f, c.y - 50.0f, 52.0f, 100.0f).toNearestInt(); }
+constexpr float kFootY = 611.0f, kHelpX = 1478.0f;
 } // namespace
 
 //==============================================================================
@@ -626,27 +463,100 @@ HavaLookAndFeel::HavaLookAndFeel()
     setColour (juce::TooltipWindow::textColourId, Theme::ink);
 }
 
-void HavaLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
-                                         float, float, juce::Slider& s)
+//==============================================================================
+const juce::Image& Art::at (juce::Graphics& g, int unitsW, int unitsH)
 {
-    const float r = (float) juce::jmin (w, h) * 0.5f / 1.3f;
-    knobBody (g, (float) x + (float) w * 0.5f, (float) y + (float) h * 0.5f, r, pos, s.isEnabled());
+    // The picture is brought to the size of this screen once and copied from then on.
+    const float s = juce::jlimit (0.25f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (! juce::exactlyEqual (s, scaledFor))
+    {
+        scaledFor = s;
+        const int w = juce::roundToInt ((float) unitsW * s), h = juce::roundToInt ((float) unitsH * s);
+        scaled = (original.getWidth() == w ? original : original.rescaled (w, h, juce::Graphics::highResamplingQuality)).convertedToFormat (juce::Image::RGB);
+    }
+    return scaled;
 }
 
 //==============================================================================
-KeyButton::KeyButton (const juce::String& t, float fontSize, float track) : juce::Button (t), size (fontSize), tracking (track) {}
+Knob::Knob (HavaProcessor& p, const char* paramId, const char* n, const char* w, float x, float y, float radius)
+    : id (paramId), name (n), cx (x), cy (y), r (radius), proc (p)
+{
+    what = w;
+    setSliderStyle (RotaryVerticalDrag);
+    setTextBoxStyle (NoTextBox, false, 0, 0);
+    setRotaryParameters (kStart, kEnd, true);
+    setTitle (name);
+    attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, *this);
+    setDoubleClickReturnValue (false, 0.0);   // the attachment sets one; ours goes through a gesture, so it can be undone
+    const float half = r * 1.3f;
+    setBounds (Rectangle<float> (cx - half, cy - half, 2 * half, 2 * half).toNearestInt());
+    settle();
+}
+
+juce::String Knob::valueText() const { return proc.apvts.getParameter (id)->getCurrentValueAsText(); }
+
+void Knob::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (isEnabled())
+        svl::setParamAsGesture (proc.apvts.getParameter (id), proc.moodValue (id));
+}
+
+void Knob::settle() { shown = valueToProportionOfLength (getValue()); repaint(); }
+
+void Knob::glide()
+{
+    const double to = valueToProportionOfLength (getValue());
+    if (juce::exactlyEqual (shown, to))
+        return;
+    if (isMouseButtonDown() || ! isShowing())
+        shown = to;
+    else
+    {
+        const double step = juce::jmax (0.004, std::abs (to - shown) * 0.3);
+        shown = std::abs (to - shown) <= step ? to : shown + (to > shown ? step : -step);
+    }
+    repaint();
+}
+
+void Knob::paint (juce::Graphics& g)
+{
+    // Gold index, engraved into the cap and run onto the knurled skirt; the body is the picture's.
+    const auto c = getLocalBounds().toFloat().getCentre();
+    const float a = -135.0f + 270.0f * (float) shown, alpha = dim ? 0.4f : 1.0f;
+    const auto p0 = polar (c.x, c.y, r * 0.23f, a), p1 = polar (c.x, c.y, r * 0.96f, a);
+    const float wd = juce::jmax (2.0f, r * 0.075f);
+    g.setColour (juce::Colours::black.withAlpha (0.55f * alpha));
+    g.drawLine ({ p0.translated (0.0f, r * 0.025f), p1.translated (0.0f, r * 0.025f) }, wd * 1.6f);
+    g.setGradientFill (juce::ColourGradient (Theme::goldLight.withMultipliedAlpha (alpha), p1, Theme::gold.withMultipliedAlpha (alpha), p0, false));
+    g.drawLine ({ p0, p1 }, wd);
+}
+
+//==============================================================================
+KeyButton::KeyButton (const juce::String& t, float fontSize, float track, const juce::String& w)
+    : juce::Button (t), size (fontSize), tracking (track)
+{
+    what = w;
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
 
 void KeyButton::paintButton (juce::Graphics& g, bool, bool down)
 {
-    // The cap sits 12 units inside the component, leaving room for the gold glow of a lit key.
-    const auto box = getLocalBounds().toFloat().reduced (12.0f);
-    keyCap (g, box, getButtonText(), isLit != nullptr && isLit(), size, tracking, down);
+    // The cap is in the picture, 12 units inside this component; the legend is printed on it.
+    const auto b = getLocalBounds().toFloat().reduced (12.0f);
+    if (down)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.18f));
+        g.fillRoundedRectangle (b, 4.0f);
+    }
+    ::text (g, b.getCentreX(), b.getCentreY() + (down ? 1.5f : 0.5f), getButtonText(), legend (size), kInk, Anchor::middle, tracking);
 }
 
-void BatToggle::paintButton (juce::Graphics& g, bool, bool)
+void HelpKey::paintButton (juce::Graphics& g, bool over, bool)
 {
-    const auto c = getLocalBounds().toFloat().getCentre();
-    toggleBody (g, c.x, c.y, getToggleState());
+    const auto q = getLocalBounds().toFloat().withSizeKeepingCentre (17.0f, 17.0f);
+    g.setColour (open || over ? Theme::goldLight : kCream.withAlpha (0.85f));
+    g.drawEllipse (q, 1.2f);
+    ::text (g, q.getCentreX() + 0.3f, q.getCentreY() + 0.3f, "?", legend (11.0f), open || over ? Theme::goldLight : kCream);
 }
 
 void LabelWindow::paint (juce::Graphics& g)
@@ -656,15 +566,63 @@ void LabelWindow::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-FrontPanel::FrontPanel (HavaProcessor& p) : proc (p)
+Knob& Face::addKnob (const char* id, const char* name, const char* what, float cx, float cy, float r)
+{
+    knobs.push_back (std::make_unique<Knob> (proc, id, name, what, cx, cy, r));
+    addAndMakeVisible (*knobs.back());
+    return *knobs.back();
+}
+
+void Face::setHovered (juce::Component* c)
+{
+    if (dynamic_cast<Described*> (c) == nullptr || c->getParentComponent() != this)
+        c = nullptr;
+    if (c == hovered)
+        return;
+    hovered = c;
+    lastHover = hoverText();
+    repaint (hoverArea);
+}
+
+juce::String Face::hoverText() const
+{
+    if (auto* d = dynamic_cast<Described*> (hovered))
+        return d->head() + "\n" + d->what;
+    return {};
+}
+
+void Face::paintHoverLine (juce::Graphics& g, float x, float y, float maxW) const
+{
+    const auto t = hoverText();
+    if (t.isEmpty())
+        return;
+    const auto head = t.upToFirstOccurrenceOf ("\n", false, false), body = t.fromFirstOccurrenceOf ("\n", false, false);
+    const float w = text (g, x, y, head, legend (9.5f), Theme::goldLight, Anchor::left, 1.4f) + 14.0f;
+    g.setColour (kCream);
+    g.setFont (fine (10.0f));
+    g.drawText (body, Rectangle<float> (x + w, y - 8.0f, maxW - w, 16.0f), juce::Justification::centredLeft, true);
+}
+
+void Face::paintOverChildren (juce::Graphics& g)
+{
+    if (! help.open)
+        return;
+    g.fillAll (juce::Colours::black.withAlpha (0.5f));
+    paintHelp (g);
+}
+
+//==============================================================================
+FrontPanel::FrontPanel (HavaProcessor& p) : Face (p, HavaEditor::kW, HavaEditor::kH)
 {
     mark = juce::ImageCache::getFromMemory (BinaryData::mark_cream_png, BinaryData::mark_cream_pngSize);
-    wordmark = juce::ImageCache::getFromMemory (BinaryData::wordmark_cream_png, BinaryData::wordmark_cream_pngSize);
+    off.original = juce::ImageCache::getFromMemory (BinaryData::front_off_jpg, BinaryData::front_off_jpgSize);
+    on.original = juce::ImageCache::getFromMemory (BinaryData::front_on_jpg, BinaryData::front_on_jpgSize);
+    setOpaque (true);
 
     addAndMakeVisible (window);
-    setupKnob (air, proc.apvts, "air", *this);
-    setupKnob (sheen, proc.apvts, "sheen", *this);
-    setupKnob (output, proc.apvts, "output", *this);
+    air = &addKnob ("air", "AIR", "Opens the top end; AIR 10 = +6 dB shelf at 11 kHz. Sharp S sounds are held back.", 581.0f, kKnobY, kKnobR);
+    sheen = &addKnob ("sheen", "SHEEN", "A short spring under the top end: glue, not a room.", 832.0f, kKnobY, kKnobR);
+    output = &addKnob ("output", "OUTPUT", "Level after HAVA.", 1176.0f, kKnobY, kKnobR);
 
     addAndMakeVisible (bypass);
     addAndMakeVisible (masterSafe);
@@ -673,27 +631,41 @@ FrontPanel::FrontPanel (HavaProcessor& p) : proc (p)
     bypass.setTitle ("Bypass");
     masterSafe.setTitle ("Master Safe");
 
+    const char* moodLines[] { "A little air, a trace of spring.", "Full air with a short spring under it: the state HAVA opens in.",
+                              "Air and more spring.", "The spring alone, no air.", "Air for the master: no spring, MASTER SAFE on." };
     for (int i = 0; i < HavaProcessor::kNumMoods; ++i)
     {
-        auto k = std::make_unique<KeyButton> (HavaProcessor::moodNames[i], 8.2f, 1.0f);
-        k->isLit = [this, i] { return (int) proc.apvts.getRawParameterValue ("mood")->load() == i; };
+        auto k = std::make_unique<KeyButton> (HavaProcessor::moodNames[i], 8.2f, 1.0f,
+                                              utf (moodLines[i]) + " Press again to go back to it.");
         k->onClick = [this, i] { proc.selectMood (i); };
         addAndMakeVisible (*k);
         moods.push_back (std::move (k));
     }
     addAndMakeVisible (rearKey);
+    addAndMakeVisible (help);
+    help.onClick = [this] { setHelp (! help.open); };
+    addAndMakeVisible (markLink);
+
+    // CONNECT.md: drawn in the panel's own faces and colours.
+    svl::connect::NoticeLine::Style ns;
+    ns.font = legend (9.5f);
+    ns.tracking = 2.0f;
+    ns.text = kCream; ns.action = kGold; ns.edge = kGold; ns.back = Theme::panelDeep;
+    notice.setStyle (ns);
+    addChildComponent (notice);   // shows itself only when there is something to say
 }
 
 void FrontPanel::resized()
 {
+    markLink.setBounds (svl::markRect (mark, 1530.0f, kFootY, 26.0f).toNearestInt());   // over the icon paint draws
+    help.setBounds (juce::roundToInt (kHelpX) - 12, juce::roundToInt (kFootY) - 12, 24, 24);
     window.setBounds (kWin.toNearestInt());
-    placeKnob (air.slider, 581.0f, kKnobY, kKnobR);
-    placeKnob (sheen.slider, 832.0f, kKnobY, kKnobR);
-    placeKnob (output.slider, 1176.0f, kKnobY, kKnobR);
-    bypass.setBounds (1478 - 24, 118 - 40, 48, 80);
-    masterSafe.setBounds (124 - 24, 440 - 40, 48, 80);
+    notice.setBounds (800, 597, 640, 28);   // right of the hover line, clear of "?" and the icon
+    hoverArea = { 60, (int) kFootY - 12, 740, 24 };
+    bypass.setBounds (leverArea (kBypassAt));
+    masterSafe.setBounds (leverArea (kSafeAt));
 
-    // MOOD keys: 106 x 38, three over two, centred under the MOOD bracket.
+    // MOOD keys: 106 x 38, three over two, centred under the MOOD bracket (as in the picture).
     const float bw = 106.0f, bh = 38.0f, gp = 13.0f;
     for (int i = 0; i < (int) moods.size(); ++i)
     {
@@ -707,71 +679,91 @@ void FrontPanel::resized()
 
 void FrontPanel::paint (juce::Graphics& g)
 {
-    g.drawImageAt (frontPlate(), 0, 0);
-    rack (g);
+    const auto toUnits = [&] (const juce::Image& i) { return juce::AffineTransform::scale ((float) unitsW / (float) i.getWidth(), (float) unitsH / (float) i.getHeight()); };
+    const auto& offImg = off.at (g, unitsW, unitsH);
+    g.drawImageTransformed (offImg, toUnits (offImg));
 
-    // Name block, MOOD bracket.
-    drawWordmark (g, "HAVA", 72.0f, 34.0f, 50.0f, kCream);
-    lt (g, 74.0f, 110.0f, utf ("TOP-END AIR · SPRING SHEEN"), 10.5f, 3.0f, false, Anchor::left);
+    // What is on comes from the second picture: the same hardware with the key lit, the lever up, the lamp lit.
+    const auto& onImg = on.at (g, unitsW, unitsH);
+    auto lit = [&] (Rectangle<int> r)
     {
-        const String model ("MODEL HV-72");
-        const float tw = textWidth (legend (10.0f), model, 2.4f), x = 74.0f, y = 138.0f;
-        g.setColour (kGold);
-        g.drawRoundedRectangle (Rectangle<float>::leftTopRightBottom (x, y - 11.0f, x + tw + 22.0f, y + 11.0f), 1.0f, 1.3f);
-        text (g, x + 11.0f, y + 0.5f, model, legend (10.0f), kGold, Anchor::left, 2.4f);
+        const juce::Graphics::ScopedSaveState keep (g);
+        if (g.reduceClipRegion (r))
+            g.drawImageTransformed (onImg, toUnits (onImg));
+    };
+    const int mood = (int) proc.apvts.getRawParameterValue ("mood")->load();
+    if (juce::isPositiveAndBelow (mood, (int) moods.size()))
+    {
+        const auto& k = *moods[(size_t) mood];
+        glow (g, k.getBounds().toFloat().getCentre(), 74.0f, Theme::lamp, 0.16f);
+        lit (keyArea (k));
     }
+    if (bypass.getToggleState())
+        lit (leverArea (kBypassAt));
+    if (masterSafe.getToggleState())
+    {
+        lit (leverArea (kSafeAt));
+        lit (Rectangle<float> (kLampAt.x - 12.0f, kLampAt.y - 12.0f, 24.0f, 24.0f).toNearestInt());
+        glow (g, kLampAt, 22.0f, kLedRed, 0.45f);
+    }
+
+    // Top left: the product name only (UI signature 1), as wide as the MOOD keys under it.
+    drawWordmark (g, "HAVA", 72.0f, 70.0f, 54.0f, kCream);
     bracket (g, 72.0f, 420.0f, 172.0f, "MOOD");
 
-    // The label window's frame and shadow (the window component paints the label itself).
-    windowFrame (g);
-
     // Right column: BYPASS, REAR.
-    toggleLegends (g, 1478.0f, 118.0f, "BYPASS");
+    toggleLegends (g, kBypassAt.x, kBypassAt.y, "BYPASS");
     lt (g, 1478.0f, 292.0f, "SET-UP PANEL", 7.0f, 1.2f, true, Anchor::middle, kMuted);
 
-    groove (g, 318.0f);
-
-    // The three big knobs, each under its own section of the window.
+    // The three big knobs, each under its own section of the window; the gold figure is the value.
     bracket (g, kSecAir0 + 6, kSecAir1 - 6, 334.0f, "AIR");
-    knobScale (g, 581.0f, kKnobY, kKnobR, "AIR", "TOP-END LIFT", 12.0f, kKnobR * 1.86f);
     bracket (g, kSecSheen0 + 6, kSecSheen1 - 6, 334.0f, "SHEEN");
-    knobScale (g, 832.0f, kKnobY, kKnobR, "SHEEN", "SPRING COLOR", 12.0f, kKnobR * 1.86f);
     bracket (g, kSecSafe0 + 60, kSecSafe1 - 60, 334.0f, "OUT");
-    knobScale (g, 1176.0f, kKnobY, kKnobR, "OUTPUT", "dB", 12.0f, kKnobR * 1.86f, utf ("\xe2\x88\x92" "12"), "0", "+12");
+    for (auto* k : { air, sheen, output })
+    {
+        const bool db = k == output;
+        knobScale (g, k->cx, kKnobY, kKnobR, k->name, {}, 12.0f, kKnobR * 1.86f,
+                   db ? utf ("\xe2\x88\x92" "12") : String ("0"), db ? String ("0") : String ("5"), db ? String ("+12") : String ("10"));
+        text (g, k->cx, kKnobY + kKnobR * 1.86f + 16.0f, k->valueText(), legend (10.5f), Theme::goldLight, Anchor::middle, 1.0f);
+    }
 
     // Bottom left: MASTER SAFE and its ceiling lamp.
     bracket (g, 72.0f, 420.0f, 334.0f, "MASTER SAFE");
-    toggleLegends (g, 124.0f, 440.0f, {});
-    lt (g, 124.0f, 500.0f, "MASTER SAFE", 10.5f, 2.4f);
-    lamp (g, 204.0f, 404.0f, 5.5f, lampOn, kLedRed, kLampRedOff);
+    toggleLegends (g, kSafeAt.x, kSafeAt.y, {});
+    lt (g, kSafeAt.x, 500.0f, "MASTER SAFE", 10.5f, 2.4f);
     lt (g, 218.0f, 404.0f, utf ("CEILING \xe2\x88\x92" "0.3 dBTP · ") + String (latencyShown) + " SMP", 8.0f, 1.2f, false, Anchor::left);
     const char* notes[] { "MID ONLY + AUTO-GAIN.", "FOR THE MIX BUS AND MASTER.", "80 SAMPLES AT 48 kHz,", "74 AT 44.1 kHz; OFF = 0." };
     for (int i = 0; i < 4; ++i)
         lt (g, 200.0f, 432.0f + (float) i * 13.0f, notes[i], 7.0f, 1.0f, true, Anchor::left, kMuted);
 
-    // Footer: the name plate, the motto, the maker's badge.
-    {
-        const String t = utf ("HAVA · MODEL HV-72 · STUDIO AIR UNIT");
-        const float tw = textWidth (legend (9.5f), t, 2.6f), cx = 800.0f;
-        g.setColour (kGold);
-        g.drawRoundedRectangle (Rectangle<float>::leftTopRightBottom (cx - tw * 0.5f - 18.0f, 597.0f, cx + tw * 0.5f + 18.0f, 623.0f), 1.0f, 1.3f);
-        text (g, cx, 610.5f, t, legend (9.5f), kGold, Anchor::middle, 2.6f);
-        lt (g, 72.0f, 611.0f, "MEASURED, NOT GUESSED", 7.5f, 1.8f, true, Anchor::left, kMuted);
-        const float wl = logoRight (g, wordmark, 1530.0f, 611.0f, 17.0f);
-        logoRight (g, mark, 1530.0f - wl - 8.0f, 610.0f, 26.0f);
-    }
+    // Footer: what the pointer rests on, then the maker's icon (the link lies over it).
+    paintHoverLine (g, 72.0f, kFootY, 720.0f);
+    logoRight (g, mark, 1530.0f, kFootY, 26.0f);
+}
+
+void FrontPanel::paintHelp (juce::Graphics& g)
+{
+    note (g, 60, 150, 372, "MOOD", "Five starting points. A key sets AIR, SHEEN, MASTER SAFE and the rear set-up; press it again to go back to them.");
+    note (g, 470, 70, 420, "THE WINDOW", "AIR: the shelf at 11 kHz and how much is added now. SHEEN: how much the spring answers. MASTER SAFE: its lamps and the auto-gain.");
+    note (g, 920, 120, 340, "BYPASS, REAR", "BYPASS passes the sound untouched. REAR turns the unit round to the spring set-up.");
+    note (g, 60, 352, 372, "MASTER SAFE", "For the mix bus and the master: works on the middle only, holds the loudness, stops peaks at -0.3 dBTP. Adds 80 samples of latency at 48 kHz.");
+    note (g, 470, 372, 420, "AIR, SHEEN", "AIR opens the top end; sharp S sounds are held back by themselves. SHEEN is a short spring under it: glue, not a room.");
+    note (g, 920, 372, 340, "OUTPUT, KNOBS", "OUTPUT sets the level after HAVA. Double-click a knob to put it back where the MOOD set it.");
 }
 
 //==============================================================================
-RearPanel::RearPanel (HavaProcessor& p) : proc (p)
+RearPanel::RearPanel (HavaProcessor& p) : Face (p, HavaEditor::kRearW, HavaEditor::kRearH)
 {
     mark = juce::ImageCache::getFromMemory (BinaryData::mark_cream_png, BinaryData::mark_cream_pngSize);
-    wordmark = juce::ImageCache::getFromMemory (BinaryData::wordmark_cream_png, BinaryData::wordmark_cream_pngSize);
-    setupKnob (twang, proc.apvts, "twang", *this);
-    setupKnob (tension, proc.apvts, "tension", *this);
-    setupKnob (drip, proc.apvts, "drip", *this);
-    setupKnob (lowCut, proc.apvts, "lowCut", *this);
+    plate.original = juce::ImageCache::getFromMemory (BinaryData::rear_jpg, BinaryData::rear_jpgSize);
+    setOpaque (true);
+    addKnob ("twang", "TWANG", "Spring tone: up to +10 dB at 1.5 kHz in the spring.", 150.0f, kRearKnobY, kRearKnobR);
+    addKnob ("tension", "TENSION", "How long the spring's chirp is.", 400.0f, kRearKnobY, kRearKnobR);
+    addKnob ("drip", "DRIP", "How much the spring drips on hits.", 650.0f, kRearKnobY, kRearKnobR);
+    addKnob ("lowCut", "LOW CUT", "Cuts the lows on the way into the spring; the dry is never filtered.", 998.0f, kRearKnobY, kRearKnobR);
     addAndMakeVisible (frontKey);
+    addAndMakeVisible (help);
+    help.onClick = [this] { setHelp (! help.open); };
 }
 
 void RearPanel::setSpringIdle (bool idle)
@@ -779,78 +771,73 @@ void RearPanel::setSpringIdle (bool idle)
     if (idle == springIdle)
         return;
     springIdle = idle;
-    for (auto* k : { &twang, &tension, &drip, &lowCut })
-        k->slider.setAlpha (idle ? 0.35f : 1.0f);
+    for (auto& k : knobs)
+        k->setDim (idle);
     repaint();
 }
 
 void RearPanel::resized()
 {
-    placeKnob (twang.slider, 150.0f, kRearKnobY, kRearKnobR);
-    placeKnob (tension.slider, 400.0f, kRearKnobY, kRearKnobR);
-    placeKnob (drip.slider, 650.0f, kRearKnobY, kRearKnobR);
-    placeKnob (lowCut.slider, 998.0f, kRearKnobY, kRearKnobR);
     // Not on the concept plate: the key back to the front, at the plate's bottom right.
-    frontKey.setBounds (Rectangle<float>::leftTopRightBottom (1068.0f, 380.0f, 1156.0f, 408.0f).expanded (12.0f).toNearestInt());
+    frontKey.setBounds (Rectangle<float>::leftTopRightBottom (1068.0f, 400.0f, 1156.0f, 428.0f).expanded (12.0f).toNearestInt());
+    help.setBounds (1100, 444, 24, 24);
+    hoverArea = { 30, 446, 1040, 24 };
 }
 
 void RearPanel::paint (juce::Graphics& g)
 {
-    g.drawImageAt (rearPlate(), 0, 0);
-    g.setColour (juce::Colours::black);
-    g.drawRect (Rectangle<float> (0.0f, 0.0f, 1200.0f, 440.0f), 3.0f);
-    for (auto [x, y] : { std::pair<float, float> { 18, 18 }, std::pair<float, float> { 1182, 18 }, std::pair<float, float> { 18, 422 }, std::pair<float, float> { 1182, 422 } })
-        screw (g, x, y, 7.5f);
-    lt (g, 44.0f, 40.0f, utf ("HAVA · MODEL HV-72 · REAR PANEL"), 11.0f, 3.0f, false, Anchor::left);
-    lt (g, 44.0f, 58.0f, "SET-UP FOR THE SPRING SHEEN. EVERY MOOD LOADS THE MARKED DEFAULTS; CHANGE THEM ONLY TO OVERRIDE.",
+    const auto& img = plate.at (g, unitsW, unitsH);
+    g.drawImageTransformed (img, juce::AffineTransform::scale ((float) unitsW / (float) img.getWidth(), (float) unitsH / (float) img.getHeight()));
+
+    lt (g, 44.0f, 60.0f, utf ("HAVA · REAR PANEL"), 11.0f, 3.0f, false, Anchor::left);
+    lt (g, 44.0f, 78.0f, "SET-UP FOR THE SPRING SHEEN. EVERY MOOD SETS THESE; CHANGE THEM ONLY TO OVERRIDE.",
         7.5f, 1.2f, true, Anchor::left, kMuted);
-    const float wl = logoRight (g, wordmark, 1156.0f, 42.0f, 14.0f);
-    logoRight (g, mark, 1156.0f - wl - 8.0f, 41.0f, 22.0f);
-    groove (g, 76.0f, 30.0f, 1170.0f);
+    logoRight (g, mark, 1156.0f, 61.0f, 22.0f);   // icon only (owner 14 Nov 2026)
+    groove (g, 96.0f, 30.0f, 1170.0f);
 
     const float r = kRearKnobR, cy = kRearKnobY;
-    bracket (g, 44.0f, 760.0f, 110.0f, "SPRING SHEEN");
-    // These four act on the SHEEN spring only. With SHEEN at 0 (e.g. MASTER AIR) they do nothing, so their scales are drawn
-    // dimmed (alpha 0.35; the knobs themselves too, see setSpringIdle). They stay adjustable.
-    if (springIdle) g.beginTransparencyLayer (0.35f);
-    knobScale (g, 150.0f, cy, r, "TWANG", "+10 dB AT 1.5 kHz", 10.5f, r * 2.0f);
-    knobScale (g, 400.0f, cy, r, "TENSION", "CHIRP LENGTH", 10.5f, r * 2.0f);
-    knobScale (g, 650.0f, cy, r, "DRIP", "TRANSIENT DRIP", 10.5f, r * 2.0f);
-    if (springIdle) g.endTransparencyLayer();
-    bracket (g, 840.0f, 1156.0f, 110.0f, "SHEEN SEND");
-    if (springIdle) g.beginTransparencyLayer (0.35f);
-    knobScale (g, 998.0f, cy, r, "LOW CUT", "Hz", 10.5f, r * 2.0f, "20", "80", "300");
-    if (springIdle) g.endTransparencyLayer();
-
-    // Gold dots: where every MOOD puts the control (the parameter defaults).
-    const std::pair<float, const char*> dots[] { { 150.0f, "twang" }, { 400.0f, "tension" }, { 650.0f, "drip" }, { 998.0f, "lowCut" } };
-    g.setColour (kGold);
-    for (auto [cx, id] : dots)
+    bracket (g, 44.0f, 760.0f, 130.0f, "SPRING SHEEN");
+    bracket (g, 840.0f, 1156.0f, 130.0f, "SHEEN SEND");
+    // These four act on the SHEEN spring only. With SHEEN at 0 (e.g. MASTER AIR) they do nothing, so they are drawn
+    // dimmed (knob bodies, scales, pointers). They stay adjustable.
+    if (springIdle)
     {
-        const float v = proc.apvts.getParameter (id)->getDefaultValue();
-        const auto p = polar (cx, cy, r * 1.2f, -135.0f + 270.0f * v);
+        g.setColour (Colour (6, 34, 31).withAlpha (0.55f));
+        for (auto& k : knobs)
+            g.fillEllipse (k->cx - r * 1.04f, cy - r * 1.04f, r * 2.08f, r * 2.08f);
+        g.beginTransparencyLayer (0.4f);
+    }
+    for (auto& k : knobs)
+    {
+        const bool hz = k->id == "lowCut";
+        knobScale (g, k->cx, cy, r, k->name, {}, 10.5f, r * 2.0f, hz ? String ("20") : String ("0"), hz ? String ("80") : String ("5"), hz ? String ("300") : String ("10"));
+        text (g, k->cx, cy + r * 2.0f + 15.0f, k->valueText(), legend (9.5f), Theme::goldLight, Anchor::middle, 1.0f);
+    }
+    if (springIdle)
+        g.endTransparencyLayer();
+
+    // Gold dots: where the loaded MOOD puts each control (a double-click returns there).
+    g.setColour (kGold);
+    for (auto& k : knobs)
+    {
+        const float v = proc.apvts.getParameter (k->id)->convertTo0to1 (proc.moodValue (k->id));
+        const auto p = polar (k->cx, cy, r * 1.2f, -135.0f + 270.0f * v);
         g.fillEllipse (p.x - 2.6f, p.y - 2.6f, 5.2f, 5.2f);
     }
-    lt (g, 600.0f, 378.0f, "TWANG, TENSION, DRIP AND LOW CUT ACT ON THE SHEEN SPRING. WITH SHEEN AT 0 THEY DO NOTHING.", 7.5f, 1.2f, true, Anchor::middle,
+    lt (g, 600.0f, 398.0f, "TWANG, TENSION, DRIP AND LOW CUT ACT ON THE SHEEN SPRING. WITH SHEEN AT 0 THEY DO NOTHING.", 7.5f, 1.2f, true, Anchor::middle,
         springIdle ? kGold : kMuted);
-    lt (g, 998.0f, 342.0f, "FILTERS THE SHEEN SEND ONLY.", 7.0f, 1.0f, true, Anchor::middle, kMuted);
-    lt (g, 998.0f, 354.0f, "THE DRY IS NEVER FILTERED.", 7.0f, 1.0f, true, Anchor::middle, kMuted);
-    // The footer reads the same parameter defaults as the dots above (single source: the parameter layout), so it cannot
-    // drift from them again (the old text still said LOW CUT 80 Hz; the default is 300 Hz, DRIP .5 = 5 on the 0-10 scale).
-    {
-        const auto defaultOf = [this] (const char* id)
-        {
-            auto* p = proc.apvts.getParameter (id);
-            return p->convertFrom0to1 (p->getDefaultValue());
-        };
-        const auto dot = utf ("\xc2\xb7");
-        juce::String footer = utf ("\xe2\x97\x8f = DEFAULT, THE STATE THE PLUGIN OPENS IN (AIR FULL)  ");
-        footer << dot << "  TWANG " << juce::String (defaultOf ("twang") * 10.0f, 1)
-               << "  " << dot << "  TENSION " << juce::String (defaultOf ("tension") * 10.0f, 1)
-               << "  " << dot << "  DRIP " << juce::String (defaultOf ("drip") * 10.0f, 1)
-               << "  " << dot << "  LOW CUT " << juce::String (juce::roundToInt (defaultOf ("lowCut"))) << " Hz";
-        lt (g, 600.0f, 396.0f, footer, 7.5f, 1.2f, true, Anchor::middle, kMuted);
-    }
+    const int mood = juce::jlimit (0, HavaProcessor::kNumMoods - 1, (int) proc.apvts.getRawParameterValue ("mood")->load());
+    lt (g, 600.0f, 416.0f, utf ("\xe2\x97\x8f = WHERE ") + HavaProcessor::moodNames[mood] + " PUTS IT; DOUBLE-CLICK A KNOB TO GO BACK THERE",
+        7.5f, 1.2f, true, Anchor::middle, kMuted);
+
+    paintHoverLine (g, 44.0f, 456.0f, 1040.0f);
+}
+
+void RearPanel::paintHelp (juce::Graphics& g)
+{
+    note (g, 40, 150, 700, "SPRING SHEEN", "TWANG, TENSION and DRIP voice the short spring under the top end. With SHEEN at 0 on the front they do nothing and stand dimmed.");
+    note (g, 800, 150, 360, "LOW CUT", "Filters what goes into the spring, so the kick stays out of it. The dry sound is never filtered.");
+    note (g, 40, 300, 700, "GOLD DOTS", "Where the loaded MOOD puts each knob. Double-click a knob to go back there. FRONT turns the unit round again.");
 }
 
 //==============================================================================
@@ -864,7 +851,7 @@ HavaEditor::HavaEditor (HavaProcessor& p)
     setWantsKeyboardFocus (true);
     addMouseListener (this, true);
     front.setBounds (0, 0, kW, kH);
-    rear.setBounds (0, 0, 1200, 440);
+    rear.setBounds (0, 0, kRearW, kRearH);
     addAndMakeVisible (front);
     addChildComponent (rear);
     front.rearKey.onClick = [this] { showRear (true); };
@@ -897,6 +884,11 @@ bool HavaEditor::keyPressed (const juce::KeyPress& key)
     if (licenseOverlay.isVisible())
         return false;
 #endif
+    if (face().helpOpen() && key == juce::KeyPress::escapeKey)
+    {
+        setHelp (false);
+        return true;
+    }
     return svl::handleUndoKey (proc.undo, key);
 }
 
@@ -906,7 +898,15 @@ void HavaEditor::mouseDown (const juce::MouseEvent& e)
     if (licenseOverlay.isVisible())
         return;
 #endif
+    if (face().helpOpen() && e.eventComponent != &face().help)
+        setHelp (false);
     svl::takeFocusOnClick (*this, e);
+}
+
+void HavaEditor::hover (juce::Component* c)
+{
+    front.setHovered (c);
+    rear.setHovered (c);
 }
 
 HavaEditor::~HavaEditor()
@@ -916,7 +916,6 @@ HavaEditor::~HavaEditor()
 
 void HavaEditor::paint (juce::Graphics& g)
 {
-    // Behind the rear plate (its proportions are wider than the face's).
     g.fillAll (Colour (4, 26, 24));
 }
 
@@ -924,19 +923,21 @@ void HavaEditor::resized()
 {
     const float s = (float) getWidth() / (float) kW;
     front.setTransform (juce::AffineTransform::scale (s));
-    const float rs = s * (float) kW / 1200.0f;
-    rear.setTransform (juce::AffineTransform::scale (rs).translated (0.0f, ((float) getHeight() - 440.0f * rs) * 0.5f));
+    rear.setTransform (juce::AffineTransform::scale (s * (float) kW / (float) kRearW));   // 1200 x 480 is 5:2 too
     proc.editorWidth = getWidth();
 #if SVL_LICENSING
     licenseOverlay.setBounds (getLocalBounds());
-    licenseButton.setBounds (getWidth() / 2 + juce::roundToInt (260.0f * s), getHeight() - juce::roundToInt (28.0f * s), 70, 20);
+    licenseButton.setBounds (juce::roundToInt (1380.0f * s), juce::roundToInt ((kFootY - 10.0f) * s), 70, 20);
 #endif
 }
 
 void HavaEditor::showRear (bool showIt)
 {
+    front.setHelp (false);
+    rear.setHelp (false);
     rear.setVisible (showIt);
     front.setVisible (! showIt);
+    hover (nullptr);
 }
 
 void HavaEditor::settleForSnapshot()
@@ -944,6 +945,11 @@ void HavaEditor::settleForSnapshot()
     liftShown = 0.0f;
     sheenShown[0] = sheenShown[1] = -120.0f;
     tick (0.0);
+    for (auto* f : { (Face*) &front, (Face*) &rear })
+        for (auto& k : f->knobs)
+            k->settle();
+    front.repaint();
+    rear.repaint();
 }
 
 void HavaEditor::timerCallback()
@@ -993,18 +999,33 @@ void HavaEditor::tick (double dt)
         st.gainDigits = "---";
     front.window.show (st);
 
-    if (front.lampOn != safe || front.latencyShown != proc.safeLatency())
-    {
-        front.lampOn = safe;
-        front.latencyShown = proc.safeLatency();
-        front.repaint (180, 380, 240, 50);
-    }
+    for (auto* f : { (Face*) &front, (Face*) &rear })
+        for (auto& k : f->knobs)
+            k->glide();
     rear.setSpringIdle (sheen <= 0.0f);
+
+    // The panels are drawn again only where something printed on them changed.
     const int mood = (int) v ("mood");
-    if (mood != lastMood)
+    const int look = mood | (bypassed ? 8 : 0) | (safe ? 16 : 0) | (proc.safeLatency() << 5);
+    if (look != lastLook)
     {
-        lastMood = mood;
-        for (auto& k : front.moods)
-            k->repaint();
+        lastLook = look;
+        front.latencyShown = proc.safeLatency();
+        front.repaint();
+        rear.repaint();
+    }
+    for (auto* f : { (Face*) &front, (Face*) &rear })
+    {
+        juce::String values;
+        for (auto& k : f->knobs)
+            values << k->valueText() << '|';
+        const auto key = values + f->hoverText();
+        if (key != f->lastHover)
+        {
+            f->lastHover = key;
+            for (auto& k : f->knobs)
+                f->repaint (Rectangle<float> (k->cx - 70.0f, k->cy + k->r * 1.8f, 140.0f, k->r + 30.0f).toNearestInt());
+            f->repaint (f == &front ? Rectangle<int> (60, (int) kFootY - 12, 740, 24) : Rectangle<int> (30, 446, 1040, 24));
+        }
     }
 }

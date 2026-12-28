@@ -108,6 +108,19 @@ void HavaProcessor::applyMood (int index)
     set ("lowCut", c.lowcut);
 }
 
+float HavaProcessor::moodValue (const juce::String& id) const
+{
+    const int index = juce::jlimit (0, kNumMoods - 1, (int) apvts.getRawParameterValue ("mood")->load());
+    const auto c = preset (kPresetNames[index]);
+    if (id == "air") return c.air;
+    if (id == "sheen") return c.sheen;
+    if (id == "twang") return c.twang;
+    if (id == "tension") return c.tension;
+    if (id == "drip") return c.drip;
+    if (id == "lowCut") return c.lowcut;
+    return 0.0f;   // output
+}
+
 void HavaProcessor::selectMood (int index)
 {
     svl::ParamUndo::Group oneStep (undo, "Mood");   // the key press: the MOOD value and everything its recall writes
@@ -162,7 +175,10 @@ void HavaProcessor::prepareToPlay (double sr, int block)
     sampleRate = sr;
     for (auto& e : engines)
         e.prepare (sr);
-    jassert (engines[1].latency (true) == safeLatency());
+    for (auto& e : engines2)
+        e.prepare (sr);
+    runningTwo = engineTwo.load();
+    jassert (engines[1].latency (true) == safeLatency() && engines2[1].latency (true) == safeLatency());
     jassert (safeLatency() < kRing);
 
     const int size = juce::jmax (block, 512);
@@ -222,13 +238,22 @@ void HavaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     for (int c = 0; c < 2; ++c)
         input.copyFrom (c, 0, buffer, juce::jmin (c, inCh - 1), 0, n);
 
+    // A project of the other kind was loaded into this instance: switch, from a clean engine.
+    if (runningTwo != engineTwo.load())
+    {
+        runningTwo = ! runningTwo;
+        fadeFrom = -1;
+        for (int role = 0; role < 2; ++role)
+            withEngine (role, [] (auto& e) { e.reset(); });
+    }
+
     // MASTER SAFE: start a crossfade to the other engine; the latency follows the mode.
     const auto target = targetControls();
     if (target.masterSafe != safeActive && fadeFrom < 0)
     {
         fadeFrom = safeActive ? 1 : 0;
         safeActive = target.masterSafe;
-        engines[safeActive ? 1 : 0].reset();
+        withEngine (safeActive ? 1 : 0, [] (auto& e) { e.reset(); });
         fadePos = 0;
         setLatencySamples (safeActive ? safeLatency() : 0);
     }
@@ -278,13 +303,16 @@ void HavaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         {
             auto c = ch.controls;
             c.masterSafe = role == 1;
-            engines[role].process (l + ch.start, r + ch.start, ch.length, c);
-            if (role == active)
+            withEngine (role, [&] (auto& e)
             {
-                airLift += (double) engines[role].airLiftDb() * ch.length;
-                for (int k = 0; k < 2; ++k)
-                    sheenPower[k] += std::pow (10.0, engines[role].sheenLevelDb (k) / 10.0) * ch.length;
-            }
+                e.process (l + ch.start, r + ch.start, ch.length, c);
+                if (role == active)
+                {
+                    airLift += (double) e.airLiftDb() * ch.length;
+                    for (int k = 0; k < 2; ++k)
+                        sheenPower[k] += std::pow (10.0, e.sheenLevelDb (k) / 10.0) * ch.length;
+                }
+            });
         }
     }
 
@@ -376,7 +404,7 @@ void HavaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
             uiSheenReDb[k] = (sheenDb <= -119.0f || inputRefDb < -90.0f) ? -120.0f : sheenDb - inputRefDb;
         }
     }
-    uiAutoGainDb = engines[1].autoGainDb();
+    uiAutoGainDb = withEngine (1, [] (auto& e) { return e.autoGainDb(); });
 }
 
 //==============================================================================
@@ -386,6 +414,7 @@ void HavaProcessor::getStateInformation (juce::MemoryBlock& data)
 {
     auto state = apvts.copyState();
     state.setProperty ("editorWidth", editorWidth, nullptr);
+    state.setProperty ("engine", engineTwo.load() ? 2 : 1, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, data);
 }
@@ -395,9 +424,19 @@ void HavaProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
         {
+            engineTwo = xml->getIntAttribute ("engine", 1) >= 2;   // projects of 1.0.x carry no number: their own sound
             // A saved session keeps its own values: restoring the mood must not recall its preset over them.
             suppressMoodRecall = true;
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            // replaceState writes a parameter only where the tree differs from what it last saw; a bool a host set to a
+            // raw 0.355 still reads "off" there and kept its 0.355 (pluginval, strictness 10). Write every one back.
+            for (auto* q : getParameters())
+                if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (q))
+                {
+                    const float want = rp->convertTo0to1 (apvts.getRawParameterValue (rp->paramID)->load());
+                    if (! juce::exactlyEqual (rp->getValue(), want))
+                        rp->setValueNotifyingHost (want);
+                }
             suppressMoodRecall = false;
             undo.clear();   // the old steps describe a state that is gone
             editorWidth = (int) apvts.state.getProperty ("editorWidth", 0);
@@ -406,3 +445,6 @@ void HavaProcessor::setStateInformation (const void* data, int size)
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new HavaProcessor(); }
+
+// SvlConnect (CONNECT.md): site slug, the name on the panel, version, the binary's name as a crash report lists it.
+svl::connect::Product svl::connect::product() { return { "hava", "HAVA", JucePlugin_VersionString, "HAVA" }; }

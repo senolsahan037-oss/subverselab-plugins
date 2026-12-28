@@ -5,7 +5,11 @@
         ui_snapshot [out_dir] [scale]      default docs/ui, scale 1 (1600 x 640)
 
     Writes front_default.png (AIR FULL, the state the plugin opens in),
-    front_master_air.png (mood MASTER AIR: MASTER SAFE on) and rear.png.
+    front_hover.png (the pointer on AIR: the hover line), front_help.png and
+    rear_help.png (the "?" notes), front_master_air.png (mood MASTER AIR:
+    MASTER SAFE on), rear.png, and front_notice_crash.png /
+    front_notice_update.png (the SvlConnect line, forced). It also checks that
+    a knob's double-click returns it to where the loaded MOOD put it.
 */
 #include <JuceHeader.h>
 #include "../Source/PluginProcessor.h"
@@ -68,8 +72,37 @@ int main (int argc, char** argv)
         auto& editor = *static_cast<HavaEditor*> (ed.get());
         editor.setSize (HavaEditor::kW, HavaEditor::kH);
         ok = snap (editor, dir.getChildFile ("front_default.png"), scale) && ok;
+        {   // UI signature 3 (14 Nov 2026): the icon bottom right opens the manual, and nothing covers it.
+            juce::String why;
+            const bool linkOk = svl::markLinkReachable (editor, "https://subverselab.com/plugins/hava/manual", why);
+            std::printf ("%s marklink: %s\n", linkOk ? "PASS" : "FAIL", why.toRawUTF8());
+            ok = linkOk && ok;
+        }
+        editor.hover (editor.frontPanel().air);
+        ok = snap (editor, dir.getChildFile ("front_hover.png"), scale) && ok;
+        editor.hover (nullptr);
+        editor.setHelp (true);
+        ok = snap (editor, dir.getChildFile ("front_help.png"), scale) && ok;
+        editor.setHelp (false);
+        {   // UI signature 2: double-click = the loaded MOOD's value (AIR FULL: AIR 8.0), not the parameter default.
+            auto* q = p.apvts.getParameter ("air");
+            q->setValueNotifyingHost (q->convertTo0to1 (0.2f));
+            editor.frontPanel().air->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                                          editor.frontPanel().air, editor.frontPanel().air, {}, {}, {}, 2, false));
+            const float got = q->convertFrom0to1 (q->getValue());
+            const bool dcOk = std::abs (got - p.moodValue ("air")) < 1.0e-4f && std::abs (got - 0.8f) < 1.0e-4f;
+            std::printf ("%s double_click_returns_to_mood: AIR %.3f (mood AIR FULL puts 0.800)\n", dcOk ? "PASS" : "FAIL", (double) got);
+            ok = dcOk && ok;
+        }
+        // CONNECT.md: both bottom-centre lines, forced (the tool is built offline), to be checked by eye.
+        editor.forceNoticeForSnapshot (svl::connect::Connect::Line::crash);
+        ok = snap (editor, dir.getChildFile ("front_notice_crash.png"), scale) && ok;
+        editor.forceNoticeForSnapshot (svl::connect::Connect::Line::update, "1.0.2");
+        ok = snap (editor, dir.getChildFile ("front_notice_update.png"), scale) && ok;
         editor.showRear (true);
         ok = snap (editor, dir.getChildFile ("rear.png"), scale) && ok;
+        editor.setHelp (true);
+        ok = snap (editor, dir.getChildFile ("rear_help.png"), scale) && ok;
     }
     {
         HavaProcessor p;
