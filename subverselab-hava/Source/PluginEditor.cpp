@@ -448,6 +448,8 @@ Rectangle<int> keyArea (const juce::Component& key) { return key.getBounds().red
 const Point<float> kBypassAt { 1478.0f, 118.0f }, kSafeAt { 124.0f, 440.0f }, kLampAt { 204.0f, 404.0f };
 Rectangle<int> leverArea (Point<float> c) { return Rectangle<float> (c.x - 26.0f, c.y - 50.0f, 52.0f, 100.0f).toNearestInt(); }
 constexpr float kFootY = 611.0f, kHelpX = 1478.0f;
+// The rear in its own units (front x 3/4): the foot line, the "?" and the icon stand where they stand on the front.
+constexpr float kRearUnit = 0.75f, kRearFootY = kFootY * kRearUnit, kRearHelpX = kHelpX * kRearUnit, kRearMarkRight = 1530.0f * kRearUnit;
 } // namespace
 
 //==============================================================================
@@ -498,7 +500,55 @@ juce::String Knob::valueText() const { return proc.apvts.getParameter (id)->getC
 void Knob::mouseDoubleClick (const juce::MouseEvent&)
 {
     if (isEnabled())
-        svl::setParamAsGesture (proc.apvts.getParameter (id), proc.moodValue (id));
+        openEntry();
+}
+
+void Knob::openEntry()
+{
+    auto* face = getParentComponent();
+    if (face == nullptr)
+        return;
+    if (entry == nullptr)
+    {
+        entry = std::make_unique<juce::TextEditor> (name + " value");
+        entry->setJustification (juce::Justification::centred);
+        entry->setFont (legend (11.0f));
+        entry->setIndents (4, 4);
+        entry->setColour (juce::TextEditor::backgroundColourId, Theme::panelDeep);
+        entry->setColour (juce::TextEditor::textColourId, Theme::goldLight);
+        entry->setColour (juce::TextEditor::highlightColourId, kGold.withAlpha (0.35f));
+        entry->setColour (juce::TextEditor::highlightedTextColourId, kCream);
+        entry->setColour (juce::CaretComponent::caretColourId, kCream);
+        entry->setColour (juce::TextEditor::outlineColourId, kGold);
+        entry->setColour (juce::TextEditor::focusedOutlineColourId, kGold);
+        entry->setSelectAllWhenFocused (true);
+        // Closing only hides the box, so it is safe inside its own callbacks.
+        entry->onReturnKey = [this] { closeEntry (true); };
+        entry->onEscapeKey = [this] { closeEntry (false); };
+        entry->onFocusLost = [this] { closeEntry (false); };
+        face->addChildComponent (*entry);
+    }
+    const float w = juce::jmax (96.0f, r * 1.9f), h = 26.0f;
+    entry->setBounds (juce::Rectangle<float> (cx - w * 0.5f, cy - h * 0.5f, w, h).toNearestInt());
+    entry->setText (valueText(), juce::dontSendNotification);
+    entry->setVisible (true);
+    entry->toFront (true);
+    entry->grabKeyboardFocus();
+    entry->selectAll();
+}
+
+void Knob::closeEntry (bool apply)
+{
+    if (! entryOpen())
+        return;
+    entry->setVisible (false);   // first, so a focus change while setting the value does not come back here
+    if (apply)
+        if (auto* p = proc.apvts.getParameter (id))
+        {
+            const auto t = entry->getText().trim();
+            if (t.containsAnyOf ("0123456789"))
+                svl::setParamAsGesture (p, p->convertFrom0to1 (p->getValueForText (t)));
+        }
 }
 
 void Knob::settle() { shown = valueToProportionOfLength (getValue()); repaint(); }
@@ -553,10 +603,10 @@ void KeyButton::paintButton (juce::Graphics& g, bool, bool down)
 
 void HelpKey::paintButton (juce::Graphics& g, bool over, bool)
 {
-    const auto q = getLocalBounds().toFloat().withSizeKeepingCentre (17.0f, 17.0f);
+    const auto q = getLocalBounds().toFloat().withSizeKeepingCentre (17.0f * unit, 17.0f * unit);
     g.setColour (open || over ? Theme::goldLight : kCream.withAlpha (0.85f));
-    g.drawEllipse (q, 1.2f);
-    ::text (g, q.getCentreX() + 0.3f, q.getCentreY() + 0.3f, "?", legend (11.0f), open || over ? Theme::goldLight : kCream);
+    g.drawEllipse (q, 1.2f * unit);
+    ::text (g, q.getCentreX() + 0.3f * unit, q.getCentreY() + 0.3f * unit, "?", legend (11.0f * unit), open || over ? Theme::goldLight : kCream);
 }
 
 void LabelWindow::paint (juce::Graphics& g)
@@ -748,7 +798,7 @@ void FrontPanel::paintHelp (juce::Graphics& g)
     note (g, 920, 120, 340, "BYPASS, REAR", "BYPASS passes the sound untouched. REAR turns the unit round to the spring set-up.");
     note (g, 60, 352, 372, "MASTER SAFE", "For the mix bus and the master: works on the middle only, holds the loudness, stops peaks at -0.3 dBTP. Adds 80 samples of latency at 48 kHz.");
     note (g, 470, 372, 420, "AIR, SHEEN", "AIR opens the top end; sharp S sounds are held back by themselves. SHEEN is a short spring under it: glue, not a room.");
-    note (g, 920, 372, 340, "OUTPUT, KNOBS", "OUTPUT sets the level after HAVA. Double-click a knob to put it back where the MOOD set it.");
+    note (g, 920, 372, 340, "OUTPUT, KNOBS", "OUTPUT sets the level after HAVA. Double-click a knob to type its value.");
 }
 
 //==============================================================================
@@ -762,8 +812,10 @@ RearPanel::RearPanel (HavaProcessor& p) : Face (p, HavaEditor::kRearW, HavaEdito
     addKnob ("drip", "DRIP", "How much the spring drips on hits.", 650.0f, kRearKnobY, kRearKnobR);
     addKnob ("lowCut", "LOW CUT", "Cuts the lows on the way into the spring; the dry is never filtered.", 998.0f, kRearKnobY, kRearKnobR);
     addAndMakeVisible (frontKey);
+    help.unit = kRearUnit;
     addAndMakeVisible (help);
     help.onClick = [this] { setHelp (! help.open); };
+    addAndMakeVisible (markLink);
 }
 
 void RearPanel::setSpringIdle (bool idle)
@@ -780,8 +832,9 @@ void RearPanel::resized()
 {
     // Not on the concept plate: the key back to the front, at the plate's bottom right.
     frontKey.setBounds (Rectangle<float>::leftTopRightBottom (1068.0f, 400.0f, 1156.0f, 428.0f).expanded (12.0f).toNearestInt());
-    help.setBounds (1100, 444, 24, 24);
-    hoverArea = { 30, 446, 1040, 24 };
+    markLink.setBounds (svl::markRect (mark, kRearMarkRight, kRearFootY, 26.0f * kRearUnit).toNearestInt());   // over the icon paint draws
+    help.setBounds (Rectangle<float> (24.0f * kRearUnit, 24.0f * kRearUnit).withCentre ({ kRearHelpX, kRearFootY }).toNearestInt());
+    hoverArea = { 30, (int) kRearFootY - 12, 1040, 24 };
 }
 
 void RearPanel::paint (juce::Graphics& g)
@@ -792,7 +845,6 @@ void RearPanel::paint (juce::Graphics& g)
     lt (g, 44.0f, 60.0f, utf ("HAVA · REAR PANEL"), 11.0f, 3.0f, false, Anchor::left);
     lt (g, 44.0f, 78.0f, "SET-UP FOR THE SPRING SHEEN. EVERY MOOD SETS THESE; CHANGE THEM ONLY TO OVERRIDE.",
         7.5f, 1.2f, true, Anchor::left, kMuted);
-    logoRight (g, mark, 1156.0f, 61.0f, 22.0f);   // icon only (owner 14 Nov 2026)
     groove (g, 96.0f, 30.0f, 1170.0f);
 
     const float r = kRearKnobR, cy = kRearKnobY;
@@ -816,7 +868,7 @@ void RearPanel::paint (juce::Graphics& g)
     if (springIdle)
         g.endTransparencyLayer();
 
-    // Gold dots: where the loaded MOOD puts each control (a double-click returns there).
+    // Gold dots: where the loaded MOOD puts each control (pressing the MOOD key again returns there).
     g.setColour (kGold);
     for (auto& k : knobs)
     {
@@ -827,17 +879,18 @@ void RearPanel::paint (juce::Graphics& g)
     lt (g, 600.0f, 398.0f, "TWANG, TENSION, DRIP AND LOW CUT ACT ON THE SHEEN SPRING. WITH SHEEN AT 0 THEY DO NOTHING.", 7.5f, 1.2f, true, Anchor::middle,
         springIdle ? kGold : kMuted);
     const int mood = juce::jlimit (0, HavaProcessor::kNumMoods - 1, (int) proc.apvts.getRawParameterValue ("mood")->load());
-    lt (g, 600.0f, 416.0f, utf ("\xe2\x97\x8f = WHERE ") + HavaProcessor::moodNames[mood] + " PUTS IT; DOUBLE-CLICK A KNOB TO GO BACK THERE",
+    lt (g, 600.0f, 416.0f, utf ("\xe2\x97\x8f = WHERE ") + HavaProcessor::moodNames[mood] + " PUTS IT; DOUBLE-CLICK A KNOB TO TYPE A VALUE",
         7.5f, 1.2f, true, Anchor::middle, kMuted);
 
-    paintHoverLine (g, 44.0f, 456.0f, 1040.0f);
+    paintHoverLine (g, 44.0f, kRearFootY, 1020.0f);
+    logoRight (g, mark, kRearMarkRight, kRearFootY, 26.0f * kRearUnit);   // icon only, bottom right as on the front
 }
 
 void RearPanel::paintHelp (juce::Graphics& g)
 {
     note (g, 40, 150, 700, "SPRING SHEEN", "TWANG, TENSION and DRIP voice the short spring under the top end. With SHEEN at 0 on the front they do nothing and stand dimmed.");
     note (g, 800, 150, 360, "LOW CUT", "Filters what goes into the spring, so the kick stays out of it. The dry sound is never filtered.");
-    note (g, 40, 300, 700, "GOLD DOTS", "Where the loaded MOOD puts each knob. Double-click a knob to go back there. FRONT turns the unit round again.");
+    note (g, 40, 300, 700, "GOLD DOTS", "Where the loaded MOOD puts each knob; press its MOOD key again to go back. Double-click a knob to type a value. FRONT turns the unit round again.");
 }
 
 //==============================================================================
@@ -857,13 +910,8 @@ HavaEditor::HavaEditor (HavaProcessor& p)
     front.rearKey.onClick = [this] { showRear (true); };
     rear.frontKey.onClick = [this] { showRear (false); };
 
-    // Scalable: the face keeps its 5:2 proportions.
-    setResizable (true, true);
-    setResizeLimits (800, 320, 2400, 960);
-    if (auto* c = getConstrainer())
-        c->setFixedAspectRatio ((double) kW / (double) kH);
-    const int w = proc.editorWidth >= 800 ? juce::jmin (2400, proc.editorWidth) : 1280;
-    setSize (w, w * kH / kW);
+    setResizable (false, false);   // one fixed size, no corner grip (owner 28 Dec 2026, YANKI; the same word for MIHENK on 18 Dec)
+    setSize (1280, 1280 * kH / kW);
 
 #if SVL_LICENSING
     licenseButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
@@ -1025,7 +1073,7 @@ void HavaEditor::tick (double dt)
             f->lastHover = key;
             for (auto& k : f->knobs)
                 f->repaint (Rectangle<float> (k->cx - 70.0f, k->cy + k->r * 1.8f, 140.0f, k->r + 30.0f).toNearestInt());
-            f->repaint (f == &front ? Rectangle<int> (60, (int) kFootY - 12, 740, 24) : Rectangle<int> (30, 446, 1040, 24));
+            f->repaint (f == &front ? Rectangle<int> (60, (int) kFootY - 12, 740, 24) : Rectangle<int> (30, (int) kRearFootY - 12, 1040, 24));
         }
     }
 }

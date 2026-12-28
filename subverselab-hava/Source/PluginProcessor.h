@@ -71,7 +71,7 @@ public:
 
     /** A MOOD key: select the mood and recall it (again, if it is already selected). */
     void selectMood (int index);
-    /** Where the loaded MOOD puts a control (a knob's double-click returns there); OUTPUT is 0 dB in every mood. */
+    /** Where the loaded MOOD puts a control (the gold dots on the rear; pressing the MOOD key again returns there); OUTPUT is 0 dB in every mood. */
     float moodValue (const juce::String& id) const;
     /** Writes the mood's AIR, SHEEN, MASTER SAFE and rear defaults to the parameters. */
     void applyMood (int index);

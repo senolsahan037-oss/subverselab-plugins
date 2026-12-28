@@ -9,7 +9,8 @@
     rear_help.png (the "?" notes), front_master_air.png (mood MASTER AIR:
     MASTER SAFE on), rear.png, and front_notice_crash.png /
     front_notice_update.png (the SvlConnect line, forced). It also checks that
-    a knob's double-click returns it to where the loaded MOOD put it.
+    a knob's double-click opens a value box in the panel and a typed value
+    lands on the parameter (front_value_entry.png shows the box).
 */
 #include <JuceHeader.h>
 #include "../Source/PluginProcessor.h"
@@ -84,15 +85,74 @@ int main (int argc, char** argv)
         editor.setHelp (true);
         ok = snap (editor, dir.getChildFile ("front_help.png"), scale) && ok;
         editor.setHelp (false);
-        {   // UI signature 2: double-click = the loaded MOOD's value (AIR FULL: AIR 8.0), not the parameter default.
+        {   // UI signature 2 (owner 29 Dec 2026): double-click opens a value box in the panel; a typed value lands on the parameter.
+            auto dbl = [] (Knob* k)
+            {
+                k->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                       k, k, {}, {}, {}, 2, false));
+            };
+            auto type = [] (Knob* k, const juce::String& t, const juce::KeyPress& key)
+            {
+                auto* box = k->entryBox();
+                box->setText (t, juce::dontSendNotification);
+                box->keyPressed (key);
+                // The TextEditor posts Return / Escape to itself as a command message (juce_TextEditor.cpp, TextEditorDefs);
+                // this console tool runs no message loop, so the message is delivered here, as the loop would.
+                if (key.isKeyCode (juce::KeyPress::returnKey))  static_cast<juce::Component*> (box)->handleCommandMessage (0x10003002);
+                if (key.isKeyCode (juce::KeyPress::escapeKey))  static_cast<juce::Component*> (box)->handleCommandMessage (0x10003003);
+            };
+            auto* air = editor.frontPanel().air;
             auto* q = p.apvts.getParameter ("air");
-            q->setValueNotifyingHost (q->convertTo0to1 (0.2f));
-            editor.frontPanel().air->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                                                          editor.frontPanel().air, editor.frontPanel().air, {}, {}, {}, 2, false));
-            const float got = q->convertFrom0to1 (q->getValue());
-            const bool dcOk = std::abs (got - p.moodValue ("air")) < 1.0e-4f && std::abs (got - 0.8f) < 1.0e-4f;
-            std::printf ("%s double_click_returns_to_mood: AIR %.3f (mood AIR FULL puts 0.800)\n", dcOk ? "PASS" : "FAIL", (double) got);
-            ok = dcOk && ok;
+            const float before = q->convertFrom0to1 (q->getValue());
+            dbl (air);
+            const bool opened = air->entryOpen() && air->entryBox()->getParentComponent() == &editor.frontPanel()
+                                && editor.frontPanel().getLocalBounds().contains (air->entryBox()->getBounds());
+            const juce::String shown = opened ? air->entryBox()->getText() : juce::String();
+            ok = snap (editor, dir.getChildFile ("front_value_entry.png"), scale) && ok;
+            type (air, "3.5", juce::KeyPress (juce::KeyPress::returnKey));
+            const float gotAir = q->convertFrom0to1 (q->getValue());
+            const bool airOk = opened && shown == "8.0" && std::abs (before - 0.8f) < 1.0e-4f && std::abs (gotAir - 0.35f) < 1.0e-4f && ! air->entryOpen();
+            std::printf ("%s value_entry_air: box opened in the panel showing \"%s\", typed 3.5 + Enter -> AIR %.3f, box closed %s\n",
+                         airOk ? "PASS" : "FAIL", shown.toRawUTF8(), (double) gotAir, air->entryOpen() ? "no" : "yes");
+            ok = airOk && ok;
+
+            dbl (air);
+            type (air, "9", juce::KeyPress (juce::KeyPress::escapeKey));
+            const float afterEsc = q->convertFrom0to1 (q->getValue());
+            const bool escOk = std::abs (afterEsc - 0.35f) < 1.0e-4f && ! air->entryOpen();
+            std::printf ("%s value_entry_escape: typed 9 + Esc -> AIR %.3f (unchanged)\n", escOk ? "PASS" : "FAIL", (double) afterEsc);
+            ok = escOk && ok;
+
+            auto* out = editor.frontPanel().output;
+            auto* qo = p.apvts.getParameter ("output");
+            dbl (out);
+            type (out, "-4.5 dB", juce::KeyPress (juce::KeyPress::returnKey));
+            const float gotOut = qo->convertFrom0to1 (qo->getValue());
+            const bool outOk = std::abs (gotOut + 4.5f) < 1.0e-3f;
+            std::printf ("%s value_entry_output: typed \"-4.5 dB\" -> OUTPUT %.2f dB\n", outOk ? "PASS" : "FAIL", (double) gotOut);
+            ok = outOk && ok;
+
+            Knob* lc = nullptr;
+            for (auto& k : editor.rearPanel().knobs)
+                if (k->id == "lowCut") lc = k.get();
+            auto* ql = p.apvts.getParameter ("lowCut");
+            bool lcOk = false;
+            float gotLc = -1.0f;
+            if (lc != nullptr && ql != nullptr)
+            {
+                dbl (lc);
+                const bool lcOpened = lc->entryOpen() && lc->entryBox()->getParentComponent() == &editor.rearPanel();
+                type (lc, "120 Hz", juce::KeyPress (juce::KeyPress::returnKey));
+                gotLc = ql->convertFrom0to1 (ql->getValue());
+                lcOk = lcOpened && std::abs (gotLc - 120.0f) < 0.6f;
+            }
+            std::printf ("%s value_entry_rear_lowcut: typed \"120 Hz\" on the rear -> LOW CUT %.1f Hz\n", lcOk ? "PASS" : "FAIL", (double) gotLc);
+            ok = lcOk && ok;
+
+            // Back to the state the pictures below expect (AIR FULL as loaded).
+            q->setValueNotifyingHost (q->convertTo0to1 (before));
+            qo->setValueNotifyingHost (qo->convertTo0to1 (0.0f));
+            p.selectMood ((int) p.apvts.getRawParameterValue ("mood")->load());
         }
         // CONNECT.md: both bottom-centre lines, forced (the tool is built offline), to be checked by eye.
         editor.forceNoticeForSnapshot (svl::connect::Connect::Line::crash);
@@ -101,6 +161,23 @@ int main (int argc, char** argv)
         ok = snap (editor, dir.getChildFile ("front_notice_update.png"), scale) && ok;
         editor.showRear (true);
         ok = snap (editor, dir.getChildFile ("rear.png"), scale) && ok;
+        {   // Owner 28 Dec 2026: the icon and "?" stand in the same place on every face; the rear's icon opens the manual too.
+            juce::String why;
+            const bool linkOk = svl::markLinkReachable (editor.rearPanel(), "https://subverselab.com/plugins/hava/manual", why);
+            std::printf ("%s rear_marklink: %s\n", linkOk ? "PASS" : "FAIL", why.toRawUTF8());
+            ok = linkOk && ok;
+            const auto onScreen = [&] (juce::Component& c) { return editor.getLocalArea (&c, c.getLocalBounds()).toFloat(); };
+            const auto fm = onScreen (*svl::findMarkLink (editor.frontPanel())), rm = onScreen (editor.rearPanel().markLink);
+            const auto fh = onScreen (editor.frontPanel().help), rh = onScreen (editor.rearPanel().help);
+            const float d = juce::jmax (fm.getPosition().getDistanceFrom (rm.getPosition()), fh.getCentre().getDistanceFrom (rh.getCentre()),
+                                        std::abs (fm.getWidth() - rm.getWidth()), std::abs (fh.getWidth() - rh.getWidth()));
+            std::printf ("%s same_place_every_face: icon %s / %s, ? %s / %s (largest gap %.1f px)\n", d <= 2.0f ? "PASS" : "FAIL",
+                         fm.toString().toRawUTF8(), rm.toString().toRawUTF8(), fh.toString().toRawUTF8(), rh.toString().toRawUTF8(), (double) d);
+            ok = d <= 2.0f && ok;
+            const bool fixed = ! editor.isResizable();
+            std::printf ("%s fixed_size: resizable %s\n", fixed ? "PASS" : "FAIL", fixed ? "no" : "yes");
+            ok = fixed && ok;
+        }
         editor.setHelp (true);
         ok = snap (editor, dir.getChildFile ("rear_help.png"), scale) && ok;
     }

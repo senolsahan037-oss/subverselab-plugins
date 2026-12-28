@@ -37,7 +37,8 @@ struct Described
 };
 
 /** A knob whose body is in the picture; only its gold pointer turns. It travels to a value the product sets
-    (a MOOD key, undo, the host) instead of jumping, and a double-click returns it to where the loaded MOOD put it. */
+    (a MOOD key, undo, the host) instead of jumping. A double-click opens a small value box over it, inside the panel
+    (UI signature 2, owner 29 Dec 2026): the user types the value, Enter sets it as one undoable gesture, Escape cancels. */
 class Knob : public juce::Slider, public Described
 {
 public:
@@ -50,6 +51,11 @@ public:
     void settle();
     void setDim (bool d) { if (d != dim) { dim = d; repaint(); } }
     bool isDim() const { return dim; }
+    /** The value box: open() puts it over the knob with the current value selected; close (true) sets what was typed. */
+    void openEntry();
+    void closeEntry (bool apply);
+    bool entryOpen() const { return entry != nullptr && entry->isVisible(); }
+    juce::TextEditor* entryBox() { return entry.get(); }
 
     const juce::String id, name;
     const float cx, cy, r;
@@ -59,6 +65,7 @@ private:
     double shown = 0.0;
     bool dim = false;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    std::unique_ptr<juce::TextEditor> entry;   // a child of the face, made on the first double-click, hidden (never deleted) when closed
 };
 
 /** A cream key; its cap is in the picture, the panel copies the lit cap from the "on" picture. This draws the legend. */
@@ -90,6 +97,7 @@ public:
     void paintButton (juce::Graphics&, bool over, bool down) override;
     juce::String head() const override { return "HELP"; }
     bool open = false;
+    float unit = 1.0f;   // the face's units per front unit: the rear is drawn at 1200 x 480 and scaled up by 4/3
 };
 
 /** Everything the cream label window shows; the window repaints only when this changes. */
@@ -191,6 +199,8 @@ public:
     bool springIdle = false;
     KeyButton frontKey { "FRONT", 8.2f, 1.6f, "Back to the front panel." };
     juce::Image mark;
+    // The icon and "?" stand where they stand on the front, at the same size on screen (owner 28 Dec 2026).
+    svl::MarkLink markLink { "https://subverselab.com/plugins/hava/manual" };
     int moodShown = -1;
 
 private:
@@ -220,6 +230,7 @@ public:
     void tickForTest() { tick (1.0 / 30.0); }
     Face& face() { return rear.isVisible() ? (Face&) rear : (Face&) front; }
     FrontPanel& frontPanel() { return front; }
+    RearPanel& rearPanel() { return rear; }
 
     static constexpr int kW = 1600, kH = 640;   // logical face size
     static constexpr int kRearW = 1200, kRearH = 480;
