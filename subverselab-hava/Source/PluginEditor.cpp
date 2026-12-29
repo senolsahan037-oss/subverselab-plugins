@@ -499,11 +499,12 @@ juce::String Knob::valueText() const { return proc.apvts.getParameter (id)->getC
 
 void Knob::mouseDoubleClick (const juce::MouseEvent&)
 {
+    // Back to its default: where the loaded MOOD puts it (UI signature 2; owner 29 Dec 2026: "knoba çift tıklayınca yerine dönecek").
     if (isEnabled())
-        openEntry();
+        svl::setParamAsGesture (proc.apvts.getParameter (id), proc.moodValue (id));
 }
 
-void Knob::openEntry()
+void Knob::openEntry (Point<float> at)
 {
     auto* face = getParentComponent();
     if (face == nullptr)
@@ -528,8 +529,12 @@ void Knob::openEntry()
         entry->onFocusLost = [this] { closeEntry (false); };
         face->addChildComponent (*entry);
     }
-    const float w = juce::jmax (96.0f, r * 1.9f), h = 26.0f;
-    entry->setBounds (juce::Rectangle<float> (cx - w * 0.5f, cy - h * 0.5f, w, h).toNearestInt());
+    const bool onValue = at.x >= 0.0f;   // opened from the gold value: sit on its line, clear of the knob's name above it
+    const float w = juce::jmax (96.0f, r * 1.9f), h = onValue ? 20.0f : 26.0f;
+    at = onValue ? at.translated (0.0f, 3.0f) : Point<float> (cx, cy);
+    auto box = juce::Rectangle<float> (w, h).withCentre (at);
+    box = box.constrainedWithin (face->getLocalBounds().toFloat().reduced (4.0f));   // never outside the panel
+    entry->setBounds (box.toNearestInt());
     entry->setText (valueText(), juce::dontSendNotification);
     entry->setVisible (true);
     entry->toFront (true);
@@ -620,11 +625,29 @@ Knob& Face::addKnob (const char* id, const char* name, const char* what, float c
 {
     knobs.push_back (std::make_unique<Knob> (proc, id, name, what, cx, cy, r));
     addAndMakeVisible (*knobs.back());
+    valueSpots.push_back (std::make_unique<ValueSpot> (*knobs.back()));
+    addAndMakeVisible (*valueSpots.back());
     return *knobs.back();
+}
+
+void Face::placeValueSpot (Knob& k, float y, float w, float h)
+{
+    if (auto* s = valueSpotOf (k))
+        s->setBounds (Rectangle<float> (w, h).withCentre ({ k.cx, y }).toNearestInt());
+}
+
+ValueSpot* Face::valueSpotOf (const Knob& k) const
+{
+    for (auto& s : valueSpots)
+        if (&s->knob == &k)
+            return s.get();
+    return nullptr;
 }
 
 void Face::setHovered (juce::Component* c)
 {
+    if (auto* s = dynamic_cast<ValueSpot*> (c))
+        c = &s->knob;   // resting on the value shows the knob's line
     if (dynamic_cast<Described*> (c) == nullptr || c->getParentComponent() != this)
         c = nullptr;
     if (c == hovered)
@@ -708,6 +731,8 @@ FrontPanel::FrontPanel (HavaProcessor& p) : Face (p, HavaEditor::kW, HavaEditor:
 void FrontPanel::resized()
 {
     markLink.setBounds (svl::markRect (mark, 1530.0f, kFootY, 26.0f).toNearestInt());   // over the icon paint draws
+    for (auto* k : { air, sheen, output })
+        placeValueSpot (*k, kKnobY + kKnobR * 1.86f + 16.0f, 96.0f, 18.0f);   // over the gold value paint() draws
     help.setBounds (juce::roundToInt (kHelpX) - 12, juce::roundToInt (kFootY) - 12, 24, 24);
     window.setBounds (kWin.toNearestInt());
     notice.setBounds (800, 597, 640, 28);   // right of the hover line, clear of "?" and the icon
@@ -798,7 +823,7 @@ void FrontPanel::paintHelp (juce::Graphics& g)
     note (g, 920, 120, 340, "BYPASS, REAR", "BYPASS passes the sound untouched. REAR turns the unit round to the spring set-up.");
     note (g, 60, 352, 372, "MASTER SAFE", "For the mix bus and the master: works on the middle only, holds the loudness, stops peaks at -0.3 dBTP. Adds 80 samples of latency at 48 kHz.");
     note (g, 470, 372, 420, "AIR, SHEEN", "AIR opens the top end; sharp S sounds are held back by themselves. SHEEN is a short spring under it: glue, not a room.");
-    note (g, 920, 372, 340, "OUTPUT, KNOBS", "OUTPUT sets the level after HAVA. Double-click a knob to type its value.");
+    note (g, 920, 372, 340, "OUTPUT, KNOBS", "OUTPUT sets the level after HAVA. Double-click a knob to put it back where the MOOD set it. Double-click its gold value to type one.");
 }
 
 //==============================================================================
@@ -832,6 +857,8 @@ void RearPanel::resized()
 {
     // Not on the concept plate: the key back to the front, at the plate's bottom right.
     frontKey.setBounds (Rectangle<float>::leftTopRightBottom (1068.0f, 400.0f, 1156.0f, 428.0f).expanded (12.0f).toNearestInt());
+    for (auto& k : knobs)
+        placeValueSpot (*k, kRearKnobY + kRearKnobR * 2.0f + 15.0f, 80.0f, 16.0f);   // over the gold value paint() draws
     markLink.setBounds (svl::markRect (mark, kRearMarkRight, kRearFootY, 26.0f * kRearUnit).toNearestInt());   // over the icon paint draws
     help.setBounds (Rectangle<float> (24.0f * kRearUnit, 24.0f * kRearUnit).withCentre ({ kRearHelpX, kRearFootY }).toNearestInt());
     hoverArea = { 30, (int) kRearFootY - 12, 1040, 24 };
@@ -868,7 +895,7 @@ void RearPanel::paint (juce::Graphics& g)
     if (springIdle)
         g.endTransparencyLayer();
 
-    // Gold dots: where the loaded MOOD puts each control (pressing the MOOD key again returns there).
+    // Gold dots: where the loaded MOOD puts each control (a double-click returns there).
     g.setColour (kGold);
     for (auto& k : knobs)
     {
@@ -879,7 +906,7 @@ void RearPanel::paint (juce::Graphics& g)
     lt (g, 600.0f, 398.0f, "TWANG, TENSION, DRIP AND LOW CUT ACT ON THE SHEEN SPRING. WITH SHEEN AT 0 THEY DO NOTHING.", 7.5f, 1.2f, true, Anchor::middle,
         springIdle ? kGold : kMuted);
     const int mood = juce::jlimit (0, HavaProcessor::kNumMoods - 1, (int) proc.apvts.getRawParameterValue ("mood")->load());
-    lt (g, 600.0f, 416.0f, utf ("\xe2\x97\x8f = WHERE ") + HavaProcessor::moodNames[mood] + " PUTS IT; DOUBLE-CLICK A KNOB TO TYPE A VALUE",
+    lt (g, 600.0f, 416.0f, utf ("\xe2\x97\x8f = WHERE ") + HavaProcessor::moodNames[mood] + " PUTS IT; DOUBLE-CLICK A KNOB TO GO BACK THERE",
         7.5f, 1.2f, true, Anchor::middle, kMuted);
 
     paintHoverLine (g, 44.0f, kRearFootY, 1020.0f);
@@ -890,7 +917,7 @@ void RearPanel::paintHelp (juce::Graphics& g)
 {
     note (g, 40, 150, 700, "SPRING SHEEN", "TWANG, TENSION and DRIP voice the short spring under the top end. With SHEEN at 0 on the front they do nothing and stand dimmed.");
     note (g, 800, 150, 360, "LOW CUT", "Filters what goes into the spring, so the kick stays out of it. The dry sound is never filtered.");
-    note (g, 40, 300, 700, "GOLD DOTS", "Where the loaded MOOD puts each knob; press its MOOD key again to go back. Double-click a knob to type a value. FRONT turns the unit round again.");
+    note (g, 40, 300, 700, "GOLD DOTS", "Where the loaded MOOD puts each knob. Double-click a knob to go back there. Double-click its gold value to type one. FRONT turns the unit round again.");
 }
 
 //==============================================================================

@@ -9,8 +9,10 @@
     rear_help.png (the "?" notes), front_master_air.png (mood MASTER AIR:
     MASTER SAFE on), rear.png, and front_notice_crash.png /
     front_notice_update.png (the SvlConnect line, forced). It also checks that
-    a knob's double-click opens a value box in the panel and a typed value
-    lands on the parameter (front_value_entry.png shows the box).
+    a knob's double-click returns it to where the loaded MOOD puts it, and that
+    a double-click on the gold value under each knob (front and rear) opens its
+    value box in the panel and a typed value lands on the parameter
+    (front_value_entry.png shows the box).
 */
 #include <JuceHeader.h>
 #include "../Source/PluginProcessor.h"
@@ -85,12 +87,54 @@ int main (int argc, char** argv)
         editor.setHelp (true);
         ok = snap (editor, dir.getChildFile ("front_help.png"), scale) && ok;
         editor.setHelp (false);
-        {   // UI signature 2 (owner 29 Dec 2026): double-click opens a value box in the panel; a typed value lands on the parameter.
-            auto dbl = [] (Knob* k)
+        {   // UI signature 2 (owner 29 Dec 2026): double-click returns a knob to its loaded default (the MOOD's value);
+            // a double-click on the gold value under it opens the value box in the panel, and a typed value lands on the parameter.
+            auto dclickOn = [] (juce::Component* c)
             {
-                k->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                                       k, k, {}, {}, {}, 2, false));
+                c->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                       c, c, {}, {}, {}, 2, false));
             };
+            auto dclick = [&] (Knob* k) { dclickOn (k); };
+            // The value's spot: the component a double-click at the value's centre reaches (as the mouse would find it).
+            auto spotAt = [] (Face& f, Knob* k) -> juce::Component*
+            {
+                auto* s = f.valueSpotOf (*k);
+                return s != nullptr ? f.getComponentAt (s->getBounds().getCentre()) : nullptr;
+            };
+            auto dbl = [&] (Knob* k)
+            {
+                auto& f = *static_cast<Face*> (k->getParentComponent());
+                const bool wasVisible = f.isVisible();
+                f.setVisible (true);   // getComponentAt finds nothing on a hidden face (the rear while the front shows)
+                auto* c = spotAt (f, k);
+                f.setVisible (wasVisible);
+                if (c != nullptr) dclickOn (c);
+            };
+            {   // Every knob, front and rear: the value spot is on top at the value, below the knob, and opens that knob's box.
+                juce::StringArray bad;
+                int n = 0;
+                for (Face* f : { (Face*) &editor.frontPanel(), (Face*) &editor.rearPanel() })
+                {
+                    const bool wasVisible = f->isVisible();
+                    f->setVisible (true);
+                    for (auto& k : f->knobs)
+                    {
+                        ++n;
+                        auto* hit = spotAt (*f, k.get());
+                        auto* s = f->valueSpotOf (*k);
+                        const bool below = s != nullptr && s->getY() >= k->getBottom() - 2 && ! s->getBounds().intersects (k->getBounds().reduced (4));
+                        dclickOn (hit != nullptr ? hit : (juce::Component*) f);
+                        const bool opened = k->entryOpen();
+                        k->closeEntry (false);
+                        if (! (hit == s && below && opened)) bad.add (k->id);
+                    }
+                    f->setVisible (wasVisible);
+                }
+                const bool allOk = bad.isEmpty() && n == 7;
+                std::printf ("%s value_double_click_all: %d knobs, double-click on the gold value opens the box%s\n",
+                             allOk ? "PASS" : "FAIL", n, bad.isEmpty() ? "" : (" (failed: " + bad.joinIntoString (", ") + ")").toRawUTF8());
+                ok = allOk && ok;
+            }
             auto type = [] (Knob* k, const juce::String& t, const juce::KeyPress& key)
             {
                 auto* box = k->entryBox();
@@ -148,6 +192,22 @@ int main (int argc, char** argv)
             }
             std::printf ("%s value_entry_rear_lowcut: typed \"120 Hz\" on the rear -> LOW CUT %.1f Hz\n", lcOk ? "PASS" : "FAIL", (double) gotLc);
             ok = lcOk && ok;
+
+            // Double-click: AIR (now 3.5), OUTPUT (now -4.5 dB) and the rear LOW CUT (now 120 Hz) go back to the loaded MOOD's values, no box opens.
+            {
+                dclick (air);
+                dclick (out);
+                if (lc != nullptr) dclick (lc);
+                const float a = q->convertFrom0to1 (q->getValue()), o = qo->convertFrom0to1 (qo->getValue());
+                const float l = ql != nullptr ? ql->convertFrom0to1 (ql->getValue()) : -1.0f;
+                const float wa = p.moodValue ("air"), wo = p.moodValue ("output"), wl = p.moodValue ("lowCut");
+                const bool rOk = std::abs (a - wa) < 1.0e-3f && std::abs (o - wo) < 1.0e-3f && lc != nullptr && std::abs (l - wl) < 0.6f
+                                 && ! air->entryOpen() && ! out->entryOpen() && ! lc->entryOpen();
+                std::printf ("%s double_click_default: AIR %.3f (mood %.3f), OUTPUT %.2f dB (mood %.2f), LOW CUT %.1f Hz (mood %.1f), no box opened %s\n",
+                             rOk ? "PASS" : "FAIL", (double) a, (double) wa, (double) o, (double) wo, (double) l, (double) wl,
+                             (air->entryOpen() || out->entryOpen() || (lc != nullptr && lc->entryOpen())) ? "no" : "yes");
+                ok = rOk && ok;
+            }
 
             // Back to the state the pictures below expect (AIR FULL as loaded).
             q->setValueNotifyingHost (q->convertTo0to1 (before));

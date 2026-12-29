@@ -37,8 +37,9 @@ struct Described
 };
 
 /** A knob whose body is in the picture; only its gold pointer turns. It travels to a value the product sets
-    (a MOOD key, undo, the host) instead of jumping. A double-click opens a small value box over it, inside the panel
-    (UI signature 2, owner 29 Dec 2026): the user types the value, Enter sets it as one undoable gesture, Escape cancels. */
+    (a MOOD key, undo, the host) instead of jumping, and a double-click returns it to where the loaded MOOD put it.
+    It also has a small value box, inside the panel (UI signature 2, owner 29 Dec 2026): a double-click on the gold value under
+    the knob opens it there (ValueSpot); the user types the value, Enter sets it as one undoable gesture, Escape cancels. */
 class Knob : public juce::Slider, public Described
 {
 public:
@@ -51,8 +52,9 @@ public:
     void settle();
     void setDim (bool d) { if (d != dim) { dim = d; repaint(); } }
     bool isDim() const { return dim; }
-    /** The value box: open() puts it over the knob with the current value selected; close (true) sets what was typed. */
-    void openEntry();
+    /** The value box: openEntry() puts it at `at` (face units; the knob's centre if left out) with the current value selected;
+        closeEntry (true) sets what was typed. */
+    void openEntry (juce::Point<float> at = { -1.0f, -1.0f });
     void closeEntry (bool apply);
     bool entryOpen() const { return entry != nullptr && entry->isVisible(); }
     juce::TextEditor* entryBox() { return entry.get(); }
@@ -65,7 +67,17 @@ private:
     double shown = 0.0;
     bool dim = false;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-    std::unique_ptr<juce::TextEditor> entry;   // a child of the face, made on the first double-click, hidden (never deleted) when closed
+    std::unique_ptr<juce::TextEditor> entry;   // a child of the face, made on the first openEntry(), hidden (never deleted) when closed
+};
+
+/** Invisible, over the gold value under a knob: a double-click there opens the knob's value box (owner 29 Dec 2026:
+    "panelde knobun değerini gösteren değere çift tıkla elle değer girilebilir"). Draws nothing; the face paints the value. */
+class ValueSpot : public juce::Component
+{
+public:
+    explicit ValueSpot (Knob& k) : knob (k) { setTitle (k.name + " value"); }
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (knob.isEnabled()) knob.openEntry (getBounds().toFloat().getCentre()); }
+    Knob& knob;
 };
 
 /** A cream key; its cap is in the picture, the panel copies the lit cap from the "on" picture. This draws the legend. */
@@ -152,6 +164,10 @@ public:
     HavaProcessor& proc;
     const int unitsW, unitsH;
     std::vector<std::unique_ptr<Knob>> knobs;
+    std::vector<std::unique_ptr<ValueSpot>> valueSpots;   // one per knob, same order
+    /** Puts each knob's value spot over its gold value, centred at (knob x, y) in face units. */
+    void placeValueSpot (Knob&, float y, float w, float h);
+    ValueSpot* valueSpotOf (const Knob&) const;
     HelpKey help;
     juce::Component* hovered = nullptr;
     juce::String lastHover;
