@@ -1,0 +1,21 @@
+0	Mood	def=0	steps=7	0:Echo	0.5:Dub Spiral	1:Ters	now:Echo
+1	Time Sync	def=0.166667	steps=7	0:1/16	0.5:1/4	1:Free	now:1/8
+2	Time (Free)	def=0.307692	steps=2147483647	0:50.0 ms	0.5:375.0 ms	1:700.0 ms	now:250.0 ms
+3	Feedback	def=0.172499	steps=2147483647	0:0 % of hold	0.5:Swell 0 %	1:Swell 100 %	now:34 % of hold
+4	Cap On	def=0	steps=2	0:Off	0.5:On	1:On	now:Off
+5	Cap	def=0.5	steps=2147483647	0:-12.0 dB	0.5:0.0 dB	1:+12.0 dB	now:0.0 dB
+6	Tone	def=0.5	steps=2147483647	0:1.00 kHz	0.5:4.50 kHz	1:8.00 kHz	now:4.50 kHz
+7	Wear	def=0.25	steps=2147483647	0:0.0	0.5:5.0	1:10.0	now:2.5
+8	Mix	def=0.3	steps=2147483647	0:0 %	0.5:50 %	1:100 %	now:30 %
+9	Output	def=0.5	steps=2147483647	0:-12.0 dB	0.5:0.0 dB	1:+12.0 dB	now:0.0 dB
+10	End Mode	def=0	steps=3	0:Hold	0.5:Cut	1:Dump	now:Hold
+11	End Trigger	def=0	steps=2	0:Off	0.5:On	1:On	now:Off
+12	Freeze	def=0	steps=2	0:Off	0.5:On	1:On	now:Off
+13	Bypass	def=0	steps=2	0:Off	0.5:On	1:On	now:Off
+14	Darken	def=0	steps=2147483647	0:0.0	0.5:5.0	1:10.0	now:0.0
+15	Rise Curve	def=0.5	steps=3	0:Slow	0.5:Med	1:Fast	now:Med
+16	Tempo Lock	def=0	steps=4	0:Off	0.5:2 bars	1:4 bars	now:Off
+17	Fine	def=0.5	steps=2147483647	0:-10.0 ms	0.5:0.0 ms	1:+10.0 ms	now:0.0 ms
+18	Spread	def=0.3	steps=2147483647	0:0 %	0.5:50 %	1:100 %	now:30 %
+19	Heads	def=0	steps=4	0:Mood	0.5:2 heads	1:3 heads	now:Mood
+20	Echo Only	def=0	steps=2	0:Off	0.5:On	1:On	now:Off

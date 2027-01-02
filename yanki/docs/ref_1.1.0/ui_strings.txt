@@ -1,0 +1,529 @@
+1 - 
+CEMPT
+LOOP
+SWEL
+HELD
+FROZ
+DUMP
+PLAYED BACK
+BYPASSED
+?33s?\
+ECHO LEV
+HOST
+RISE
+TEMPO LOBARS
+FINE
+TIME
+DMAX
+GET 
+upda
+%d %
+SEND REPORT
+send
+plugin-crash
+Manu
+?ECHO ONLTIME (FREE)
+PRES
+NONE
+PLAYING
+CHOS
+PAST HOLONE HEADREPEATS FADE
+LOOP FROZEN
+1005701
+1005815
+1005813
+fff?333?333?fff?fff?
+>fff?1000401
+4Bmaximiseminimiseclos
+pare
+left
+righ
+bott
+widt
+heig
+1000284
+1000283
+1000285
+}{_NSRange=Q
+^{_NSRan{_NSRange=QQ
+GSiz
+dd}}
+CGPoint=dd}
+MTHZ HHZ LOM MOR VAN HTA
+sAmTbBK!;
+BKbhTb~XI2
+Wrote palette index exceeding nu using zstre
+eXIf
+iTXt
+zTXt
+tEXt
+<Sans-Serif>
+<Serif>
+<Monospaced>
+<Regularsystem-uJPEG
+cICPiCCP
+PLTE
+hIST
+pCAL
+sPLT
+IEND
+Regular
+Lucida Grand
+Menl
+JUCE v9.0.1
+Unknown Erro
+/Users/Share
+/Library~/Librar~/Pictur~/Movies~/Music
+TMPD
+~/Deskto~/Documents
+rent directo
+d by force !
+_-.~
+malformed DT
+unmatched ta
+f streamTA sectiequence
+unknown enti
+[Array]
+low surrogat
+ACN6
+ACN5
+ACN4
+ACN3
+ACN2
+ACN1
+ACN9
+ACN8
+ACN7
+ACN0
+Lfe2
+SvlbYnki
+SvlbYnki
+SvlbYnki
+@333333
+?333333
+@ffffff
+?333333
+?SVL_CONNECT_OFF
+SVL_CONNECT_API
+?333333
+?ffffff
+?ffffff
+?nudges the time
+the final level
+3~n@3~n
+5~n@NSKVONotifying_
+=333?
+?333?
+v@:{CGRect={CGPoint=dd}{CGSize=dv@:@{_NSRange=QQ@@:{_NSRange=QQ}{_NSRange=QQ}@:
+{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^q@:{CGPoint=dd}
+@@:{CGPoint=dd}
+@:{CGRect={CGPoint=dd}{CGSize=dd{CGSize=dd}@:@{C@:@{CGRect={CGPoB@:@{CGRect={CGPoint=dd}{CGSize=B@:@@{CGPoint=dd
+{_NSRange=QQ}@:q{_NSRange=QQ}@:{@:{_NSRange=QQ}
+v@:{_NSRange=QQ}
+ (08@HPX`hpx
+ $(,048<
+Times New Roman
+agil
+gilc
+gilh
+gild
+tlac
+~/Library/CachesCannot create pa!! killing threamalformed headernot enough inputunmatched quotestag name missingunexpected end ounterminated CDAillegal escape s
+Expected UTF-16 
+!1"2#3
+?lf-
+*c9{0
+,0(4
+), /2#
+(((((((((((
+(((((
+MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+,JN2<>VR
+BD\X
+lj6"66.H0r66666666 666Z66666p
+6666$:`66
+@L66t6F6
+x66666n
+6T^66
+66666666666666666666666666666666h66d|666666666v666z6f
+>ff&?fff?ff&?ff&?
+?333333
+?333333
+?333333
+?333333
+?ffffff
+?333333
+@ffffff
+barAnmrAgneBopoBlryCaveDihtEroeGkerGrjuGuruGgnaHinaHrbeHariHanaKadnKrmhKooaLntaLmylMyyyZayrOhniSlmaTuleTaahTiahTtbiTmldAilaBumaBktaBmkaCsnaCmahCrehCpnmHavaJilaKanaLcpeLbmiLusiLdnaMietMaweNookNkclOegsOdrlPghoRruaSdnuSolyScrySelaTulaTyyyZgnfTiiaVohcWiiiY
+123456789
+.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+
+0123456789abcdef
+abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
+mark_cream_png
+wordmark_cream_png
+silver_keys_png
+texgyreherosbold_otf
+texgyreherosregular_otf
+texgyreherositalic_otf
+DejaVuSansMonoBold_ttf
+mark_cream.png
+wordmark_cream.png
+silver_keys.png
+texgyreheros-bold.otf
+texgyreheros-regular.otf
+texgyreheros-italic.otf
+DejaVuSansMono-Bold.ttf
+kCFAllocatorNull
+CFDataCreateWithBytesNoCopy
+CFPropertyListCreateWithData
+CFPropertyListCreateFromXMLData
+CFStringCreateWithCStringNoCopy
+CFDictionaryGetValue
+CFGetTypeID
+CFStringGetTypeID
+CFStringGetCString
+CFRelease
+%d.%d.%d
+TextMessage
+Text
+Audio Module Class
+Component Controller Class
+juceProgramParameter
+Root Unit
+Factory Presets
+JUCEPrivateData
+JuceVST3EditController
+Blue Cat's VST3 Host
+editor
+NSView
+HIView
+channel name
+channel color
+FObject
+CPluginView
+ComponentBase
+EditController
+Parameter
+Echo
+Slapback
+Three Heads
+Dub Spiral
+Worn Loop
+Yesilcam
+Ters
+1/8 dotted
+1/4 dotted
+Free
+Hold
+Dump
+Slow
+Fast
+Mood
+1 head
+2 heads
+3 heads
+Cap On
+Tone
+Wear
+Output
+Freeze
+Bypass
+Darken
+Rise Curve
+Tempo Lock
+Fine
+Spread
+Yanki
+Slap 80 ms
+SLAP
+Sixteenth tight
+TIGHT
+Eighth clean
+CLASSIC
+Dotted eighth lift
+Quarter open
+SPACE
+Dotted eighth behind
+Half note long
+Dotted eighth wide
+Swell build
+Swell four-bar arrival
+feedbackNatural
+naturalKnob
+stateVersion
+presetIndex
+engine
+swell
+hold
+sessions
+.json
+started
+Application Support
+SubverseLab
+Connect
+crash_
+when
+Library/Logs/DiagnosticReports
+Retired
+"bug_type":"309"
+usedImages
+threads
+faultingThread
+frames
+imageIndex
+uuid
+imageOffset
+ +0x
+exception
+type
+signal
+faulting thread 
+ in 
+procName
+ | image uuid 
+state.json
+checked
+latest
+hiddenFor
+download/manifest
+files
+Content-Type: application/json
+http
+https://subverselab.com/api/
+ % of hold
+Swell 
+1/16
+1/8.
+1/4.
+FREE
+CAP_ON
+CAP_DB
+PRESETS
+Ten starting points. The arrows step through them; click the name for the list. A dot after the name means you have changed it since.
+BPM, BYPASS
+The tempo the echo follows: the host's (lamp lit) or 120. The lever takes YANKI out of the path; the tape keeps running.
+How much echo is added. The dry sound stays, all the way up. The line under the knob says the MIX and how loud the first repeat is. ECHO ONLY takes the dry sound out, for a send track.
+ECHO FIELD
+The sound itself: it leaves the middle and lights each ring as that repeat is heard, left ear left, right ear right. Its colour is the setting: TIME runs from green (short) to blue (long), low FEEDBACK lets it fade to grey, SPREAD parts it between the ears. Top right is how loud the echo is.
+SWELL
+Past HOLD the loop grows instead of fading. RISE is how fast, CAP where it stops; the gold arc over FEEDBACK fills on the way. END decides what happens next: HOLD keeps it, CUT stops it, DUMP plays it back once. Hold FREEZE to keep the loop going on its own; a long press latches it.
+TEMPO LOCK
+The loop reaches CAP exactly 1, 2 or 4 bars after you start, on the downbeat. DARKEN takes more top off each pass, FINE nudges the time by up to 10 ms.
+HEADS
+How many playback heads read the tape: one, two (left and right) or three. A preset sets its own.
+KNOBS
+Drag up or down (Shift for fine), or use the wheel. Double-click returns a knob to the preset's value. Cmd+Z undoes, Shift+Cmd+Z brings it back. Click anywhere to close these notes.
+ECHO
+INIT
+TIME_SYNC
+BYPASS
+END_MODE
+DUMP
+HELD
+DUMPED
+AT CAP 
+TO CAP
+GROWN
+TO SILENCE
+READY
+ BARS
+WAITS FOR SOUND
+https://subverselab.com/plugins/yanki/manual
+RISE_CURVE
+HOLD
+FREEZE
+DARKEN
+FINE_MS
+TIME_MS
+FEEDBACK
+TONE
+WEAR
+SPREAD
+OUTPUT
+how much echo is added; the dry sound stays
+how fast the loop grows past HOLD
+where a growing loop stops, against the dry phrase
+takes more top off every pass
+the distance between repeats, in notes of the tempo
+the distance in milliseconds, when TIME is on FREE
+how long the repeats last; past HOLD they grow
+the top of every repeat
+how much the old tape sways
+how far the heads sit left and right
+the loop grows past HOLD instead of fading
+the loop keeps going at CAP
+press: the loop stops
+press: the loop plays back once, then stops
+hold: the loop goes on by itself; a long press latches
+the loop reaches CAP 
+1 bar
+2 bars
+4 bars
+ after you start
+one head
+two heads, left and right
+three heads, left, right, left
+takes the dry sound out, for a send track
+a starting point; arrows step, the name opens the list
+takes YANKI out of the path; the tape keeps running
+what everything here does
+YANKI 
+ MODEL YK-74 
+ ECHO
+SUBVERSELAB  
+  opens the manual
+MOOD
+LOCK_BARS
+SubverseLab manual
+pending
+version
+host
+code
+stack
+send
+update
+kind
+product
+platform
+operation
+client-error
+https://subverselab.com/plugins/
+ STOPPED UNEXPECTEDLY
+ ON 
+.   
+ IS AVAILABLE
+SLOW
+FAST
+MONO
+WIDE
+MIX 
+ %  
+  FIRST REPEAT 
+LOOP HELD AT CAP
+LOOP GROWS
+END_TRIGGER
+LOOP OPEN
+ARMED
+TWO HEADS 
+ LEFT / RIGHT
+THREE HEADS 
+ L / R / L
+ECHO_ONLY
+PAST HOLD
+ kHz
+ BARS TO SILENCE
+PARAM
+value
+Ableton Live 6
+Ableton Live 7
+Ableton Live 8
+Ableton Live 9
+Ableton Live 10
+Ableton Live 11
+Ableton Live
+Adobe Audition
+Adobe Premiere
+Apple GarageBand
+com.apple.audio.InfoHelper
+Apple Logic
+Apple MainStage
+Ardour
+AU Lab
+auval
+ProTools
+Bitwig Studio
+Cakewalk Sonar 8
+Cakewalk Sonar
+Cakewalk by Bandlab
+DaVinci Resolve
+DigitalPerformer
+Fender Studio Pro
+Final Cut
+FL Studio
+JUCE AudioPluginHost
+Magix Samplitude
+Magix Sequoia
+pluginval
+Pyramix
+Muse Receptor
+NI Maschine
+Reaper
+Reason
+Renoise
+SADiE
+Steinberg Cubase 4
+Steinberg Cubase 5
+Steinberg Cubase 5 Bridged
+Steinberg Cubase 6
+Steinberg Cubase 7
+Steinberg Cubase 8
+Steinberg Cubase 8.5
+Steinberg Cubase 9
+Steinberg Cubase 9.5
+Steinberg Cubase 10
+Steinberg Cubase 10.5
+Steinberg Cubase
+Steinberg Nuendo 3
+Steinberg Nuendo 4
+Steinberg Nuendo 5
+Steinberg Nuendo
+Steinberg Wavelab 5
+Steinberg Wavelab 6
+Steinberg Wavelab 7
+Steinberg Wavelab 8
+Steinberg Wavelab
+Steinberg TestHost
+Studio One
+Tracktion 3
+Tracktion
+Tracktion Waveform
+VBVSTScanner
+Vienna Ensemble Pro
+WaveBurner
+Final Cut Pro.app
+Final Cut Pro Trial.app
+Live 6
+Live 7
+Live 8
+Live 9
+Live 10
+Live 11
+Live
+Audition
+GarageBand
+Logic
+MainStage
+Pro Tools
+Nuendo 3
+Nuendo 4
+Nuendo 5
+Nuendo
+Cubase 4
+Cubase 5
+Cubase 6
+Cubase 7
+Cubase 8.app
+Cubase 8.5.app
+Cubase 9.app
+Cubase 9.5.app
+Cubase 10.app
+Cubase 10.5.app
+Cubase
+Wavelab 7
+Wavelab 8
+Wavelab
+Digital Performer
+reaper
+Studio Pro
+Waveform
+Resolve
+Bitwig
+OsxFL
+AudioPluginHost
+Maschine
+auvaltool
+com.apple.audio.infohelper
+com.apple.logic.pro
+com.apple.garageband
+com.apple.mainstage
