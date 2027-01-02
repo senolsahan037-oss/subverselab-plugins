@@ -9,3 +9,7 @@
 ## Kayıt
 - 2 Oca 04:20 depo `~/Desktop/subverselab-plugins`'e yeniden klonlandı, dal `yanki/1.1.0-yeniden`; kaynak Launchpad `01_Products/subverselab-yanki`'ye kopyalandı.
 - 2 Oca 04:24 `tools/refshot`: kurulu eklentiyi DAW gibi yükler, parametreleri döker, editörü PNG'ye çizer. `docs/ref_1.1.0/params.txt`: 21 parametre; 12 Eki'den farkı yeni `Echo Only` (20). 1.1.0 ikilisindeki yeni sınıflar: HelpButton, HelpNotes, HoverLine, SwellArc (12 Eki'de yok), BpmWindow yok.
+- 2 Oca 05:00 referans panel: `docs/ref_1.1.0/default.png` (kurulu ikiliden, 1280x720). 12 Eki panel: `docs/base_1012/` (ui_snapshot, 1600x900 mantıksal).
+- 2 Oca 05:20 ses ölçümü (kurulu 1.1.0 vs 12 Eki, aynı giriş, `tools/refshot/kiyas.py`): 1.1.0'da kuru hep 1.00 (ECHO ONLY: 0), yankı = 2·MIX·seviye (MIX 0.5'te tavan yok; MIX 1 = +6 dB). 12 Eki'de MIX 1'de kuru 0 → "sessize düşüyor" hatası bu.
+- 2 Oca 05:35 motor revizyonu 12 Eki tabanına yazıldı (`YankiEngine.h` iki yol, `ECHO_ONLY` parametresi sona eklendi, 21 parametre kurulu ikiliyle aynı ad/aralık). Kıyas (yeni derleme vs kurulu): MIX 0/0.3/0.5/0.75/1 ve ECHO ONLY: kuru birebir, yankı -0.22 dB, korelasyon 0.995 → OK. MOOD 5, 6 OK. MOOD 1–4 (klasik döngü): seviye ≤0.83 dB, ama bant titreşimi (wow/flutter) farklı: yankılar 9–11 örnek kayıyor, korelasyon 0.53–0.72. 1.1.0 klasik döngüde titreşimi değiştirmiş; kaynak olmadan birebir değil.
+- selftest: 27 PASS; engine md5 yeni değere alındı; engine_selftest prototip test sesi yok (önceden de eksik).

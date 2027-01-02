@@ -127,6 +127,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout YankiProcessor::createLayout
                                                   pt::percent (pct, 0.0f, 1.0f, (float) echo.width)));
     // Appended last (parameter order of saved projects stays): 0 = the MOOD's own heads, so a project saved before it opens as it was.
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { yankiIds::heads, 1 }, "Heads", headsNames, 0));
+    // 1.1.0, appended last: ECHO ONLY leaves the dry out (the dry otherwise always stays, at every MIX).
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { yankiIds::echoOnly, 1 }, "Echo Only", false));
     return l;
 }
 
@@ -155,11 +157,11 @@ YankiProcessor::YankiProcessor()
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Yanki", createLayout())
 {
-    const char* ids[20] { yankiIds::mood, yankiIds::timeSync, yankiIds::timeMs, yankiIds::feedback, yankiIds::capOn, yankiIds::capDb,
+    const char* ids[21] { yankiIds::mood, yankiIds::timeSync, yankiIds::timeMs, yankiIds::feedback, yankiIds::capOn, yankiIds::capDb,
                           yankiIds::tone, yankiIds::wear, yankiIds::mix, yankiIds::output, yankiIds::endMode, yankiIds::endTrigger,
                           yankiIds::freeze, yankiIds::bypass, yankiIds::darken, yankiIds::riseCurve, yankiIds::lockBars,
-                          yankiIds::fineMs, yankiIds::spread, yankiIds::heads };
-    for (int i = 0; i < 20; ++i)
+                          yankiIds::fineMs, yankiIds::spread, yankiIds::heads, yankiIds::echoOnly };
+    for (int i = 0; i < 21; ++i)
         p[i] = apvts.getRawParameterValue (ids[i]);
     bypassParam = dynamic_cast<juce::AudioParameterBool*> (apvts.getParameter (yankiIds::bypass));
 
@@ -366,6 +368,7 @@ yanki::Controls YankiProcessor::controlsFor (int mood, double bpm, double ms, bo
     c.endTrigger = endTrig;
     c.lockBars = kLockBars[juce::jlimit (0, 3, juce::roundToInt (v (pLock)))];
     c.freeze = v (pFreeze) > 0.5f;
+    c.echoOnly = v (pEchoOnly) > 0.5f;
     return c;
 }
 

@@ -46,6 +46,7 @@ struct Controls {
     bool freeze = false;
     double spread = 0.0;      // 0..1
     double reverse = 0.0;     // 0..1
+    bool echoOnly = false;    // ECHO ONLY (1.1.0): the dry part is left out, only the repeats play
 
     // ---- Swell controls (classic loop only; 2026-09-30) ----
     // With all of them at their defaults the classic loop runs the exact
@@ -371,9 +372,11 @@ public:
             if (swell) { eL = static_cast<float>(eL * lockFade_) + revL; eR = static_cast<float>(eR * lockFade_) + revR; }
             const float outL = inL + eL;
             const float outR = inR + eR;
-            left[i] = static_cast<float>(inL * (1.0 - mix) + outL * mix);
-            right[i] = static_cast<float>(inR * (1.0 - mix) + outR * mix);
-            meterAdd(inL, inR, static_cast<double>(left[i]) - inL, static_cast<double>(right[i]) - inR);
+            // 1.1.0: the dry signal always stays (out = in + MIX x repeats); ECHO ONLY leaves it out.
+            const double dryK = c.echoOnly ? 0.0 : 1.0;
+            left[i] = static_cast<float>(inL * dryK + (outL - inL) * mix);
+            right[i] = static_cast<float>(inR * dryK + (outR - inR) * mix);
+            meterAdd(inL, inR, static_cast<double>(left[i]) - inL * dryK, static_cast<double>(right[i]) - inR * dryK);
             ++sample_;
         }
         meterEnd(n, swellingNow(c));
@@ -613,8 +616,8 @@ private:
     //  - heads are replayed at unity (x kStageWetLevel), not through the
     //    pre-emphasised record signal, so the first repeat sits about -7 dB
     //    under the dry signal at MIX 0.5;
-    //  - MIX law: dry = min(1, 2(1-mix)), wet = min(1, 2 mix); MIX 0.5 keeps
-    //    the dry at unity and the wet at full level, MIX 1 is wet only;
+    //  - MIX law (1.1.0): dry = 1 (0 with ECHO ONLY), wet = 2 mix; MIX 0.5 is
+    //    the old full level, MIX 1 is +6 dB of repeats over the dry;
     //  - every pass goes through a 60 Hz low-cut and a high shelf (corner at
     //    TONE, top gain falling with DRAMA), so each repeat is darker;
     //  - only the longest active head feeds the loop (one path per repeat, so
@@ -638,8 +641,10 @@ private:
         const double fb = std::clamp(c.feedback, 0.0, 1.1);
         const double tone = std::clamp(c.toneHz, 1000.0, 8000.0);
         const double mix = std::clamp(c.mix, 0.0, 1.0);
-        const double dryG = std::min(1.0, 2.0 * (1.0 - mix));
-        const double wetG = std::min(1.0, 2.0 * mix) * (c.cleanVoice ? kEchoWetLevel : kStageWetLevel);
+        // 1.1.0 MIX law (measured on the released 1.1.0): the dry stays at unity at every MIX (ECHO ONLY: none) and the
+        // repeats rise linearly, wet = 2 MIX x level (MIX 0.5 = the old full level, MIX 1 = +6 dB), so MIX 100 % never goes quiet.
+        const double dryG = c.echoOnly ? 0.0 : 1.0;
+        const double wetG = 2.0 * mix * (c.cleanVoice ? kEchoWetLevel : kStageWetLevel);
         const bool wantFreeze = c.freeze || endFreeze_;
         if (wantFreeze && !freezeActive_) { freezeActive_ = true; freezeSamples_ = 0; }
         if (!wantFreeze) freezeActive_ = false;

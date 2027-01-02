@@ -7,7 +7,7 @@
 
 static bool savePNG (NSView* v, const juce::File& f)
 {
-    [v layoutSubtreeIfNeeded]; [v displayIfNeeded];
+    std::cerr << "save: " << v.bounds.size.width << "x" << v.bounds.size.height << std::endl;
     NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect: v.bounds];
     [v cacheDisplayInRect: v.bounds toBitmapImageRep: rep];
     NSData* d = [rep representationUsingType: NSBitmapImageFileTypePNG properties: @{}];
@@ -34,24 +34,48 @@ int main (int argc, char** argv)
              << "\tnow:" << p->getCurrentValueAsText() << "\n";
     }
     out.getChildFile ("params.txt").replaceWithText (ptxt);
-    // optional: name=normalised value
+    // optional: --name N, --render in.wav (writes <outdir>/<N>.wav, no editor), name=normalised value
+    juce::String name = "default", renderIn;
     for (int i = 3; i < argc; ++i)
     {
-        juce::String a (argv[i]); auto n = a.upToFirstOccurrenceOf ("=", false, false); auto v = a.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
+        juce::String a (argv[i]);
+        if (a == "--name" && i + 1 < argc) { name = argv[++i]; continue; }
+        if (a == "--render" && i + 1 < argc) { renderIn = argv[++i]; continue; } auto n = a.upToFirstOccurrenceOf ("=", false, false); auto v = a.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
         for (auto* p : inst->getParameters()) if (p->getName (64) == n) p->setValueNotifyingHost (v);
+    }
+    if (renderIn.isNotEmpty())
+    {
+        juce::AudioFormatManager afm; afm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (afm.createReaderFor (juce::File (renderIn)));
+        if (! rd) { std::cerr << "cannot read " << renderIn << std::endl; return 6; }
+        const int len = (int) rd->lengthInSamples + (int) (rd->sampleRate * 4.0);   // 4 s tail
+        juce::AudioBuffer<float> in (2, len); in.clear(); rd->read (&in, 0, (int) rd->lengthInSamples, 0, true, true);
+        inst->releaseResources(); inst->setPlayConfigDetails (2, 2, rd->sampleRate, 512); inst->prepareToPlay (rd->sampleRate, 512);
+        juce::MidiBuffer midi;
+        for (int pos = 0; pos < len; pos += 512)
+        {
+            const int n = juce::jmin (512, len - pos);
+            juce::AudioBuffer<float> blk (in.getArrayOfWritePointers(), 2, pos, n);
+            inst->processBlock (blk, midi);
+        }
+        juce::WavAudioFormat wf; auto of = out.getChildFile (name + ".wav"); of.deleteFile();
+        std::unique_ptr<juce::AudioFormatWriter> wr (wf.createWriterFor (new juce::FileOutputStream (of), rd->sampleRate, 2, 24, {}, 0));
+        wr->writeFromAudioSampleBuffer (in, 0, len); wr.reset();
+        std::cout << "rendered " << of.getFullPathName() << std::endl;
+        return 0;
     }
     std::cerr << "creating editor" << std::endl;
     std::unique_ptr<juce::AudioProcessorEditor> ed (inst->createEditorIfNeeded());
     if (! ed) { std::cerr << "no editor\n"; return 4; }
-    juce::DocumentWindow w ("ref", juce::Colours::black, 0, false);
+    juce::DocumentWindow w ("ref", juce::Colours::black, 0, true);
     w.setUsingNativeTitleBar (false); w.setTitleBarHeight (0);
     w.setContentNonOwned (ed.get(), true);
     w.setTopLeftPosition (-5000, -5000); w.setVisible (true);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);
     std::cout << "editor " << ed->getWidth() << "x" << ed->getHeight() << std::endl;
     // find the plugin NSView inside our window
-    NSView* content = (NSView*) w.getPeer()->getNativeHandle();
-    juce::String name = argc > 3 ? "set" : "default";
+    auto* peer = w.getPeer(); std::cerr << "peer " << (peer != nullptr) << std::endl;
+    NSView* content = peer ? (NSView*) peer->getNativeHandle() : nil;
     bool ok = savePNG (content, out.getChildFile (name + ".png"));
     std::cout << (ok ? "saved " : "FAILED ") << out.getChildFile (name + ".png").getFullPathName() << std::endl;
     w.setVisible (false); w.clearContentComponent(); ed.reset(); inst.reset();

@@ -43,6 +43,7 @@ namespace yankiIds
     inline constexpr const char* fineMs = "FINE_MS";
     inline constexpr const char* spread = "SPREAD";
     inline constexpr const char* heads = "HEADS";
+    inline constexpr const char* echoOnly = "ECHO_ONLY";
 }
 
 class YankiProcessor : public juce::AudioProcessor,
@@ -167,10 +168,10 @@ private:
     yanki::YankiEngine engine;
     double sampleRate = 44100.0;
 
-    std::atomic<float>* p[20] {};
+    std::atomic<float>* p[21] {};
     juce::AudioParameterBool* bypassParam = nullptr;
     enum P { pMood, pSync, pTime, pFeedback, pCapOn, pCapDb, pTone, pWear, pMix, pOutput,
-             pEndMode, pEndTrigger, pFreeze, pBypass, pDarken, pRise, pLock, pFine, pSpread, pHeads };
+             pEndMode, pEndTrigger, pFreeze, pBypass, pDarken, pRise, pLock, pFine, pSpread, pHeads, pEchoOnly };
     float v (P i) const { return p[i]->load(); }
 
     juce::SmoothedValue<double> msSmooth;

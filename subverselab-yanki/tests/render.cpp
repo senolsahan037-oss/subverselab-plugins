@@ -36,7 +36,7 @@ int yanki_engine_main (int argc, char** argv);   // tests/engine_render.cpp (pro
 
 namespace
 {
-constexpr const char* kEngineMd5 = "608b9d2317a63ab7939f7b64b3c2814e";
+constexpr const char* kEngineMd5 = "a429dabd50b157a87829c8caa6e926ee";   // 1.1.0 MIX law + ECHO ONLY (2 Jan 2027); was 608b9d23 (12 Oct prototype copy)
 
 struct FakeHost : juce::AudioPlayHead
 {
