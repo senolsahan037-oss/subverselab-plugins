@@ -90,29 +90,35 @@ void header (juce::Graphics& g, float x0, float x1, float y, const juce::String&
 
 /** 1.1.0 key: the silver key picture (Assets/silver_keys.png: up, down, lamp off, lamp on), stretched in three parts so the
     end grooves keep their width. A lit key is the pressed picture, a little lower, with its lamp on. */
-void silverKey (juce::Graphics& g, const juce::Image& sheet, Box b, const juce::String& label, bool lit, float size, float track)
+void silverKey (juce::Graphics& g, const juce::Image& sheet, Box b, const juce::String& label, bool lit, float size, float track,
+                float textDx = 0.0f, float lampInset = 11.0f)
 {
     if (sheet.isNull()) { button (g, b, label, lit, KeyStyle::cream, size, track); return; }
-    const juce::Rectangle<int> up { 4, 1, 159, 98 }, down { 168, 1, 159, 98 }, lampOff { 331, 3, 22, 22 }, lampOn { 359, 3, 22, 22 };
-    const auto src = lit ? down : up;
-    const float drop = lit ? 2.5f : 0.0f;   // 1.1.0: the pressed key sits a little lower
-    // the picture has soft shadow rows above and below the key: the drawn key fills `b` grown by 2 x 7
-    const auto dst = b.rect().expanded (2.0f, 7.0f).translated (0.0f, drop);
-    const float capSrc = 22.0f, cap = juce::jmin (dst.getWidth() * 0.25f, capSrc * dst.getHeight() / (float) src.getHeight());
+    // Button design 2 Jan 2027 (docs/ui_buttons_design/TASARIM.md): the box is the metal itself.
+    // Up key: metal (10,8)-(154,85) in the picture window x 4-162, y 0-98, scale h / 77.
+    // Pressed: metal (174,20)-(318,92) in the window x 168-326, y 12-98, drawn from y0 + 3 to y1 + 2, scale (h - 1) / 72.
+    const float h = b.y1 - b.y0, drop = lit ? 2.5f : 0.0f;
+    const int wx0 = lit ? 168 : 4, wx1 = lit ? 326 : 162, wy0 = lit ? 12 : 0, wy1 = 98;
+    const int mx0 = lit ? 174 : 10, mx1 = lit ? 318 : 154, my0 = lit ? 20 : 8;
+    const float sc = lit ? (h - 1.0f) / 72.0f : h / 77.0f;
+    const float metalTop = lit ? b.y0 + 3.0f : b.y0;
+    const float dy = metalTop - (float) (my0 - wy0) * sc, dh = (float) (wy1 - wy0) * sc;
+    const float dxL = b.x0 - (float) (mx0 - wx0) * sc, dxR = b.x1 + (float) (wx1 - mx1) * sc;
+    const int capL = (mx0 - wx0) + 14, capR = (wx1 - mx1) + 14;   // 14 picture pixels of metal at each end keep their scale
+    const float cL = (float) capL * sc, cR = (float) capR * sc;
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
     g.setOpacity (1.0f);   // drawImage takes the current colour's alpha
     auto draw = [&] (juce::Rectangle<int> s, juce::Rectangle<float> d)
     {
         g.drawImage (sheet.getClippedImage (s), d, juce::RectanglePlacement::stretchToFit, false);
     };
-    const int cs = (int) capSrc;
-    draw ({ src.getX(), src.getY(), cs, src.getHeight() }, { dst.getX(), dst.getY(), cap, dst.getHeight() });
-    draw ({ src.getX() + cs, src.getY(), src.getWidth() - 2 * cs, src.getHeight() }, { dst.getX() + cap, dst.getY(), dst.getWidth() - 2 * cap, dst.getHeight() });
-    draw ({ src.getRight() - cs, src.getY(), cs, src.getHeight() }, { dst.getRight() - cap, dst.getY(), cap, dst.getHeight() });
-    const float lr = 3.2f;
-    const auto l = lit ? lampOn : lampOff;
-    draw (l, { b.x1 - 7.0f - lr, b.y0 + 0.3f * (b.y1 - b.y0) + drop - lr, 2 * lr, 2 * lr });
-    text (g, b.rect().getCentreX() - 2.0f, b.rect().getCentreY() + drop + 0.5f, label, Face::legend, size, rgb (40, 42, 41), "mm", track);
+    // the middle runs half a unit under both caps, so no seam shows where they meet
+    draw ({ wx0 + capL, wy0, (wx1 - wx0) - capL - capR, wy1 - wy0 }, { dxL + cL - 0.5f, dy, (dxR - dxL) - cL - cR + 1.0f, dh });
+    draw ({ wx0, wy0, capL, wy1 - wy0 }, { dxL, dy, cL, dh });
+    draw ({ wx1 - capR, wy0, capR, wy1 - wy0 }, { dxR - cR, dy, cR, dh });
+    const float lr = 6.0f, lx = b.x1 - lampInset, ly = b.y0 + 0.34f * h + drop;
+    draw (lit ? juce::Rectangle<int> { 359, 3, 22, 22 } : juce::Rectangle<int> { 331, 3, 22, 22 }, { lx - lr, ly - lr, 2 * lr, 2 * lr });
+    text (g, b.rect().getCentreX() + textDx, b.y0 + 0.48f * h + drop, label, Face::legend, size, rgb (40, 42, 41), "mm", track);
 }
 
 // ---- the static print of the front ------------------------------------------------------------
@@ -140,7 +146,7 @@ void frontStatic (juce::Graphics& g, const juce::Image& mark, const juce::Image&
     // WET, the hero
     header (g, 72, 330, 152, "WET");
     knobScale (g, 200, 340, 76, { "DRY", "", "WET" }, true);
-    lt (g, 200, 340 + 76 * 1.62f + 14, "WET", 17.0f, 5.0f);
+    lt (g, 200, 340 + 76 * 1.62f + 14, "WET", 19.5f, 5.7f);   // 1.1.0 measured: 15 % larger
 
     // SWELL
     header (g, 1272, 1530, 152, "SWELL");
@@ -345,11 +351,9 @@ bool Key::hitTest (int x, int y)
 void Key::paintPanel (juce::Graphics& g)
 {
     const bool lit = isLit ? isLit() : false;
-    if (down && ! lit)
-        g.addTransform (juce::AffineTransform::translation (0.0f, 1.5f));
     juce::ignoreUnused (style);
     static const juce::Image sheet = juce::ImageCache::getFromMemory (BinaryData::silver_keys_png, BinaryData::silver_keys_pngSize);
-    silverKey (g, sheet, box, label, lit || down, size, track);
+    silverKey (g, sheet, box, label, lit || down, size, track, textDx, lampInset);
 }
 
 void Key::mouseDown (const juce::MouseEvent&)
@@ -677,8 +681,8 @@ void EchoField::paintPanel (juce::Graphics& g)
     {
         const int idx = proc.currentPreset();
         const juce::String name = idx >= 0 ? juce::String (YankiProcessor::kPresets[idx].name).toUpperCase() : juce::String ("ECHO");
-        text (g, b.x0 + 26, b.y0 + 38, name, Face::fine, 21.0f, kPhos.withAlpha (0.25f), "lm", 6.0f);
-        text (g, b.x0 + 26, b.y0 + 37, name, Face::fine, 20.0f, kPhos.withAlpha (0.78f), "lm", 6.0f);
+        text (g, b.x0 + 26, b.y0 + 35.5f, name, Face::fine, 21.8f, kPhos.withAlpha (0.25f), "lm", 6.0f);
+        text (g, b.x0 + 26, b.y0 + 34.5f, name, Face::fine, 20.8f, kPhos.withAlpha (0.78f), "lm", 6.0f);
         const juce::String big = swell ? juce::String ("PAST HOLD") : juce::String (M.decayBars, 1) + " BARS";
         const juce::String small = swell ? (P.capOn ? juce::String ("LOOP HELD AT CAP") : juce::String ("LOOP GROWS")) : juce::String ("TO SILENCE");
         text (g, b.x1 - 26, b.y1 - 51, big, Face::fine, 20.0f, kPhos.withAlpha (0.25f), "rm", 1.5f);
@@ -890,7 +894,7 @@ YankiEditor::YankiEditor (YankiProcessor& p)
 
     // ECHO ONLY (1.1.0): takes the dry sound out, for a send track
     {
-        auto key = std::make_unique<Key> (Box { 138, 558, 261, 582 }, "ECHO ONLY", KeyStyle::cream, 8.6f, 1.4f);
+        auto key = std::make_unique<Key> (Box { 80, 548, 320, 592 }, "ECHO ONLY", KeyStyle::cream, 15.0f, 2.4f);
         key->isLit = [this] { return raw (proc, yankiIds::echoOnly) > 0.5f; };
         key->onPress = [this] { setParam (yankiIds::echoOnly, raw (proc, yankiIds::echoOnly) > 0.5f ? 0.0f : 1.0f); };
         add (std::move (key));
@@ -898,7 +902,7 @@ YankiEditor::YankiEditor (YankiProcessor& p)
 
     // SWELL
     {
-        auto key = std::make_unique<Key> (Box { 1339, 175, 1462, 206 }, "SWELL", KeyStyle::cream, 11.0f, 2.2f);
+        auto key = std::make_unique<Key> (Box { 1281, 168, 1521, 210 }, "SWELL", KeyStyle::cream, 16.0f, 3.0f);
         key->isLit = [this] { return ringmodel::compute (modelParamsFor (proc)).swell; };
         key->onPress = [this]
         {
@@ -921,8 +925,9 @@ YankiEditor::YankiEditor (YankiProcessor& p)
     add (std::make_unique<CapKnob> (param (yankiIds::capOn), param (yankiIds::capDb), juce::Point<float> (kSwellCx + 50, 280.0f), 30.0f));
     for (int i = 0; i < 3; ++i)
     {
-        const float x0 = 1324.0f + (float) i * 52.5f;
-        auto key = std::make_unique<Key> (Box { x0, 365, x0 + 46, 389 }, juce::StringArray { "HOLD", "CUT", "DUMP" }[i], KeyStyle::cream, 7.4f, 0.8f);
+        const float x0 = 1281.0f + (float) i * 82.0f;
+        auto key = std::make_unique<Key> (Box { x0, 354, x0 + 76, 390 }, juce::StringArray { "HOLD", "CUT", "DUMP" }[i], KeyStyle::cream, 12.5f, 1.0f);
+        key->textDx = -4.0f;
         key->isLit = [this, i]
         {
             return juce::roundToInt (raw (proc, yankiIds::endMode)) == i;   // the key shows the MODE; the loop state is the line below
@@ -959,7 +964,7 @@ YankiEditor::YankiEditor (YankiProcessor& p)
         return proc.uiEndLatched.load() ? (mode == 1 ? juce::String ("CUT") : juce::String ("DUMPED")) : juce::String ("ARMED");
     }, 100.0f, 7.4f, kPhos);
     {
-        auto key = std::make_unique<Key> (Box { 1339, 418, 1462, 442 }, "FREEZE", KeyStyle::dark, 8.6f, 1.4f);
+        auto key = std::make_unique<Key> (Box { 1281, 413, 1521, 451 }, "FREEZE", KeyStyle::dark, 15.0f, 2.4f);
         key->isLit = [this] { return raw (proc, yankiIds::freeze) > 0.5f; };
         key->onPress = [this]
         {
@@ -976,8 +981,11 @@ YankiEditor::YankiEditor (YankiProcessor& p)
     }
     for (int i = 0; i < 4; ++i)
     {
-        const float x0 = 1300.0f + (float) i * 52.0f;
-        auto key = std::make_unique<Key> (Box { x0, 495, x0 + 46, 519 }, juce::StringArray { "OFF", "1", "2", "4" }[i], KeyStyle::cream, 7.4f, 0.8f);
+        const float x0 = 1281.0f + (float) i * 61.5f;
+        auto key = std::make_unique<Key> (Box { x0, 487, x0 + 55.5f, 526 }, juce::StringArray { "OFF", "1", "2", "4" }[i], KeyStyle::cream,
+                                          i == 0 ? 12.0f : 15.0f, i == 0 ? 0.6f : 0.8f);
+        key->textDx = i == 0 ? -6.0f : -4.0f;
+        key->lampInset = 9.0f;
         key->isLit = [this, i] { return juce::roundToInt (raw (proc, yankiIds::lockBars)) == i; };
         key->onPress = [this, i] { setParam (yankiIds::lockBars, (float) i); };
         add (std::move (key));
@@ -988,8 +996,9 @@ YankiEditor::YankiEditor (YankiProcessor& p)
     // HEADS 1 / 2 / 3: how many heads play (the rings split into two groups from 2). A MOOD or a preset sets it back to its own.
     for (int i = 0; i < 3; ++i)
     {
-        const float x0 = 116.0f + (float) i * 58.0f;
-        auto key = std::make_unique<Key> (Box { x0, 750, x0 + 52, 775 }, juce::StringArray { "1", "2", "3" }[i], KeyStyle::cream, 9.0f, 0.8f);
+        const float x0 = 80.0f + (float) i * 82.0f;
+        auto key = std::make_unique<Key> (Box { x0, 743, x0 + 76, 789 }, juce::StringArray { "1", "2", "3" }[i], KeyStyle::cream, 17.0f, 0.8f);
+        key->textDx = -4.0f;
         key->isLit = [this, i]
         {
             return YankiProcessor::effectiveHeads (juce::roundToInt (raw (proc, yankiIds::mood)), juce::roundToInt (raw (proc, yankiIds::heads))) == i + 1;

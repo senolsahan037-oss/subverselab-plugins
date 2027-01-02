@@ -391,7 +391,7 @@ void knobScale (Graphics& g, float cx, float cy, float r, const juce::StringArra
             const auto p = polar (cx, cy, r * 1.66f, angles[i]);
             // YANKI 1.1.0: the numbers of the small knobs in the regular cut, a fifth larger (the WET knob keeps its bold DRY / WET)
             const bool small = r < 60.0f;
-            text (g, p.x, p.y + (angles[i] == 0.0f ? 0.0f : 1.0f), s, small ? Face::fine : Face::legend, small ? ns * 1.2f : ns, CREAM);
+            text (g, p.x, p.y + (angles[i] == 0.0f ? 0.0f : 1.0f), s, small ? Face::fine : Face::legend, small ? ns * 1.2f : ns * 0.84f, CREAM);   // 1.1.0 measured: DRY / WET 0.84 of the old size
         }
     }
     if (label.isNotEmpty())

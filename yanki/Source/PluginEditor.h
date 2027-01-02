@@ -168,6 +168,9 @@ private:
     juce::String label;
     kit::KeyStyle style;
     float size, track;
+public:
+    float textDx = 0.0f, lampInset = 11.0f;   // button design 2 Jan 2027 (docs/ui_buttons_design/TASARIM.md)
+private:
     bool down = false, lastLit = false;
 };
 
