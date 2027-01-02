@@ -10,7 +10,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 endif()
 
-project(Yanki VERSION 1.0.1 LANGUAGES C CXX)
+project(Yanki VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,7 +54,7 @@ juce_add_plugin(Yanki
     PLUGIN_NAME "YANKI"
     PRODUCT_NAME "YANKI"
     BUNDLE_ID com.subverselab.yanki
-    VERSION "1.0.1"
+    VERSION "1.1.0"
     FORMATS ${SVL_YANKI_FORMATS}
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -108,9 +108,10 @@ target_link_libraries(Yanki
 )
 
 # Plugin code built into the console tools below, with the macros the
-# plugin wrapper would otherwise define.
+# plugin wrapper would otherwise define. SVL_CONNECT_OFFLINE=1: SvlConnect in
+# the tools never uses the network or the real Connect folder.
 set(YANKI_TOOL_DEFS ${YANKI_DEFS}
-    JucePlugin_Name="YANKI"
+    JucePlugin_Name="YANKI" JucePlugin_VersionString="${PROJECT_VERSION}" SVL_CONNECT_OFFLINE=1
     JucePlugin_IsSynth=0 JucePlugin_WantsMidiInput=0
     JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
 set(YANKI_TOOL_LIBS YankiAssets

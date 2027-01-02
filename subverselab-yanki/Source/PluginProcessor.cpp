@@ -2,6 +2,8 @@
 #include "PluginEditor.h"
 #include "SvlParamText.h"
 
+svl::connect::Product svl::connect::product() { return { "yanki", "YANKI", JucePlugin_VersionString, "YANKI" }; }
+
 const juce::StringArray YankiProcessor::moodNames { "Echo", "Slapback", "Three Heads", "Dub Spiral", "Worn Loop", "Yesilcam", "Ters" };
 const juce::StringArray YankiProcessor::syncNames { "1/16", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2", "Free" };
 const juce::StringArray YankiProcessor::endNames { "Hold", "Cut", "Dump" };

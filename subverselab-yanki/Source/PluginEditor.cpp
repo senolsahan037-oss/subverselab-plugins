@@ -970,6 +970,22 @@ YankiEditor::YankiEditor (YankiProcessor& p)
     value (1030.0f, kKnobY + 77.0f, [this] { return juce::String (juce::roundToInt (raw (proc, yankiIds::spread) * 100.0f)) + " %"; });
     value (1170.0f, kKnobY + 77.0f, [this] { return juce::String (raw (proc, yankiIds::output), 1) + " dB"; });
 
+    // SvlConnect (CONNECT.md): the crash report / update line, bottom centre over the footer plate (it covers the plate only
+    // while it has something to say), in the plate's own face and colours; nothing clickable is under it.
+    {
+        svl::connect::NoticeLine::Style st;
+        st.font = Theme::legendEm (9.5f);
+        st.tracking = 2.6f;
+        st.text = Theme::text;
+        st.action = Theme::goldLight;
+        st.back = Theme::panelDeep;
+        st.edge = Theme::gold;
+        st.minWidth = tlen (U ("YANKI · MODEL YK-74 · ECHO"), Face::legend, 9.5f, 2.6f) + 36.0f;   // the footer plate's width
+        notice.setStyle (st);
+        notice.setBounds (440, 856, 720, 28);
+        front.addChildComponent (notice);
+    }
+
     setResizable (true, true);
     setResizeLimits (800, 450, 2400, 1350);
     if (auto* cons = getConstrainer())

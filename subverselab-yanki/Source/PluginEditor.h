@@ -246,6 +246,8 @@ public:
 
     /** For the headless snapshot: pull the processor state once. */
     void snapshotRefresh();
+    /** For the snapshot tool: the SvlConnect line (forceForSnapshot). */
+    svl::connect::NoticeLine& noticeLine() { return notice; }
 
     static constexpr int kW = 1600, kH = 900;
 
@@ -259,6 +261,7 @@ private:
     FrontPanel front;
     std::vector<std::unique_ptr<PanelPart>> parts;
     PresetBar* presetBar = nullptr;
+    svl::connect::NoticeLine notice;   // SvlConnect: the crash / update line over the footer plate
 
     double lastTick = 0.0, freezePressedAt = 0.0;
     bool freezeWasOn = false;

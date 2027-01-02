@@ -11,10 +11,13 @@
         v2_editor_swell.png    preset 9, Swell build, 8 s of the tone
         v2_editor_init.png     the opening state (no preset)
         v2_editor_heads2_dump.png  preset 3, HEADS 2, END = DUMP fired (keys show the mode, the line says DUMPED)
+        v2_notice_crash.png    preset 8, the SvlConnect crash-report line forced over the footer plate
+        v2_notice_update.png   preset 8, the SvlConnect update line (1.0.4) forced over the footer plate
 */
 #include <JuceHeader.h>
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/SvlMarkLink.h"
 
 namespace
 {
@@ -109,6 +112,24 @@ int main (int argc, char** argv)
         ok &= save (shot (*ed, scale), dir.getChildFile (sh.file));
         std::cout << sh.file << ": bpm " << p.uiBpm.load() << " ms " << p.uiMs.load() << " dry " << p.uiDryDb.load() << " dB loop "
                   << p.uiLoopDb.load() << " dB swelling " << p.uiSwelling.load() << " preset " << p.currentPreset() << (p.presetEdited() ? " edited" : "") << "\n";
+    }
+    // SvlConnect: both bottom-centre lines, forced (SVL_CONNECT_OFFLINE: no network, no real report folder); the icon stays reachable.
+    for (const auto& [file, which] : { std::pair<const char*, svl::connect::Connect::Line> { "v2_notice_crash.png", svl::connect::Connect::Line::crash },
+                                        { "v2_notice_update.png", svl::connect::Connect::Line::update } })
+    {
+        YankiProcessor p;
+        p.applyPreset (7);
+        feed (p, 4.0);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (YankiEditor::kW, YankiEditor::kH);
+        auto* ye = dynamic_cast<YankiEditor*> (ed.get());
+        ye->snapshotRefresh();
+        ye->noticeLine().forceForSnapshot (which, "1.0.4");
+        ok &= save (shot (*ed, scale), dir.getChildFile (file));
+        juce::String why;
+        const bool linkOk = svl::markLinkReachable (*ed, "https://subverselab.com/plugins/yanki/manual", why);
+        std::cout << (linkOk ? "PASS" : "FAIL") << " marklink with " << file << ": " << why << "\n";
+        ok &= linkOk;
     }
     if (argc > 4) gBpm = std::atof (argv[4]);
     if (argc > 3 && juce::String (argv[3]) == "--moods")   // one shot per MOOD at MIX 40 %: ui_snapshot <dir> <scale> --moods

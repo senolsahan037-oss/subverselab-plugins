@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "SvlUndo.h"
 #include "RingModel.h"
+#include "SvlConnect.h"
 #if SVL_LICENSING
 #include "LicenseConfig.h"
 #endif
@@ -147,6 +148,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     svl::ParamUndo undo { *this };   // Cmd+Z / Cmd+Shift+Z: editor edits only, never host automation (SvlUndo.h)
+    juce::SharedResourcePointer<svl::connect::Connect> connect;   // crash reports and the update notice (SvlConnect.h, CONNECT.md)
 #if SVL_LICENSING
     svl::License license { yankiLicenseConfig() };   // no licence: audio passes through untouched
 #endif
